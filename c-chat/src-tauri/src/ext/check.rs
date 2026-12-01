@@ -65,10 +65,6 @@ impl Report {
         !self.lines.iter().any(|l| l.level == Level::Fail)
     }
 
-    pub fn failures(&self) -> impl Iterator<Item = &Line> {
-        self.lines.iter().filter(|l| l.level == Level::Fail)
-    }
-
     /// The human report. One line each, prefixed so a CI log shows the reason
     /// without anyone reading the prose around it.
     pub fn render_text(&self) -> String {
@@ -304,17 +300,17 @@ fn check_entry(report: &mut Report, dir: &Path, entry: &str, what: &str) -> usiz
     }
 }
 
-/// On Windows the release build is a GUI-subsystem binary: it has no console
-/// of its own, so `println!` would land nowhere and a refusal would look like
-/// the app failing to start. Attaching to the console that launched us turns
-/// `c-chat.exe --validate-extension …` back into an ordinary command.
-/// A debug build is already attached; the call fails harmlessly there.
 #[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn AttachConsole(process_id: u32) -> i32;
 }
 
+/// On Windows the release build is a GUI-subsystem binary: it has no console
+/// of its own, so `println!` would land nowhere and a refusal would look like
+/// the app failing to start. Attaching to the console that launched us turns
+/// `c-chat.exe --validate-extension …` back into an ordinary command.
+/// A debug build is already attached; the call fails harmlessly there.
 #[cfg(windows)]
 fn attach_console() {
     const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
