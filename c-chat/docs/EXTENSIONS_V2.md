@@ -1130,3 +1130,153 @@ connect-src 'none'; form-action 'none'; base-uri 'none';
 - `http://` 明文也放行（本机 mock、局域网 webhook 需要它）。要不要“只准 https”是下一张卡可以单独说的开关。
 
 
+
+## 31. 卡 19：房间在会话里，账本在用户手里
+
+### 31.1 起因
+
+卡 14 把房间做成了注册表，卡 17 把卸载做成了默认动作，卡 18 把出口收成了一道门。三件事都对，但都住在**设置页**里。用户住在会话窗口里。
+
+一句外部评审说得很准：*独家能力住在设置页 = 看不见等于不存在*。C-Chat 真正独家的东西是"你的扩展能通到朋友"（实时房间 + P2P），而它被折叠在两级点击之后。
+
+### 31.2 房间进头部
+
+`ChatWindow.tsx` 复用已有的 `listExtensions()` 结果，把"启用 **且** `reachable`"的房间展平成 `{ ext, room, view? }`，在画布按钮后渲染最多 **4 个** `◉ 房间名` 胶囊，`title` 是 `包名 · 房间标题 · N座`。
+
+点击的行为分两种：
+
+- 这个包有 `canvas` 容器视图 → `setCanvasPick('extId:viewId')` + 打开画布，房间就长在会话旁边；
+- 没有 → 一条 toast（`extensions.roomNoCanvas`）。**不开一个空画布假装有内容。**
+
+同时补了 `canvasPick` 与 `canvasShown = canvasViews.find(pick) ?? canvasViews[0]`，把画布面板原先硬编码 `canvasViews[0]` 的地方（`key`、`extensionId`、`viewId`、`src`、`title`、`rooms`、`services`）全部改成 `canvasShown`。这一改顺手修掉一个真 bug：点第二个画布视图时，iframe 的 `key` 没变，React 不会重挂，页面还是旧的那一个。
+
+### 31.3 账本读回给人看
+
+宿主一直在写 `plugin_audit`（安装、启用、停用、每一项授权、每一次 `net-request`），但那张表只有开发者用 DB 工具能看见。卡 19 把它读回来：
+
+```rust
+pub struct AuditLine { pub at: String, pub action: String, pub detail: String }
+pub fn recent_audit(db, id, limit) -> Result<Vec<AuditLine>, String>
+```
+
+- `manifest::valid_id` 先校验 id（和别处同一把尺子）；
+- `limit.clamp(1, 50)`——页面上是 5 行，接口不给人要 10 万行；
+- `SELECT at, action, detail FROM plugin_audit WHERE plugin_id = ?1 ORDER BY id DESC LIMIT ?2`。
+
+前端在卡片底部加一行安静的小字按钮「它最近做了什么 / 收起记录」，展开是等宽小字列表，空态写「还没有记录。它每次被允许或被拒绝，宿主都会记一行。」
+
+**为什么是"最近"而不是"全部"**：审计表只增不删（卡 17 卸载时也保留），一屏塞不下全部，也不该让人在设置页里翻流水账。
+
+### 31.4 这一段的验证
+
+- `cargo test`：**209 passed / 0 failed**（新增 1 条）
+  - `the_ledger_is_readable_newest_first_and_only_for_one_package`：新在前、只本包、`limit=0` 得 1 条、`limit=100000` 得 3 条、`../cc.notes` 被拒
+- `npx tsc --noEmit` 零错误
+- 真机：`D:\cchat-target\debug\main.exe`（78 MB）在验收环境 `CCHAT_HOME=%TEMP%\cchat-smoke-c10` 启动，窗口标题 `C-Chat`
+
+### 31.5 已知边界
+
+- **头部只放 4 个房间**。放 8 个就把会话标题挤没了；多出来的在设置页里仍然全在。
+- **胶囊只说"有房间"，不说"有几个"。** 座数和标题在 `title` 里，鼠标停一下才看得到。
+- 账本是**读**，不是导出。没有分页、没有筛选、没有 CSV——需要导出是另一件事。
+
+## 32. 卡 20：把桥冻下来，把校验交给命令行
+
+### 32.1 两张牌，一张是给作者的
+
+卡 14–19 之后，宿主能做的事已经多到"看代码才知道"的程度：`cc:init`、`cc:storage.*`、`cc:net.*`、`cc:chat.*`、`cc:http.*`、`cc:log`、`cc:ready`、`cc:resize`。这些全散在 `ExtensionFrame.tsx` 的 if/else 里，靠注释说明。
+
+对一个想写扩展的陌生人，这等于"你要么读我的 TSX，要么猜"。开放性不是功能数量，是**别人能不能只看一份文件就把事做成**。
+
+### 32.2 `docs/BRIDGE.md`：写下来就是承诺
+
+契约文件冻结 **v1**，内容包括：
+
+- 传输（不透明源 iframe、`postMessage` + `'*'`、宿主按 `event.source` 认人）；
+- 时序（载入 → `cc:init` → `cc:ready` → 请求 → 卸载自动 leave）；
+- 两个方向的**每一条消息**、每个字段、每个可选性；
+- 上限总表、权限与可达性对照；
+- `rid` 规则、`error` 的语义；
+- **§10 什么算破坏性变更**（改名/改形状/收紧上限/改拒绝前提/推新类型消息）；
+- **§12 v1 明确不做**（wasm guest 无桥、无 DOM、无流式、无 cookie jar、无跨包消息）。
+
+同时在 `cc:init` 里加了 `bridge: 1`（`ExtensionFrame.tsx` 的 `BRIDGE_VERSION`）。这是**加法**：老包忽略它，新包能据此降级。
+
+判断标准写在文件开头：**"你写的包如果按这份文件跑不通，那是主机的 bug。"** 这句话是这份文件的全部价值。
+
+### 32.3 `--validate-extension`：让拒绝发生在安装之前
+
+```
+c-chat --validate-extension <包目录> [--json] [--report <file>]
+```
+
+实现是 `ext/check.rs`，接在 `main()` 的最前面——**在任何窗口、数据库、单实例锁之前**就返回，所以它能在无头机器上跑，也能在应用已经开着的时候跑。
+
+设计上的三个取舍：
+
+1. **调用安装器同一套 `Manifest::parse`**，不重写一遍校验。校验器如果自己长出一套规则，它就会和安装器漂移，然后作者被两份互相矛盾的报告折磨。为此把 `install.rs` 的 `MAX_MANIFEST_BYTES` 从私有改成 `pub`，一个上限两个读的人。
+2. **只读**。打开文件只读，不写包、不碰数据库。能改东西的校验器就是第二个安装器。
+3. **只查清单证明不了的部分**：声明的入口在不在文件夹里、是不是符号链接（安装器拒绝符号链接）、主题色规范化后是什么、房间几座、`http.hosts` 到底几条。
+
+输出给人看也给人读：
+
+```
+C-Chat extension check · /path/to/cc.notes
+  cc.notes 1.0.0 (Notes)
+  [ok] manifest parses: `cc.notes`
+  [ok] 1 view entry present
+  [ok] permissions: storage, http
+  [ok] outbound hosts (1/8): https://api.example.com
+verdict: the host would accept this package
+```
+
+退出码 `0 / 1 / 2`（收 / 拒 / 参数错）。`--json` 输出同一批事实（`ok` + `lines[].level`），**字段名同样是承诺**，构建脚本会读它。
+
+Windows 上有一个真实的坑：release 版是 `windows_subsystem = "windows"` 的 GUI 程序，没有自己的控制台，`println!` 会掉进虚空——一个"跑完什么都不显示"的校验器比没有更糟。处理办法是 `AttachConsole(ATTACH_PARENT_PROCESS)` 挂回启动它的那个控制台（`kernel32`，不引新依赖），并且 `--report` 永远能落地成文件。
+
+### 32.4 `host.min_version` 的诚实
+
+它一直只是**声明**：`Manifest::parse` 校验它是合法 semver，然后没人再读它。卡 20 没有偷偷把它变成闸门——升级到 0.10 就把所有声明了 `min_version: 0.11` 的包锁在门外，不是"更安全"，是"更脆"。
+
+校验器做的事是把它和当前版本比一下，然后说人话：
+
+```
+[note] asks for host >= 0.10.0 but this build is 0.9.0; the host does not refuse on this today
+```
+
+要让宿主真的据此拒绝，是另一张卡，需要先想清楚升级路径。
+
+### 32.5 这一段的验证
+
+`ext/check.rs` 自带 9 条测试：
+
+- `a_complete_package_passes_and_names_its_parts`
+- `a_missing_entry_is_the_installers_own_wording`
+- `a_broken_manifest_stops_at_the_first_truth`
+- `a_folder_that_is_not_a_package_is_refused_not_panicked`
+- `a_symlinked_entry_is_refused_because_the_installer_refuses_it`（仅 unix）
+- `the_cli_stays_silent_until_it_is_asked`（空参数 / `--minimized` / `--json` 单独出现都不能变成错误弹窗）
+- `the_cli_reads_both_spellings_and_reports_the_verdict_in_its_exit_code`
+- `a_validate_flag_without_a_folder_is_a_usage_error_not_a_window`
+- `json_and_file_output_carry_the_same_verdict`
+
+### 32.6 一次真实事故：Gitee 上的仓库曾经编不过
+
+这一卡开工时，仓库是从 Gitee 全新克隆的。克隆下来 `cargo` 立刻会停在：
+
+```
+error[E0583]: file not found for module `net`
+```
+
+原因：卡 18 的 `ext/net.rs`（635 行）**从来没进过 git**。它在 Windows 工作区里存在，所以本机能编、能测、能推；但它一直是 untracked，`git push` 只推了 `mod net;` 这一行声明。
+
+`git status` 里它躺在 `?? c-chat/src-tauri/src/ext/net.rs`，旁边是一堆同样没进仓库的私有笔记（`BUILD_PLAN.md` 等）。
+
+补一个提交 `1d30b70 fix: track ext/net.rs, …` 之后，全新克隆才真的能编。**教训写在这里而不是 commit 消息里**：本机能编不等于仓库能编，"从零克隆一次"必须进每一张卡的验收清单。
+
+### 32.7 已知边界
+
+- **只校验文件夹，不校验 `.ccext` 压缩包。** zip 那条路有自己的安全检查（成员名、符号链接、体积），要复用得先把"读 zip 里的清单"从安装流程里拆出来，留到分发那一卡。
+- **没有 mock 主机。** 仓库里没有 `mock-cc-host.js` 这类东西（曾以为有），契约的自检靠"debug 版应用 + 最小包 + 存盘即见"。
+- **契约只覆盖页面桥，不覆盖 wasm。** guest 是零 host import，`cc:*` 它一条也用不了。
+- `--json` 的形状冻结了，但**没有版本号字段**。要改它，请同时给一个新字段而不是改旧的。

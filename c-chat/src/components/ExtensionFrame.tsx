@@ -10,9 +10,11 @@
 //   * The only conversation is postMessage, and the host filters by
 //     `event.source`, so another frame on the page cannot impersonate it.
 //
-// Bridge v0 is deliberately tiny — init / ready / resize / storage — and v0.1
-// adds the realtime band (`cc:net.*`). Data channels arrive with the port card;
-// inventing a bigger vocabulary here would be a promise we cannot keep yet.
+// The bridge is `v1` now (card 20): init / ready / resize / storage, plus the
+// realtime band (`cc:net.*`), the chat service (`cc:chat.*`), the outbound
+// proxy (`cc:http.*`) and the view's own log (`cc:log`). What each message
+// means — fields, limits, error strings — is frozen in `docs/BRIDGE.md`; this
+// file is the implementation, that file is the promise.
 
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -51,6 +53,11 @@ interface ExtFrameEvent {
 
 const MIN_H = 120;
 const MAX_H = 900;
+
+/** The contract this frame speaks, frozen in `docs/BRIDGE.md` (card 20).
+ *  A view reads it from `cc:init`; v1 adds messages, never removes or reshapes
+ *  one. Bump the number only when a message stops meaning what it meant. */
+export const BRIDGE_VERSION = 1;
 
 export default function ExtensionFrame({
   extensionId,
@@ -282,6 +289,7 @@ export default function ExtensionFrame({
     frameRef.current?.contentWindow?.postMessage(
       {
         type: 'cc:init',
+        bridge: BRIDGE_VERSION,
         extensionId,
         viewId,
         locale: i18n.language,

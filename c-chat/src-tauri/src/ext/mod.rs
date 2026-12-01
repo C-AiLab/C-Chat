@@ -29,6 +29,9 @@ pub mod chat;
 pub mod dev;
 /// The one way out: allowlisted outbound HTTP through the host (card 18).
 pub mod net;
+/// The installer's judgement, readable from a shell (card 20):
+/// `c-chat --validate-extension <folder>`.
+pub mod check;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]

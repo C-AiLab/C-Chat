@@ -1,0 +1,282 @@
+# C-Chat 扩展桥接契约 v1
+
+> 冻结于 2026-12-01 · 主机 0.9.0 · 实现见 `src/components/ExtensionFrame.tsx`、`src-tauri/src/ext/`
+>
+> 这份文件是**承诺**，不是说明书。v1 里写下的消息名、字段名、字段类型、上限、拒绝前提，只要还是 v1 就不许改：加东西可以，改名、改形状、改含义不行。
+> 你写的包如果按这份文件跑不通，那是主机的 bug，不是你的。
+
+---
+
+## 0 一句话
+
+视图跑在一个**不透明源**的 `iframe` 里：`sandbox="allow-scripts"`，没有 `allow-same-origin`。它读不到宿主的 DOM、存储、cookie，也调不了 `invoke`。
+两个世界之间只有 `postMessage` 这一条通道，而**每一次请求，宿主都在自己这一侧重新判一次权限**——包里写的"我允许过"从来不算数。
+
+## 1 版本与协商
+
+- 宿主在 `cc:init` 里给出 `bridge: 1`。这是唯一需要读的版本号。
+- 只有**破坏性变更**才 +1：改消息名、改字段、收紧上限、改拒绝前提。
+- 新增消息、新增可选字段**不** +1——所以"v1 的包"在 v1.x 上永远能跑。
+- 包不需要声明自己要哪一版；读到 `bridge` 比自己的新，就少用自己不认识的东西。
+
+## 2 传输
+
+| 项 | 事实 |
+|---|---|
+| 包 → 宿主 | `window.parent.postMessage(msg, '*')` |
+| 宿主 → 包 | `frame.contentWindow.postMessage(msg, '*')` |
+| target 为什么是 `'*'` | 视图是不透明源，没有别的 target 可用；身份安全靠的是下面的 `event.source` 校验，不是 target |
+| 宿主如何认人 | 只接受 `event.source === 该 iframe.contentWindow` 的消息。同页另一个 frame 冒充不了，宿主自己的脚本也冒充不了 |
+| 载荷 | 必须是结构化克隆能过的：普通对象、数组、字符串、数字、布尔。函数、DOM 节点、Transferable 会被丢掉 |
+| 资源 | 走 `ccasset` 协议：Windows/Android 上形如 `http://ccasset.localhost/<包id>/<入口>`，其它平台 `ccasset://localhost/<包id>/<入口>`。`file://` 永不出现；宿主拒绝路径穿越、拒绝未启用的包、拒绝直接读 `manifest.json` |
+| 包自己的网络 | CSP 是 `default-src 'none'` … `connect-src 'none'`。`fetch` / `XHR` / `WebSocket` 一律失败。**出去只有一条路：`cc:http.request`** |
+
+## 3 时序
+
+```
+iframe 载入 entry（ccasset）
+   ↓ load
+宿主 → cc:init                （rooms / services / context 只在这里给一次）
+   ↓
+视图 → cc:ready               （宿主这才停止显示「加载中」）
+   ↓
+任意方向的请求与推送
+   ↓ 视图卸载（关画布 / 切会话 / 换视图）
+宿主自动 leave 这个视图开过的所有房间
+```
+
+先发请求、后收 `cc:init` 技术上可以，但你不知道 `services`，多半会拿到 "not granted"。按顺序来。
+
+## 4 视图 → 宿主
+
+每条请求都必须带 `rid`（见 §6）。
+
+### 4.1 `cc:ready`
+
+```js
+parent.postMessage({ type: 'cc:ready' }, '*');
+```
+
+### 4.2 `cc:resize`
+
+```js
+parent.postMessage({ type: 'cc:resize', height: 320 }, '*');
+```
+
+`height` 是数字，夹紧到 **120–900**。`canvas` / `tab` 容器里高度由宿主决定，这条被忽略。
+
+### 4.3 存储：`cc:storage.*`
+
+```js
+// 读
+parent.postMessage({ type: 'cc:storage.get', rid: 1, key: 'draft' }, '*');
+// 写
+parent.postMessage({ type: 'cc:storage.set', rid: 2, key: 'draft', value: '...' }, '*');
+// 删
+parent.postMessage({ type: 'cc:storage.delete', rid: 3, key: 'draft' }, '*');
+// 列键
+parent.postMessage({ type: 'cc:storage.keys', rid: 4 }, '*');
+```
+
+应答（`cc:storage.result`）：
+
+| 请求 | 成功载荷 |
+|---|---|
+| `get` | `{ ok: true, value: string \| null }` |
+| `set` | `{ ok: true }` |
+| `delete` | `{ ok: true, existed: boolean }` |
+| `keys` | `{ ok: true, keys: string[] }` |
+
+上限：键名 ≤ **128 字节**、值 ≤ **32 KiB**、一个包 ≤ **256 个键**、总量 ≤ **128 KiB**；键名不能为空、不能含控制字符。
+**包 id 不来自消息**，永远取这个 frame 自己的 id——一个视图无法寻址别人的抽屉。
+
+### 4.4 实时：`cc:net.*`
+
+```js
+parent.postMessage({ type: 'cc:net.join',  rid: 1, room: 'lobby' }, '*');
+parent.postMessage({ type: 'cc:net.send',  rid: 2, room: 'lobby', payload: '{"x":1}' }, '*');
+parent.postMessage({ type: 'cc:net.leave', rid: 3, room: 'lobby' }, '*');
+```
+
+应答（`cc:net.result`）：`join`/`leave` 是 `{ ok: true }`；`send` 是 `{ ok: true, reached: number }`。
+
+- `reached` 是这一帧实际投给了几个对端。**0 不是成功**，是"这会儿没人在"——别把它当已送达。
+- 只能 join 清单里 `realtime.rooms` 声明过的名字，别的会被拒。房间 ≤ **4 个**，座位 ≤ **32**。
+- `payload` 是字符串，≤ **2048 字节**（UTF-8）。发送 ≤ **30 帧/秒**，接收 ≤ **120 帧/秒**，超了丢帧不是报错。
+- 房间是信道不是存储：没人在，消息就没了。
+
+### 4.5 出口：`cc:http.request`
+
+```js
+parent.postMessage({
+  type: 'cc:http.request',
+  rid: 1,
+  method: 'GET',
+  url: 'https://api.example.com/zen',
+  headers: { 'accept': 'text/plain' },   // 可选
+  body: undefined,                        // 可选，字符串
+}, '*');
+```
+
+应答（`cc:http.result`）：
+
+```js
+{ type: 'cc:http.result', rid: 1, ok: true, answer: {
+    status: 200,
+    content_type: 'text/plain',
+    bytes: 1234,
+    truncated: false,
+    body: '…',          // 能当文本读时是解码后的文本
+    body_base64: '…'    // 永远是原始字节
+} }
+```
+
+硬规则（全部由宿主执行，包说什么都不改变）：
+
+| 项 | 值 |
+|---|---|
+| 方法 | `GET` `POST` `PUT` `PATCH` `DELETE`，别的拒 |
+| 能去哪 | 只有清单 `http.hosts` 里那几条（≤8 条），别的在**打开连接之前**就拒 |
+| URL | ≤ 2048 字符；不许带凭据（`user:pass@`）；只 `http` / `https` |
+| 请求头 | ≤ 16 个；名字只 `A-Za-z0-9-_`；值 ≤ 1024 且无控制字符；`host` `content-length` `connection` `transfer-encoding` `cookie` `set-cookie` `proxy-authorization` `upgrade` 属于宿主，禁设 |
+| 请求体 | ≤ 256 KiB |
+| 响应 | ≤ 1 MiB，超了截断并置 `truncated: true` |
+| 跳转 | **不跟**。302/301 原样返回，要跟就自己再发一次 |
+| 超时 | 10 秒 |
+| 频率 | ≤ 60 次/分钟、≤ 16 MiB/分钟 |
+| 审计 | 每次尝试（成或败）写一行，**query string 一定被剔除** |
+
+### 4.6 聊天：`cc:chat.send`
+
+```js
+parent.postMessage({ type: 'cc:chat.send', rid: 1, text: '今天的榜单好了' }, '*');
+```
+
+应答（`cc:chat.result`）：`{ ok: true, id: 12345 }`。
+
+- 只有 `canvas` 容器里、被打开在某个会话上的视图才有目标；`chatId` / `chatType` 由宿主从上下文给，**不读消息里的同名字段**。
+- ≤ **500 字**，≤ **20 条/分钟**。
+- 消息带包名归属：用户看得出这条是扩展发的，不会被误认为人打的。
+
+### 4.7 日志：`cc:log`
+
+```js
+parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
+```
+
+`level` 取 `debug` / `info` / `warn` / `error`，未知值落到 `info`。单行 ≤ **500 字**，换行被压平成空格。每个包在内存里留最近 **120 行**，设置页「开发者」里能看、能清。宿主丢弃也不会影响视图。
+
+## 5 宿主 → 视图
+
+### 5.1 `cc:init`
+
+```js
+{
+  type: 'cc:init',
+  bridge: 1,
+  extensionId: 'cc.notes',
+  viewId: 'panel',
+  locale: 'zh-CN',
+
+  rooms: ['lobby'],                    // 已经声明过的房间 id
+  services: ['storage', 'realtime'],   // 现在真的能用的服务
+
+  // 容器上下文，视容器而定：
+  container: 'canvas',
+  chatId: '…', chatType: 'direct', chatName: '…'
+}
+```
+
+`services` 是**宿主当下真能给什么**，来自用户的授权，不是清单的愿望：
+`[]` 表示暂时什么都不行——视图应当降级显示，而不是弹一个红色错误。
+
+### 5.2 四种应答
+
+`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result` 同一个形状：
+
+```js
+{ type: 'cc:net.result', rid: 2, ok: false, error: 'rate limit: 60 requests per minute' }
+```
+
+- `rid` 原样回显；
+- 成功 `ok: true` + 各自的载荷；
+- 失败 `ok: false, error: string`。`error` 是给人读的英文短句，形如 `` `cc.notes` is not enabled ``、`` permission `http` is not granted ``、`rate limit: 60 requests per minute`。可以直接显示给用户。
+
+### 5.3 `cc:net.event`
+
+```js
+{ type: 'cc:net.event', room: 'lobby', from: 'peer-id', payload: '…', at: 1733000000123 }
+```
+
+只推给 join 过该房间的视图；`from` 是对端标识，同一对端稳定不变。
+
+## 6 `rid` 规则
+
+自己生成，每次请求唯一，并发不复用。宿主不解析、只回显。
+**没有 `rid` 的请求不会被处理**——回复找不到落点，等于没发。
+
+## 7 上限总表
+
+| 面 | 上限 |
+|---|---|
+| 存储 | 键 128 B · 值 32 KiB · 256 键 · 总 128 KiB |
+| 房间 | 4 个/包 · 32 座/间 |
+| 帧 | 2048 B · 发 30 帧/s · 收 120 帧/s |
+| 出口 | 8 host · 2048 字符 URL · 16 头 · 256 KiB 请求体 · 1 MiB 响应 · 10 s · 60 次/分 · 16 MiB/分 |
+| 聊天 | 500 字 · 20 条/分 |
+| 日志 | 500 字/行 · 120 行/包 |
+| 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
+
+## 8 权限与可达性
+
+| 清单里的权限 | 打开的服务 | 用户没答应时 |
+|---|---|---|
+| `storage` | `services` 里有 `storage` | `cc:storage.*` 一律 `{ok:false}` |
+| `access:network` + 声明了房间 | `realtime` | `cc:net.*` 被拒，房间不可达 |
+| `send:messages` | `chat` | `cc:chat.send` 被拒 |
+| `http` + `http.hosts` | `http` | 连接都不开 |
+
+`compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
+
+## 9 `host.min_version` 的真相
+
+它**只是声明**，不是闸门：今天的宿主不会因为它拒绝安装或拒绝运行。别用它做兼容分支——兼容看 `cc:init.bridge`。
+`--validate-extension` 会把它和当前版本比一下并提示，仅此而已。
+
+## 10 什么算破坏性变更（v1 里不许做）
+
+- 改消息名、字段名、字段类型、字段语义；
+- 收紧已有上限（放宽可以）；
+- 把「总是有的字段」变成「有时没有」；
+- 改拒绝的**前提**（同样是缺授权，不能今天还报 `not granted`、明天变成别的话）；
+- 改 `rid` 回显规则；
+- 在视图没请求时主动推一种 v1 没列的新消息。
+
+要动这些，就发 v2，并在 `cc:init.bridge` 里说 2；v1 的包按 v1 继续跑。
+
+## 11 自检三件套
+
+1. **命令行校验**
+
+   ```
+   c-chat --validate-extension <包目录>
+   c-chat --validate-extension <包目录> --json
+   c-chat --validate-extension <包目录> --report check.txt
+   ```
+
+   它跑的是安装器**同一套** `Manifest::parse`，再核对「声明的入口是不是真在文件夹里」。退出码：`0` 收、`1` 拒、`2` 参数错。
+   Windows 的 release 版会 attach 到启动它的控制台；从快捷方式启动没有控制台时，用 `--report <文件>`。
+
+2. **视图自己的日志**：`cc:log` → 设置页「开发者」面板（最近 120 行，带等级）。被拒绝的请求也会以 `{ok:false}` 回到你的页面，别吞掉 `error`。
+
+3. **存盘即见**：宿主每 2.5 秒比一次包指纹，变了在视图上方给一条「文件已改 · 重新载入」。不用重启应用。
+
+目前**没有**独立的 mock 主机。最省事的本地回路是：debug 版应用 + 一个最小包（`panel.html` 只做 `parent.postMessage`），改完存盘、点重新载入。
+
+## 12 v1 明确不做
+
+- **wasm guest 没有桥**。沙箱的立场是零 host import；`cc:*` 只有页面能用。
+- 视图摸不到 DOM、剪贴板、文件选择器、系统通知。
+- 没有流式响应、没有上传分片、没有 cookie jar、不跟跳转。
+- 没有跨包消息：两个扩展互相说不了话。
+- 没有运行时改材质。主题是清单里两个颜色，模糊/半透明/阴影属于宿主。

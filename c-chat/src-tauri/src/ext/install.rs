@@ -58,7 +58,8 @@ pub const DEFAULT_LIMITS: Limits = Limits {
 };
 
 /// A manifest is a small JSON file; 256 KiB is already someone showing off.
-const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
+/// Shared with the CLI validator (card 20): one cap, two readers.
+pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 /// Longest relative member path we are willing to create.
 const MAX_REL_PATH_BYTES: usize = 512;
 /// Windows refuses longer single names; keep it a rule, not an error at write.

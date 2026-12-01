@@ -657,6 +657,15 @@ pub(crate) fn mark_data_dir_hidden(dir: &std::path::Path) {
 mod live_tests;
 
 fn main() {
+    // Card 20: `--validate-extension` is answered before any window, database
+    // or single-instance lock exists. Nothing below this line runs for it, so a
+    // CI job can check a package on a headless machine — or while the app is
+    // already open. See docs/BRIDGE.md §11.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = ext::check::run_cli(&args) {
+        std::process::exit(code);
+    }
+
     if let Err(message) = run_app() {
         show_native_error("C-Chat 启动失败", &message);
         std::process::exit(1);
