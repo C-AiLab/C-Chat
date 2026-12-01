@@ -230,6 +230,32 @@ export default function ExtensionFrame({
       }
     };
 
+    // Card 23: one file the user picks in a native dialog. The view never learns
+    // the path — it gets a handle, and the handle dies when the package does.
+    const handleFile = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyBoard = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:file.result', rid, ...body },
+          '*',
+        );
+      };
+      try {
+        if (data.type === 'cc:file.pick') {
+          const purpose = typeof data.purpose === 'string' ? data.purpose : undefined;
+          const picked = await api.extFilePick(extensionId, purpose);
+          if (!picked) replyBoard({ ok: false, cancelled: true, error: 'the user cancelled' });
+          else replyBoard({ ok: true, ...picked });
+        } else if (data.type === 'cc:file.read') {
+          const handle = typeof data.handle === 'string' ? data.handle : '';
+          const out = await api.extFileRead(extensionId, handle);
+          replyBoard({ ok: true, ...out });
+        }
+      } catch (e) {
+        replyBoard({ ok: false, error: String(e) });
+      }
+    };
+
     // Card 22: the system clipboard. Never silent — a successful write raises a
     // toast in the app, because the text is now readable by every other program.
     const handleClipboard = async (data: Record<string, unknown>) => {
@@ -317,6 +343,8 @@ export default function ExtensionFrame({
         void handleHttp(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
         void handleChat(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:file.')) {
+        void handleFile(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:clipboard.')) {
         void handleClipboard(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:notify.')) {

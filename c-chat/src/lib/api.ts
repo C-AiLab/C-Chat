@@ -679,6 +679,16 @@ export const api = {
    *  the host takes the text back after a minute unless something replaced it. */
   extClipboardWrite: (id: string, text: string) =>
     invoke<number>('ext_clipboard_write', { id, text }),
+  /** Card 23: ask the user for one file in a native dialog. Resolves to a
+   *  handle the view can read, or null if the user cancelled. */
+  extFilePick: (id: string, purpose?: string) =>
+    invoke<{ handle: string; name: string; size: number } | null>('ext_file_pick', {
+      id,
+      purpose: purpose ?? null,
+    }),
+  /** Card 23: read one picked file as text (≤ 1 MiB, UTF-8 only). */
+  extFileRead: (id: string, handle: string) =>
+    invoke<{ name: string; size: number; text: string }>('ext_file_read', { id, handle }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

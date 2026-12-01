@@ -103,6 +103,8 @@ pub fn forget_all() {
     super::notify::forget_all();
     // And clipboard budgets (card 22).
     super::clipboard::forget_all();
+    // And picked-file handles (card 23).
+    super::files::forget_all();
 }
 
 // ---------------------------------------------------------------------------

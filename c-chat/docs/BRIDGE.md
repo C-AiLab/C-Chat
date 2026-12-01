@@ -201,6 +201,32 @@ parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef
 
 这条消息也是**加法**，`bridge` 仍然是 `1`。
 
+### 4.10 文件：`cc:file.pick` / `cc:file.read`
+
+```js
+// 请用户选一个文件
+parent.postMessage({ type: 'cc:file.pick', rid: 3, purpose: '导入一份名单' }, '*');
+// → { type: 'cc:file.result', rid: 3, ok: true, handle: 'f1', name: '名单.csv', size: 2048 }
+// → { type: 'cc:file.result', rid: 3, ok: false, cancelled: true, error: 'the user cancelled' }
+
+// 读它
+parent.postMessage({ type: 'cc:file.read', rid: 4, handle: 'f1' }, '*');
+// → { type: 'cc:file.result', rid: 4, ok: true, name: '名单.csv', size: 2048, text: '…' }
+// → { type: 'cc:file.result', rid: 4, ok: false, error: 'too large: …' }
+```
+
+两条请求共用一个应答类型 `cc:file.result`，靠 `rid` 对应。
+
+- **拿不到路径。** 应答里只有 `handle`、`name`、`size`。没有绝对路径、没有目录、没有"读我旁边那个文件"。`name` 只是文件名，用来显示。
+- **`purpose` 会出现在对话框标题里**，最多 80 字，控制字符被丢掉；不填就写 `` Pick a file for `你的 id` ``。用户有权知道是谁在问。
+- **选中 ≠ 永久可读。** 每个包最多同时留 **16 个 handle**；关掉扩展、卸载、重启应用，全部作废，再读要重新选。
+- **只读文本，一次 ≤ 1 MiB。** 不是 UTF-8 就报错（`not a text file`）。大于 1 MiB 的文件在读的时候被拒；选的时候就超过 64 MiB 的，当场拒。
+- **读也有额度**：**30 次/分钟**、**8 MiB/分钟**。
+- **取消不是错误**：`ok:false, cancelled:true`。视图该安静地什么都不做。
+- 宿主记账写 `` `2048 bytes from `名单.csv`` ``——**记字节数和文件名，不记内容**。
+
+这是**加法**，`bridge` 仍然是 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -214,7 +240,7 @@ parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify / clipboard
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify / clipboard / files
 
   // 容器上下文，视容器而定：
   container: 'canvas',
@@ -227,7 +253,7 @@ parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef
 
 ### 5.2 四种应答
 
-`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result`、`cc:clipboard.result` 同一个形状：
+`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result`、`cc:clipboard.result`、`cc:file.result` 同一个形状：
 
 ```js
 { type: 'cc:net.result', rid: 2, ok: false, error: 'rate limit: 60 requests per minute' }
@@ -261,6 +287,7 @@ parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef
 | 聊天 | 500 字 · 20 条/分 |
 | 通知 | 200 字 · 3 秒间隔 · 5 条/分 |
 | 剪贴板 | 8000 字 · 1 秒间隔 · 10 次/分 · 60 秒后收回 |
+| 文件 | 16 个 handle/包 · 1 MiB/次读取 · 30 次/分 · 8 MiB/分 · 选时上限 64 MiB |
 | 日志 | 500 字/行 · 120 行/包 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
@@ -274,6 +301,7 @@ parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef
 | `http` + `http.hosts` | `http` | 连接都不开 |
 | `notify` | `services` 里有 `notify` | `cc:notify` 被拒，系统一条通知都不会弹 |
 | `clipboard:write` | `services` 里有 `clipboard` | `cc:clipboard.set` 被拒，剪贴板一个字节都不动 |
+| `files:read:picked` | `services` 里有 `files` | 连文件对话框都不弹，`cc:file.*` 一律被拒 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 

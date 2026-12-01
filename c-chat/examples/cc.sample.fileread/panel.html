@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>读一页</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      button {
+        font: inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+        align-self: flex-start;
+      }
+      button:disabled { opacity: .5; cursor: default; }
+      .meta { font-size: 11px; opacity: .7; min-height: 14px; }
+      pre {
+        margin: 0; padding: 8px; border-radius: 8px; max-height: 260px; overflow: auto;
+        border: 1px solid rgba(127,127,127,.25);
+        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre-wrap; word-break: break-word;
+      }
+      .err { color: #c0392b; font-size: 11px; min-height: 14px; }
+      .note { font-size: 11px; opacity: .65; }
+    </style>
+  </head>
+  <body>
+    <button id="go">选一个文本文件</button>
+    <div class="meta" id="meta"></div>
+    <div class="err" id="err"></div>
+    <pre id="out" hidden></pre>
+    <div class="note">
+      只有你亲手选中的那一个文件能读，且只读纯文本、每次最多 1 MB；
+      关掉这个扩展，手上所有「已选」就作废。
+    </div>
+
+    <script>
+      var rid = 0;
+      var pending = {};
+      var canRead = false;
+      var err = document.getElementById('err');
+      var meta = document.getElementById('meta');
+      var out = document.getElementById('out');
+
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!d || typeof d.type !== 'string') return;
+        if (d.type === 'cc:init') {
+          canRead = (d.services || []).indexOf('files') >= 0;
+          document.getElementById('go').disabled = !canRead;
+          if (!canRead) {
+            err.textContent = '宿主没有打开这个权限（设置 → 扩展 → 允许「读你选的文件」）。';
+          }
+        } else if (d.type === 'cc:file.result') {
+          var done = pending[d.rid];
+          if (done) { done(d); delete pending[d.rid]; }
+        }
+      });
+
+      function ask(msg, cb) {
+        var id = ++rid;
+        pending[id] = cb;
+        parent.postMessage(msg, '*');
+      }
+
+      document.getElementById('go').addEventListener('click', function () {
+        err.textContent = '';
+        meta.textContent = '';
+        out.hidden = true;
+        ask({ type: 'cc:file.pick', rid: ++rid, purpose: '读一页想看看它的开头' }, function (r) {
+          if (!r.ok) {
+            if (!r.cancelled) err.textContent = String(r.error || '选文件失败');
+            return;
+          }
+          meta.textContent = r.name + ' · ' + r.size + ' 字节';
+          ask({ type: 'cc:file.read', rid: ++rid, handle: r.handle }, function (read) {
+            if (!read.ok) { err.textContent = String(read.error || '读失败'); return; }
+            var text = read.text;
+            out.textContent = text.length > 2000 ? text.slice(0, 2000) + '\n……（只显示前 2000 字）' : text;
+            out.hidden = false;
+          });
+        });
+      });
+
+      parent.postMessage({ type: 'cc:ready' }, '*');
+    </script>
+  </body>
+</html>

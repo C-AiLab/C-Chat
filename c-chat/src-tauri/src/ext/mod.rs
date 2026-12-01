@@ -36,6 +36,8 @@ pub mod check;
 pub mod notify;
 /// The system clipboard, taken back after a minute (card 22).
 pub mod clipboard;
+/// Files the user picked in a dialog, by handle (card 23).
+pub mod files;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -634,6 +636,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow") {
         out.push("clipboard".to_string());
     }
+    // Card 23: picked files.
+    if grant_of(db, &manifest.id, "files:read:picked").as_deref() == Some("allow") {
+        out.push("files".to_string());
+    }
     // Card 18: the proxy is a service only when the package declared hosts *and*
     // the user let it out. A view that sees no `http` here should render a
     // degraded panel, not a "request failed" banner.
@@ -804,6 +810,8 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
         notify::forget(id);
         // And the clipboard budget (card 22).
         clipboard::forget(id);
+        // And every handle it picked (card 23).
+        files::forget(id);
     }
     runtime::refresh(db, root);
     Ok(())
@@ -885,6 +893,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     net::forget(id);
     notify::forget(id);
     clipboard::forget(id);
+    files::forget(id);
 
     // Then the rows. Grants and the storage drawer are the two things the user
     // would be surprised to find still there after "删掉".

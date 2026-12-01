@@ -230,6 +230,59 @@ pub fn ext_clipboard_write(
     Ok(chars)
 }
 
+/// Card 23: ask the user, in a native dialog, for one file.
+///
+/// The door is checked **before** the dialog opens: a package the user has not
+/// allowed cannot make a file chooser appear. The dialog's answer is turned into
+/// a handle inside `ext::files`; the path never crosses to the view.
+#[tauri::command]
+pub async fn ext_file_pick(
+    app: tauri::AppHandle,
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    purpose: Option<String>,
+) -> Result<Option<serde_json::Value>, String> {
+    let state = mgr.current();
+    ext::files::check_door(&state.db, &id)?;
+
+    let title: String = purpose
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let title = if title.trim().is_empty() {
+        format!("Pick a file for `{id}`")
+    } else {
+        format!("{} — for `{id}`", title.trim())
+    };
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog().file().set_title(&title).blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("the file dialog failed: {e}"))?;
+
+    let Some(path) = picked else {
+        return Ok(None); // cancelled: not an error, and nothing is remembered
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("the file dialog returned no path: {e}"))?;
+    ext::files::pick(&state.db, &id, &path).map(Some)
+}
+
+/// Card 23: read one picked file. Text only, one MiB per read.
+#[tauri::command]
+pub fn ext_file_read(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    handle: String,
+) -> Result<ext::files::ReadOut, String> {
+    ext::files::read(&mgr.current().db, &id, &handle)
+}
+
 #[tauri::command]
 pub fn ext_notify(
     mgr: State<'_, Arc<AccountManager>>,

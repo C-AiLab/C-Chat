@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 7 项**：`storage`(L1)、`notify`(L1)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 14 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 8 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 13 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1383,3 +1383,51 @@ error[E0583]: file not found for module `net`
 
 1. 云主机的**根文件系统被重置过一次**（`/home/user` 还在，`/usr` 回到了基础镜像）：链接时突然报 `unable to find library -lgdk-3 / -lwebkit2gtk-4.1`，看起来像代码坏了，其实是开发版系统库没了。把同一串 `apt-get install` 再装一遍即恢复，`/home/user/cc-target` 的缓存仍然有效，只重链不重编。
 2. 门禁测试第一版写错了顺序：**启用**要求每个声明过的权限都已被回答（`allow` 或 `deny`），默认的 `ask` 不算回答，所以"先启用、再授权"会被 `answer these permission questions first` 挡下。正确顺序是**先答 `deny`、再启用、验拒绝、再改 `allow`、验写入**。这条规则本身是对的——没有运行时弹窗时，一个 `ask` 就是个谎。
+
+## 35. 卡 23：第三扇门 —— `files:read:picked`
+
+### 35.1 大东西不能整个给
+
+"文件"是包能伸手碰到的东西里最大的一个。v2 从一开始就没打算给"一个文件夹"——给文件夹等于给路径，给路径等于给"我下次直接来"，那这扇门就再也关不上了。
+
+所以这一扇门的形状是**句柄**，不是路径：
+
+1. 包发 `cc:file.pick`，宿主弹**系统原生的选文件对话框**（不是网页里仿的），标题里写着是谁在问；
+2. 用户选了，宿主把路径留在自己这边，只回 `handle`、文件名、大小；
+3. 包拿 `handle` 发 `cc:file.read` 才读得到内容；
+4. 包被关掉/卸载/应用重启，所有 handle 作废。
+
+**包永远不会知道文件在哪。** 它没法"顺便读一下旁边那个"，也没法记住位置明天再来。
+
+### 35.2 五条锁
+
+1. **权限 + 开关 + 每一次选。** `files:read:picked` 进 `KNOWN_PERMISSIONS`（现 8 项），风险 `Medium`，梯子 **L2**（"只碰你点名的"）。但允许了这个权限，也只是"允许它来问你"；真正能读到什么，取决于用户当场选了什么。
+2. **门禁在对话框之前。** 没允许的包连对话框都弹不出来——不能让一个包用"系统窗口"当骚扰手段。这一条在测试里是单独一条断言（`the_switch_and_the_grant_come_before_the_pick`）。
+3. **16 个 handle、30 次读取/分钟、1 MiB 一次、8 MiB 一分钟。** 选的时候 >64 MiB 当场拒；读的时候 >1 MiB 拒。只认 UTF-8 文本，二进制给一句 `not a text file`。
+4. **取消不是错误。** `ok:false, cancelled:true`，视图该安静。把"用户点了取消"当成失败弹红字，是最招人烦的界面错误之一。
+5. **账本记字节数和文件名，不记内容。** `"2048 bytes from \`名单.csv\`"`——名字是为了让用户在审计列表里认出"它读的是哪一份"，内容是用户的东西，宿主不留。
+
+### 35.3 顺带改了梯子的守卫（这次是规则错了，不是代码错了）
+
+加这个权限时，原来的守卫红了：它要求 `(Low, L1)` / `(Medium, L3)` / `(High, L4)` 一一对应。可**风险**回答"多糟"，**档位**回答"多远"，这是两个轴，硬绑成一个双射是把两件事混成一件。最直接的证据就是 `files:read:picked`：它就该落在 L2，它的风险就是 Medium（读错一个文件不算灾难，也不算没事），可这个组合在原规则里根本不存在。
+
+改成单向约束：**越往外，风险不许更低**。L1 ≥ Low、L2/L3 ≥ Medium、L4 ≥ High。改完 8 项全部通过，语义也比原来诚实——卡 22 那次"被测试逼着把 clipboard 从 L2 挪到 L3"其实是我把规则当成了物理定律，正确的做法是改规则。
+
+### 35.4 落地的位置
+
+- `src-tauri/src/ext/files.rs`（新文件，约 400 行）：`Shelf`（每个包一张，`handle → 路径/名字/大小`）+ `Meter`（30 次/分钟、8 MiB/分钟）+ `pick()` + `read()` + `forget()`/`forget_all()`。`describe()` 负责"能给视图看的那几个字段"，测试断言它的 JSON 里**不含路径**。
+- `commands/ext.rs`：`ext_file_pick`（先 `check_door`，再 `spawn_blocking` 里跑 `blocking_pick_file`，避免在 UI 线程上开模态框）与 `ext_file_read`；两个都注册进 `main.rs`。
+- `ext/mod.rs` / `ext/runtime.rs`：`services_for` 在允许时给出 `files`；停用、卸载、`forget_all` 都清句柄。
+- 前端：`api.extFilePick` / `api.extFileRead`，`ExtensionFrame` 的 `cc:file.*` → `cc:file.result`；文案 `permName.filesReadPicked` =「读你选的文件」、`permDesc.filesReadPicked`。
+- 桥接契约：`docs/BRIDGE.md` §4.10 + 上限表 + 权限表 + `services` 列表。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.fileread`（一个按钮 → 选文件 → 读前 2000 字），`main --validate-extension` 退出码 0。
+
+### 35.5 这一段的验证
+
+- `cargo test`：**235 passed / 0 failed**，**0 警告**（卡 23 新增 7 条：句柄不带路径、门禁先于对话框、未知句柄/目录、非文本、关包即失效、16 个上限、读取限频）
+- `npx tsc --noEmit`：零错误；`npm run build`：通过
+- `main --validate-extension examples/cc.sample.fileread` → 退出码 0
+
+**踩到的坑**：测试第一版把六个用例都塞进同一个包 id，句柄表是进程级全局的，于是并行跑的时候互相把对方的 shelf 清空，`the_shelf_has_a_bottom` 单独跑过、一起跑就红。修法是每个用例用自己的包 id（`cc.files.<tag>`），`Drop` 里顺手 `forget`。教训很朴素：**全局状态 + 相同 key = 偶发红灯**，写第一版时就该分开。
+
+**没验的**：真的弹出系统对话框。云主机没有桌面会话，`blocking_pick_file` 只能返回错误；对话框本身还是要到有桌面的机器上点一次。

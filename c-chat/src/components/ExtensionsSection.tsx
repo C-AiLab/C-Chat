@@ -55,6 +55,7 @@ const PERM_KEY: Record<string, string> = {
   http: 'http',
   notify: 'notify',
   'clipboard:write': 'clipboardWrite',
+  'files:read:picked': 'filesReadPicked',
 };
 
 function permKey(name: string): string {

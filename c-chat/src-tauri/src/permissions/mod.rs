@@ -72,7 +72,10 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 21: one desktop notice. L1 because a notice carries no payload back
     // and writes nothing to disk; still a door, still the user's switch.
     "notify",
-    // Card 22: the system clipboard. L2 — the text spills into every other
+    // Card 23: files the user picked in a native dialog, one at a time. The
+    // package never learns the path — it gets a handle the host can drop.
+    "files:read:picked",
+    // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
     // Card 18: outbound HTTP, host by host. The door exists now, so the name
@@ -87,6 +90,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "storage" => RiskLevel::Low,
         "notify" => RiskLevel::Low,
         "clipboard:write" => RiskLevel::Medium,
+        "files:read:picked" => RiskLevel::Medium,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -300,7 +304,10 @@ mod tests {
         // Card 22: `clipboard:write` joined it when the clipboard door opened.
         assert!(KNOWN_PERMISSIONS.contains(&"clipboard:write"));
         assert_eq!(risk_of("clipboard:write"), RiskLevel::Medium);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 7);
+        // Card 23: so did `files:read:picked`.
+        assert!(KNOWN_PERMISSIONS.contains(&"files:read:picked"));
+        assert_eq!(risk_of("files:read:picked"), RiskLevel::Medium);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 8);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -389,12 +396,21 @@ mod tests {
                 RiskLevel::Critical,
                 "`{perm}` is offered but graded Critical"
             );
-            match (risk_of(perm), layer) {
-                (RiskLevel::Low, Layer::L1) => {}
-                (RiskLevel::Medium, Layer::L3) => {}
-                (RiskLevel::High, Layer::L4) => {}
-                (risk, l) => panic!("`{perm}` is {risk:?} and on {}", l.as_str()),
-            }
+            // Risk grades how bad, the rung grades how far — two axes, so not a
+            // bijection. The rule is one-way: a wider door is never graded
+            // lower than a narrower one. Medium therefore spans L2 (one thing
+            // the user pointed at) and L3 (a whole category).
+            let floor = match layer {
+                Layer::L1 => RiskLevel::Low,
+                Layer::L2 | Layer::L3 => RiskLevel::Medium,
+                Layer::L4 => RiskLevel::High,
+            };
+            assert!(
+                risk_of(perm) >= floor,
+                "`{perm}` is on {} but only graded {:?}",
+                layer.as_str(),
+                risk_of(perm)
+            );
         }
     }
 
@@ -403,7 +419,7 @@ mod tests {
         // Defined ≠ declareable: a manifest may only name what the code backs.
         let unimplemented = [
             // `notify` left this list in card 21: ext::notify now raises one.
-            "files:read:picked",
+            // `files:read:picked` left it in card 23.
             "files:write:picked",
             // `clipboard:write` left it in card 22.
             "files:read:common",

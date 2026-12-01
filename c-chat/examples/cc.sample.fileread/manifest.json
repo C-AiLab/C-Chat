@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.fileread",
+  "name": "读一页",
+  "version": "1.0.0",
+  "description": "卡 23 的最小样例：你在系统对话框里选一个文本文件，它把第一屏读出来。包拿不到路径。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "读一页",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "选一个文本文件，读它的开头"
+    }
+  ],
+  "permissions": ["files:read:picked"]
+}
