@@ -166,6 +166,22 @@ parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
 
 `level` 取 `debug` / `info` / `warn` / `error`，未知值落到 `info`。单行 ≤ **500 字**，换行被压平成空格。每个包在内存里留最近 **120 行**，设置页「开发者」里能看、能清。宿主丢弃也不会影响视图。
 
+### 4.8 通知：`cc:notify`
+
+```js
+parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*');
+```
+
+应答（`cc:notify.result`）：`{ ok: true }` / `{ ok: false, error }`。
+
+- **标题不是你的。** 视图只给正文，通知标题永远是包自己的名字。所以一条通知不可能伪装成某人发的消息、伪装成 C-Chat 本身、或伪装成别的包。
+- ≤ **200 字**；换行被压平成空格，控制字符被丢掉。
+- ≤ **3 秒一条**、≤ **5 条/分钟**。
+- 系统可能拒绝（关掉了通知、Linux 没有通知服务），那就 `ok:false`，理由原样给你。
+- 宿主记账只记字数和标题，**不记正文**：用户在通知里看到的话，宿主不该再留一份。
+
+这条消息是**加法**，`bridge` 仍然是 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -179,7 +195,7 @@ parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify
 
   // 容器上下文，视容器而定：
   container: 'canvas',
@@ -192,7 +208,7 @@ parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
 
 ### 5.2 四种应答
 
-`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result` 同一个形状：
+`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result` 同一个形状：
 
 ```js
 { type: 'cc:net.result', rid: 2, ok: false, error: 'rate limit: 60 requests per minute' }
@@ -224,6 +240,7 @@ parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
 | 帧 | 2048 B · 发 30 帧/s · 收 120 帧/s |
 | 出口 | 8 host · 2048 字符 URL · 16 头 · 256 KiB 请求体 · 1 MiB 响应 · 10 s · 60 次/分 · 16 MiB/分 |
 | 聊天 | 500 字 · 20 条/分 |
+| 通知 | 200 字 · 3 秒间隔 · 5 条/分 |
 | 日志 | 500 字/行 · 120 行/包 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
@@ -235,6 +252,7 @@ parent.postMessage({ type: 'cc:log', level: 'warn', text: 'no data yet' }, '*');
 | `access:network` + 声明了房间 | `realtime` | `cc:net.*` 被拒，房间不可达 |
 | `send:messages` | `chat` | `cc:chat.send` 被拒 |
 | `http` + `http.hosts` | `http` | 连接都不开 |
+| `notify` | `services` 里有 `notify` | `cc:notify` 被拒，系统一条通知都不会弹 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 

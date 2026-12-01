@@ -203,7 +203,8 @@
       "readMessages": "New messages",
       "sendMessages": "Speaks as you",
       "accessNetwork": "Friend network",
-      "http": "Named websites"
+      "http": "Named websites",
+      "notify": "A desktop notice"
     },
     "layer": {
       "l1": "L1 · itself",
@@ -238,7 +239,8 @@
       "readMessages": "Only new-message events — it cannot read history",
       "accessNetwork": "Small live packets through your friend list only, never the open internet",
       "sendMessages": "Sends messages for you, each tagged with its name, rate limited",
-      "http": "Reaches only the hosts listed here, every request audited, the query string never logged"
+      "http": "Reaches only the hosts listed here, every request audited, the query string never logged",
+      "notify": "May raise one system notification; the title is always its own name, rate limited"
     }
   },
   "files": {

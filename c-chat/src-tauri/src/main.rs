@@ -901,6 +901,7 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_http_request,
             // card 19: the host's ledger, read back to the person it protects.
             commands::ext::extension_audit,
+            commands::ext::ext_notify,
             // card 8: the realtime band (rooms + frames + presence).
             commands::ext::ext_net_join,
             commands::ext::ext_net_leave,

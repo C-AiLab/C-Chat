@@ -99,6 +99,8 @@ pub fn forget_all() {
     super::channel::close_everything();
     // Chat budgets belong to the same account boundary.
     super::chat::forget_all();
+    // So do notice budgets (card 21).
+    super::notify::forget_all();
 }
 
 // ---------------------------------------------------------------------------

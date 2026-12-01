@@ -1290,3 +1290,48 @@ error[E0583]: file not found for module `net`
 - **没有 mock 主机。** 仓库里没有 `mock-cc-host.js` 这类东西（曾以为有），契约的自检靠"debug 版应用 + 最小包 + 存盘即见"。
 - **契约只覆盖页面桥，不覆盖 wasm。** guest 是零 host import，`cc:*` 它一条也用不了。
 - `--json` 的形状冻结了，但**没有版本号字段**。要改它，请同时给一个新字段而不是改旧的。
+
+## 33. 卡 21：第一扇门 —— `notify`
+
+### 33.1 为什么先开这一扇
+
+三扇待开的门里，`notify` 最小、最常用、也最容易讲清楚风险：**它只往外出，不往回带**。弹一条系统通知，用户看一眼就没了——不写盘、不读回、别的程序也查不到。相比之下，`clipboard:write` 会把内容留在剪贴板里（任何程序都能读），`files:picked` 会碰到真实文件路径。所以顺序是：先让"最小的一扇"跑通，把写法立住，后两扇照着抄。
+
+它同时回答了一个更值钱的问题：**一扇门怎么开才算开对了？** 后面两扇会完全照这个模板走。
+
+### 33.2 四条锁
+
+1. **权限 + 开关，两样都要。** `notify` 进了 `KNOWN_PERMISSIONS`（现在 6 项），风险等级 `Low`，梯子在 L1（自己的抽屉那一档，默认 `allow`）。但"默认为 allow"只对**已声明**它的包生效；包没声明就没有，包没启用就一律拒。
+2. **标题不属于包。** 视图只能给正文，标题永远是包自己的名字。这条锁掉的是最容易想到的伪装：一条通知长得像"某人给你发了消息"、像 C-Chat 自己、或者像另一个扩展。
+3. **一条不能变成一串。** 3 秒间隔、5 条/分钟、200 字。想说的长，请回你的视图里说。
+4. **账本记数不记话。** 审计行写 `"12 chars shown as `闹钟便签`"`，不写正文。用户在通知里看到的那句话，宿主不该再留副本——这是和聊天那条 `chat:send` 故意不同的地方：聊天是聊天记录的一部分，通知不是。
+
+### 33.3 落地的位置
+
+- `src-tauri/src/ext/notify.rs`（新文件）：`prepare()` 负责清洗与标题，`take_slot()` 负责限额，`send()` 把两者串起来调 `tauri_plugin_notification`。拆成三段是为了**前两段能测**——通知本身要有桌面会话，规则不需要。
+- `permissions/mod.rs`：`notify` 进 `KNOWN_PERMISSIONS`，`risk_of → Low`；守卫测试的清单长度从 5 改成 6。
+- `ext/mod.rs`：`services_for` 在授权允许时给出 `notify`（`cc:init.services` 里就有它，视图可以据此降级）；停用和卸载都调 `notify::forget`。
+- `commands/ext.rs` + `main.rs`：`ext_notify` 注册进 `generate_handler!`。
+- 前端：`api.extNotify`、`ExtensionFrame` 的 `cc:notify` → `cc:notify.result`；文案 `permName.notify` / `permDesc.notify`（"弹一条系统通知"）。
+- 桥接契约：`docs/BRIDGE.md` §4.8 加了这条消息，上限表和权限表同步。这是**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.notify`（一个文本框 + 一个按钮 + 依赖 `services` 的降级提示），不依赖构建，30 秒能看懂门怎么用。
+
+### 33.4 已知边界
+
+- **没有点击回调。** 点通知只是把窗口带到前面（系统行为），扩展收不到"用户点了"。要做得对，得先有"扩展能开自己的窗口/页签"——那是另一张卡。
+- **Windows 上要用户允许。** 系统层面关掉了通知，`show()` 会失败，视图会收到 `ok:false` 和系统给的理由；宿主不替系统做决定。
+- **Linux 上可能默默无声。** 没有通知服务（headless、极简 WM）时会报错；VM 上的自动化验收因此只能验规则，不能验"真的弹出来了"。
+
+### 33.5 这一段的验证（第一次在 Linux 上跑完整套）
+
+这一卡顺便把"云主机能不能自己验收"这件事办成了。以前所有编译都回本机的 Windows 上做，云电脑只能写不能验；现在云主机装齐了 `rust 1.100` + `libwebkit2gtk-4.1-dev` 等系统库，能自己跑完整套：
+
+- `cargo test`：**222 passed / 0 failed**，**0 警告**（卡 21 新增 4 条 notify 测试，另修了权限守卫测试里 `notify` 的"未实现"清单）
+- `npx tsc --noEmit`：零错误
+- `npm run build`：通过（`index-hthNOxbg.js` 424.97 kB）
+- `main --validate-extension examples/cc.sample.notify` → 退出码 0；对着一个入口缺失/非法的包跑，退出码 1 并点名是哪一条
+- 代价写在明处：**首次全量编译约 40 分钟**（2 核），之后增量 1 分钟左右；`/home/user/cc-target` 占了约 1 GB
+
+**没有验的**：通知真的弹出来。云主机没有桌面会话，`show()` 只会在有桌面的机器上才有意义——这条留给真机。
+
+踩到的一个坑也记下来：`generate_context!()` 要求 `../dist` 存在，云主机上没有前端产物时它会以 `proc macro panicked` 的形式报错，看起来像代码错。先 `npm run build` 再 `cargo test`。

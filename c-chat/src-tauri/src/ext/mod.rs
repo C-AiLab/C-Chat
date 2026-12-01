@@ -32,6 +32,8 @@ pub mod net;
 /// The installer's judgement, readable from a shell (card 20):
 /// `c-chat --validate-extension <folder>`.
 pub mod check;
+/// One desktop notice, no payload back (card 21).
+pub mod notify;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -622,6 +624,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow") {
         out.push("chat".to_string());
     }
+    // Card 21: raising a notice needs nothing from the package but the grant.
+    if grant_of(db, &manifest.id, "notify").as_deref() == Some("allow") {
+        out.push("notify".to_string());
+    }
     // Card 18: the proxy is a service only when the package declared hosts *and*
     // the user let it out. A view that sees no `http` here should render a
     // degraded panel, not a "request failed" banner.
@@ -788,6 +794,8 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
         chat::forget(id);
         // And for the outbound budget (card 18).
         net::forget(id);
+        // And the notice budget (card 21).
+        notify::forget(id);
     }
     runtime::refresh(db, root);
     Ok(())
@@ -867,6 +875,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     chat::forget(id);
     dev::forget(id);
     net::forget(id);
+    notify::forget(id);
 
     // Then the rows. Grants and the storage drawer are the two things the user
     // would be surprised to find still there after "删掉".

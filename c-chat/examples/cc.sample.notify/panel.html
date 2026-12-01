@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>闹钟便签</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      textarea {
+        width: 100%; min-height: 64px; resize: vertical; box-sizing: border-box;
+        font: inherit; padding: 8px; border-radius: 8px;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button {
+        font: inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button:disabled { opacity: .5; cursor: default; }
+      .note { font-size: 11px; opacity: .65; }
+      .err { color: #c0392b; font-size: 11px; min-height: 14px; }
+    </style>
+  </head>
+  <body>
+    <textarea id="text" maxlength="200">该喝水了</textarea>
+    <button id="go">弹一条通知</button>
+    <div class="err" id="err"></div>
+    <div class="note">标题由宿主决定，永远是「闹钟便签」这个名字；3 秒内不能连发。</div>
+
+    <script>
+      var rid = 0;
+      var pending = {};
+      var canNotify = false;
+      var err = document.getElementById('err');
+
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!d || typeof d.type !== 'string') return;
+        if (d.type === 'cc:init') {
+          canNotify = (d.services || []).indexOf('notify') >= 0;
+          document.getElementById('go').disabled = !canNotify;
+          if (!canNotify) err.textContent = '宿主没有打开通知权限（设置 → 扩展 → 允许「弹一条系统通知」）。';
+        } else if (d.type === 'cc:notify.result') {
+          var done = pending[d.rid];
+          if (done) { done(d); delete pending[d.rid]; }
+        }
+      });
+
+      document.getElementById('go').addEventListener('click', function () {
+        var text = document.getElementById('text').value.trim();
+        if (!text) { err.textContent = '先写一句要说的话。'; return; }
+        err.textContent = '';
+        var id = ++rid;
+        pending[id] = function (r) {
+          err.textContent = r.ok ? '' : String(r.error || '被拒绝了');
+        };
+        parent.postMessage({ type: 'cc:notify', rid: id, text: text }, '*');
+      });
+
+      parent.postMessage({ type: 'cc:ready' }, '*');
+    </script>
+  </body>
+</html>

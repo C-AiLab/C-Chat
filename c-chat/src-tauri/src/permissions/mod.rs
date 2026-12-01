@@ -69,6 +69,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "read:messages",
     "access:network",
     "send:messages",
+    // Card 21: one desktop notice. L1 because a notice carries no payload back
+    // and writes nothing to disk; still a door, still the user's switch.
+    "notify",
     // Card 18: outbound HTTP, host by host. The door exists now, so the name
     // becomes declarable — a manifest may not ask for a permission no code backs.
     "http",
@@ -79,6 +82,7 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
 pub fn risk_of(perm: &str) -> RiskLevel {
     match perm {
         "storage" => RiskLevel::Low,
+        "notify" => RiskLevel::Low,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -284,7 +288,10 @@ mod tests {
         // Card 18: `http` joined the live list when the proxy landed.
         assert!(KNOWN_PERMISSIONS.contains(&"http"));
         assert_eq!(risk_of("http"), RiskLevel::High);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 5);
+        // Card 21: `notify` joined it when the notice door opened.
+        assert!(KNOWN_PERMISSIONS.contains(&"notify"));
+        assert_eq!(risk_of("notify"), RiskLevel::Low);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 6);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -386,7 +393,7 @@ mod tests {
     fn every_defined_door_that_is_not_built_stays_undeclarable() {
         // Defined ≠ declareable: a manifest may only name what the code backs.
         let unimplemented = [
-            "notify",
+            // `notify` left this list in card 21: ext::notify now raises one.
             "files:read:picked",
             "files:write:picked",
             "clipboard:write",

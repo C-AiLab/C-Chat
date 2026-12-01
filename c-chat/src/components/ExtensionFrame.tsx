@@ -229,6 +229,27 @@ export default function ExtensionFrame({
       }
     };
 
+    // Card 21: one desktop notice. Text only — the title is the host's, so the
+    // notice can never be dressed up as a message from a person or from C-Chat.
+    const handleNotify = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyNotify = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:notify.result', rid, ...body },
+          '*',
+        );
+      };
+      const text = typeof data.text === 'string' ? data.text : '';
+      try {
+        if (data.type === 'cc:notify') {
+          await api.extNotify(extensionId, text);
+          replyNotify({ ok: true });
+        }
+      } catch (e) {
+        replyNotify({ ok: false, error: String(e) });
+      }
+    };
+
     // The chat service: one message into the conversation this view was opened
     // in. Target and attribution come from the host, never from the frame.
     const handleChat = async (data: Record<string, unknown>) => {
@@ -273,6 +294,8 @@ export default function ExtensionFrame({
         void handleHttp(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
         void handleChat(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:notify.')) {
+        void handleNotify(data);
       } else if (data.type === 'cc:log') {
         // The developer's own log line (card 13). Best effort: a throttled or
         // refused line must never break the view that wrote it.

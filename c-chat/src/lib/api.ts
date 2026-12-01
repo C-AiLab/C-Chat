@@ -411,7 +411,8 @@ export interface ExtensionInfo {
    * manifest declared `http.hosts`; `reachable` is the honest bit (on + granted).
    */
   http?: ExtensionHttpInfo | null;
-  /** Host services live under the current grants (`storage`, `realtime`). */
+  /** Host services live under the current grants
+   *  (`storage`, `realtime`, `chat`, `http`, `notify`). */
   services?: string[];
 }
 
@@ -671,6 +672,9 @@ export const api = {
   // view cannot fake attribution or address an arbitrary chat.
   extChatSend: (id: string, chatId: string, chatType: string, text: string) =>
     invoke<ExtChatResult>('ext_chat_send', { id, chatId, chatType, text }),
+  /** Card 21: one desktop notice. The title is always the package's own name —
+   *  a view supplies text only, so a notice cannot pose as a person or as the app. */
+  extNotify: (id: string, text: string) => invoke<void>('ext_notify', { id, text }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

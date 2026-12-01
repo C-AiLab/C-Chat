@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.notify",
+  "name": "闹钟便签",
+  "version": "1.0.0",
+  "description": "卡 21 的最小样例：一个按钮，弹一条系统通知。没有 wasm、没有构建步骤。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "闹钟便签",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "写下要提醒自己的一句话，点一下弹通知"
+    }
+  ],
+  "permissions": ["notify"]
+}

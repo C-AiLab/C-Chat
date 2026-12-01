@@ -211,6 +211,19 @@ pub async fn ext_chat_send(
     crate::ext::chat::send(&state, &app, &id, &chat_id, &chat_type, &text).await
 }
 
+/// Card 21: one desktop notice. The title is the host's, the budget is the
+/// host's, and the ledger keeps the length rather than the text.
+#[tauri::command]
+pub fn ext_notify(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    id: String,
+    text: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    crate::ext::notify::send(&app, &state.db, &id, &text)
+}
+
 #[tauri::command]
 pub fn set_extension_permission(
     mgr: State<'_, Arc<AccountManager>>,
