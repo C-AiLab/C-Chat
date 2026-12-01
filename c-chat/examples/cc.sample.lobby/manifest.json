@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.lobby",
+  "name": "Shared pointer",
+  "version": "1.0.0",
+  "description": "Everyone in the room sees where your cursor is. No server, no account: frames ride C-Chat's own P2P band.",
+  "author": "C-Chat",
+  "views": [
+    {
+      "id": "board",
+      "title": "Shared pointer",
+      "container": "canvas",
+      "entry": "board.html",
+      "description": "Move your cursor; friends who opened this room see a dot with your peer id."
+    }
+  ],
+  "permissions": ["access:network"],
+  "realtime": { "rooms": ["lobby"] }
+}

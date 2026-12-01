@@ -1,0 +1,13 @@
+# Statically link the MSVC C runtime so the executable runs on machines
+# without the Visual C++ Redistributable (fixes "VCRUNTIME140_1.dll missing").
+# Final-link note: the official Windows recipe (scripts/build_windows.sh)
+# injects the machine-local libucrt explicit input via env var, which
+# REPLACES these target rustflags — keep both sides in sync (REPRO_AUDIT.md N7).
+# Since A2 (REPRO_AUDIT.md N8) that same env var also carries
+# --remap-path-prefix entries (workspace/CARGO_HOME/target → fixed virtual
+# roots) plus the canonicalization step scripts/canon_pe_guid.py (N16).
+# Those are machine-local by construction and can never live in this file:
+# any change to this rustflags list MUST be mirrored into RECIPE_RUSTFLAGS
+# (or vice versa) or the two build paths will silently diverge.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

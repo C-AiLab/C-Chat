@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>专注计时</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      #clock { font-size: 34px; font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: 1px; }
+      #phase { font-size: 11px; opacity: 0.6; }
+      .row { display: flex; gap: 6px; }
+      button {
+        padding: 5px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+      }
+      button.primary { border-color: transparent; background: rgba(99, 102, 241, 0.15); color: #6366f1; }
+      footer { font-size: 11px; opacity: 0.5; }
+    </style>
+  </head>
+  <body>
+    <div id="clock">25:00</div>
+    <div id="phase">专注 · 第 1 轮</div>
+    <div class="row">
+      <button id="toggle" class="primary">开始</button>
+      <button id="reset">重置</button>
+    </div>
+    <footer>纯 HTML 视图 · 零权限 · 零构建</footer>
+
+    <script>
+      // 这一整个扩展只有一个 html 文件：不需要 wasm，不需要权限。
+      // 也说明"加一个视图"真的可以廉价到这种程度。
+      var FOCUS = 25 * 60;
+      var BREAK = 5 * 60;
+      var remaining = FOCUS;
+      var round = 1;
+      var phase = 'focus';
+      var running = false;
+      var tick = null;
+
+      var clock = document.getElementById('clock');
+      var phaseEl = document.getElementById('phase');
+      var toggle = document.getElementById('toggle');
+      var reset = document.getElementById('reset');
+
+      function fmt(s) {
+        var m = Math.floor(s / 60);
+        var ss = s % 60;
+        return (m < 10 ? '0' : '') + m + ':' + (ss < 10 ? '0' : '') + ss;
+      }
+
+      function render() {
+        clock.textContent = fmt(remaining);
+        phaseEl.textContent =
+          (phase === 'focus' ? '专注' : '休息') + ' · 第 ' + round + ' 轮';
+        toggle.textContent = running ? '暂停' : '开始';
+        reportHeight();
+      }
+
+      function reportHeight() {
+        parent.postMessage({ type: 'cc:resize', height: document.body.scrollHeight + 24 }, '*');
+      }
+
+      function step() {
+        remaining -= 1;
+        if (remaining <= 0) {
+          if (phase === 'focus') {
+            phase = 'break';
+            remaining = BREAK;
+          } else {
+            phase = 'focus';
+            round += 1;
+            remaining = FOCUS;
+          }
+        }
+        render();
+      }
+
+      toggle.addEventListener('click', function () {
+        running = !running;
+        if (running) tick = setInterval(step, 1000);
+        else clearInterval(tick);
+        render();
+      });
+
+      reset.addEventListener('click', function () {
+        running = false;
+        clearInterval(tick);
+        phase = 'focus';
+        round = 1;
+        remaining = FOCUS;
+        render();
+      });
+
+      window.addEventListener('message', function (ev) {
+        if (ev.source !== parent) return;
+        if ((ev.data || {}).type === 'cc:init') {
+          parent.postMessage({ type: 'cc:ready' }, '*');
+          render();
+        }
+      });
+
+      render();
+    </script>
+  </body>
+</html>

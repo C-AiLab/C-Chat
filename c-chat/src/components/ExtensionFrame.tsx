@@ -1,0 +1,336 @@
+// One extension view, in an isolated frame.
+//
+// The isolation is the point:
+//
+//   * `sandbox="allow-scripts"` and nothing else — no `allow-same-origin`, so
+//     the page runs on an opaque origin. It cannot read this window's DOM, its
+//     storage, its cookies, or call `invoke`. A view is a tenant, not a roommate.
+//   * Assets come from `ccasset` (the host protocol), which refuses disabled
+//     packages, traversal and the manifest. `file://` never appears.
+//   * The only conversation is postMessage, and the host filters by
+//     `event.source`, so another frame on the page cannot impersonate it.
+//
+// Bridge v0 is deliberately tiny — init / ready / resize / storage — and v0.1
+// adds the realtime band (`cc:net.*`). Data channels arrive with the port card;
+// inventing a bigger vocabulary here would be a promise we cannot keep yet.
+
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { listen } from '@tauri-apps/api/event';
+import { api } from '../lib/api';
+
+export interface ExtensionViewProps {
+  extensionId: string;
+  viewId: string;
+  /** Absolute URL built by the host (`ExtensionViewInfo.url`). */
+  src: string;
+  title: string;
+  /** Header line, e.g. the extension name. Omit for a bare frame. */
+  chrome?: string;
+  /** Extra facts for `cc:init` (e.g. which chat a canvas view is opened in). */
+  context?: Record<string, string>;
+  /** Fill the container instead of honouring `cc:resize`. Used by the tab and
+   *  canvas containers, where the host already owns the box. */
+  fill?: boolean;
+  /** Rooms this package declared. Sent in `cc:init`; the view may only join
+   *  names from here (the backend refuses the rest). */
+  rooms?: string[];
+  /** Services the host will actually honour under the user's current grants
+   *  (`storage`, `realtime`). A view can degrade instead of failing loudly. */
+  services?: string[];
+}
+
+/** What the backend emits for one inbound frame. */
+interface ExtFrameEvent {
+  extension_id: string;
+  room: string;
+  from: string;
+  payload: string;
+  at: string;
+}
+
+const MIN_H = 120;
+const MAX_H = 900;
+
+export default function ExtensionFrame({
+  extensionId,
+  viewId,
+  src,
+  title,
+  chrome,
+  context,
+  fill,
+  rooms,
+  services,
+}: ExtensionViewProps) {
+  const { t, i18n } = useTranslation();
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const [height, setHeight] = useState<number | null>(null);
+  const [ready, setReady] = useState(false);
+  /** The package folder moved on disk while this view was open (card 13). */
+  const [stale, setStale] = useState(false);
+  /** Bumped to remount the iframe — React reloads an iframe when its key
+   *  changes, which re-reads every asset through `ccasset`. */
+  const [reloadKey, setReloadKey] = useState(0);
+  /** Rooms this view actually opened, so unmount can close them. */
+  const joined = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setReady(false);
+    // Leaving a view leaves its rooms. Backend `leave` is idempotent, so this
+    // is safe even if the join never landed.
+    return () => {
+      const open = Array.from(joined.current);
+      joined.current.clear();
+      for (const room of open) {
+        void api.extNetLeave(extensionId, room).catch(() => {});
+      }
+    };
+  }, [src, extensionId]);
+
+  // "Save → see" (card 13): poll the package fingerprint. A watcher thread per
+  // extension would be more machinery than a 2.5 s stat, and it costs nothing
+  // while nobody is editing. When the folder moves, offer a reload — never yank
+  // the frame out from under someone mid-keystroke.
+  useEffect(() => {
+    let alive = true;
+    let baseline: string | null = null;
+    const tick = async () => {
+      try {
+        const stamp = await api.extStamp(extensionId);
+        if (!alive) return;
+        if (baseline === null) {
+          baseline = stamp;
+        } else if (stamp !== baseline) {
+          setStale(true);
+        }
+      } catch {
+        // Package gone or unreadable: the frame will show its own error.
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [extensionId, reloadKey]);
+
+  // Frames arrive as one global event; each frame only forwards its own package.
+  useEffect(() => {
+    const pending = listen<ExtFrameEvent>('ext-frame', (ev) => {
+      const p = ev.payload;
+      if (p.extension_id !== extensionId) return;
+      if (!joined.current.has(p.room)) return;
+      frameRef.current?.contentWindow?.postMessage(
+        { type: 'cc:net.event', room: p.room, from: p.from, payload: p.payload, at: p.at },
+        '*',
+      );
+    });
+    return () => {
+      void pending.then((unlisten) => unlisten());
+    };
+  }, [extensionId]);
+
+  useEffect(() => {
+    const reply = (rid: unknown, payload: Record<string, unknown>) => {
+      frameRef.current?.contentWindow?.postMessage(
+        { type: 'cc:storage.result', rid, ...payload },
+        '*',
+      );
+    };
+    // Storage requests arrive as `cc:storage.*`. The extension id is NEVER
+    // taken from the message — it comes from the prop, because a frame must
+    // not be able to address another package's drawer.
+    const handleStorage = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const key = typeof data.key === 'string' ? data.key : '';
+      const value = typeof data.value === 'string' ? data.value : '';
+      try {
+        if (data.type === 'cc:storage.get') {
+          reply(rid, { ok: true, value: await api.extStorageGet(extensionId, key) });
+        } else if (data.type === 'cc:storage.set') {
+          await api.extStorageSet(extensionId, key, value);
+          reply(rid, { ok: true });
+        } else if (data.type === 'cc:storage.delete') {
+          reply(rid, { ok: true, existed: await api.extStorageDelete(extensionId, key) });
+        } else if (data.type === 'cc:storage.keys') {
+          reply(rid, { ok: true, keys: await api.extStorageKeys(extensionId) });
+        }
+      } catch (e) {
+        // Backend refusals (quota, missing grant, disabled) are shown to the
+        // view verbatim: it is the extension's own bug, and hiding it turns
+        // into a silent data loss.
+        reply(rid, { ok: false, error: String(e) });
+      }
+    };
+
+    const handleNet = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const room = typeof data.room === 'string' ? data.room : '';
+      const payload = typeof data.payload === 'string' ? data.payload : '';
+      const replyNet = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:net.result', rid, ...body },
+          '*',
+        );
+      };
+      try {
+        if (data.type === 'cc:net.join') {
+          await api.extNetJoin(extensionId, room);
+          joined.current.add(room);
+          replyNet({ ok: true });
+        } else if (data.type === 'cc:net.leave') {
+          await api.extNetLeave(extensionId, room);
+          joined.current.delete(room);
+          replyNet({ ok: true });
+        } else if (data.type === 'cc:net.send') {
+          // `reached` matters: 0 is an error ("nobody is here"), never a
+          // silent success the view could misread as "sent".
+          replyNet({ ok: true, reached: await api.extNetSend(extensionId, room, payload) });
+        }
+      } catch (e) {
+        replyNet({ ok: false, error: String(e) });
+      }
+    };
+
+    // Card 18: one outbound request, decided by the host. The frame has no
+    // network of its own (`connect-src 'none'`), so this is the only way out —
+    // and the host re-checks the allowlist on every call, never trusting the
+    // page's idea of what it may reach.
+    const handleHttp = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyHttp = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:http.result', rid, ...body },
+          '*',
+        );
+      };
+      const url = typeof data.url === 'string' ? data.url : '';
+      try {
+        const answer = await api.extHttpRequest(extensionId, url, {
+          method: typeof data.method === 'string' ? data.method : 'GET',
+          headers:
+            data.headers && typeof data.headers === 'object'
+              ? (data.headers as Record<string, string>)
+              : {},
+          body: typeof data.body === 'string' ? data.body : undefined,
+        });
+        replyHttp({ ok: true, answer });
+      } catch (e) {
+        replyHttp({ ok: false, error: String(e) });
+      }
+    };
+
+    // The chat service: one message into the conversation this view was opened
+    // in. Target and attribution come from the host, never from the frame.
+    const handleChat = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const text = typeof data.text === 'string' ? data.text : '';
+      const replyChat = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:chat.result', rid, ...body },
+          '*',
+        );
+      };
+      const chatId = context?.chatId;
+      const chatType = context?.chatType;
+      try {
+        if (!chatId || !chatType) {
+          throw new Error(t('extensions.noChatTarget'));
+        }
+        if (data.type === 'cc:chat.send') {
+          const row = await api.extChatSend(extensionId, chatId, chatType, text);
+          replyChat({ ok: true, id: row.id });
+        }
+      } catch (e) {
+        replyChat({ ok: false, error: String(e) });
+      }
+    };
+
+    const onMessage = (ev: MessageEvent) => {
+      // Only this frame may talk to us.
+      if (!frameRef.current || ev.source !== frameRef.current.contentWindow) return;
+      const data = ev.data as Record<string, unknown> | null;
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'cc:ready') {
+        setReady(true);
+      } else if (data.type === 'cc:resize' && typeof data.height === 'number') {
+        // A view may ask for room, within reason. It cannot ask for the window.
+        setHeight(Math.min(MAX_H, Math.max(MIN_H, Math.round(data.height))));
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:storage.')) {
+        void handleStorage(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:net.')) {
+        void handleNet(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:http.')) {
+        void handleHttp(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
+        void handleChat(data);
+      } else if (data.type === 'cc:log') {
+        // The developer's own log line (card 13). Best effort: a throttled or
+        // refused line must never break the view that wrote it.
+        const level = typeof data.level === 'string' ? data.level : 'info';
+        const text = typeof data.text === 'string' ? data.text : '';
+        if (text) void api.extLog(extensionId, level, text).catch(() => {});
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [extensionId, context?.chatId, context?.chatType, t]);
+
+  const sendInit = () => {
+    frameRef.current?.contentWindow?.postMessage(
+      {
+        type: 'cc:init',
+        extensionId,
+        viewId,
+        locale: i18n.language,
+        rooms: rooms ?? [],
+        services: services ?? [],
+        ...(context ?? {}),
+      },
+      '*', // the frame is an opaque origin; '* ' is the only target that works
+    );
+  };
+
+  return (
+    <div className="flex flex-col min-h-0 flex-1">
+      {chrome !== undefined && (
+        <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-text-secondary border-b">
+          <span className="truncate">{chrome}</span>
+          {!ready && <span className="opacity-60">· {t('extensions.loading')}</span>}
+        </div>
+      )}
+      {stale && (
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] bg-amber-500/12 border-b border-amber-600/30">
+          <span className="truncate text-amber-800 dark:text-amber-200">
+            {t('extensions.fileChanged')}
+          </span>
+          <button
+            className="btn-chip text-[10px] px-2 py-0.5 shrink-0"
+            onClick={() => {
+              setStale(false);
+              setReady(false);
+              setReloadKey((k) => k + 1);
+            }}
+          >
+            {t('extensions.reloadView')}
+          </button>
+        </div>
+      )}
+      <iframe
+        key={reloadKey}
+        ref={frameRef}
+        title={`${extensionId} · ${title}`}
+        src={src}
+        onLoad={sendInit}
+        // Nothing but scripts: no same-origin, no forms, no popups, no top
+        // navigation. The page cannot reach the app it lives in.
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        className="w-full border-0 bg-transparent"
+        style={{ height: fill ? '100%' : height ?? '100%' }}
+      />
+    </div>
+  );
+}

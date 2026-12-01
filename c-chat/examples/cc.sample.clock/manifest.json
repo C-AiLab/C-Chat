@@ -1,0 +1,25 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.clock",
+  "name": "专注计时",
+  "version": "1.0.0",
+  "description": "一个纯 HTML 的番茄钟：没有 wasm、没有权限、没有构建步骤。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "timer",
+      "title": "专注计时",
+      "container": "sidebar",
+      "entry": "timer.html",
+      "description": "25 分钟一轮，手动开始"
+    },
+    {
+      "id": "timer-tab",
+      "title": "专注计时（大）",
+      "container": "tab",
+      "entry": "timer.html",
+      "description": "同一个页面放进工作区页签，空间更大"
+    }
+  ],
+  "permissions": []
+}

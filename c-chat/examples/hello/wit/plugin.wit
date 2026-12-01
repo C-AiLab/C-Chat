@@ -1,0 +1,45 @@
+// C-Chat plugin contract (P0-a minimal surface, API version 1).
+//
+// Boundary rule: all cross-boundary data is JSON-in-string so the wire
+// surface stays tiny and stable. Typed WIT records can be introduced later
+// without breaking plugins that only parse JSON.
+package cc:plugin@1.0.0;
+
+/// Host functions exposed to plugin components. Every function is gated by a
+/// manifest permission on the host side — nothing is callable without the
+/// matching grant, and nothing outside this interface is reachable at all.
+interface host {
+    /// Read a value from the plugin's quota-limited key-value store.
+    /// Errors: "permission_denied" | "invalid_key" | "storage_failed"
+    storage-get: func(key: string) -> result<option<string>, string>;
+
+    /// Write a value to the plugin's store.
+    /// Errors: "permission_denied" | "invalid_key" | "quota_exceeded" | "storage_failed"
+    storage-set: func(key: string, value: string) -> result<_, string>;
+
+    /// Send an attributed chat message through the core E2E pipeline.
+    /// payload JSON: {"type":"<message type from manifest>","content":{directive}}
+    /// The host prefixes the stored content_type with "plugin:<id>/".
+    /// Errors: "permission_denied" | "unknown_type" | "invalid_payload"
+    ///       | "not_friend" | "send_failed" | "send_timeout" | "plugin_offline"
+    send-message: func(chat-id: string, chat-type: string, payload: string) -> result<string, string>;
+}
+
+/// Every C-Chat plugin component implements this world.
+world plugin {
+    import host;
+
+    /// Called once right after instantiation.
+    /// ctx JSON: {"plugin_id":"...","host_version":"..."}
+    export on-load: func(ctx: string) -> result<_, string>;
+
+    /// Deliver a subscribed event. message:new JSON:
+    /// {"kind":"message:new","chat_id","chat_type","sender_peer_id",
+    ///  "from_self","content_type","content"}
+    /// Return an optional directive JSON (reserved for live-UI updates).
+    export handle-event: func(event: string) -> result<option<string>, string>;
+
+    /// A user tapped a button on a card rendered from this plugin.
+    /// action JSON: {"id":"...","data":{...},"chat_id":"...","chat_type":"..."}
+    export on-action: func(action: string) -> result<option<string>, string>;
+}

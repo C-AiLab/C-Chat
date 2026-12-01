@@ -1,0 +1,21 @@
+[package]
+name = "cc-example-hello"
+version = "0.1.0"
+edition = "2021"
+description = "C-Chat minimal tier-1 example plugin: greets incoming text messages with a one-row card"
+publish = false
+
+# Teaching twin of plugins/cc-sample-echo — same contract, smallest surface.
+# Built for wasm32-unknown-unknown, then componentized with wasm-tools
+# (scripts/build-example-plugin.sh from the repo root).
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.44"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

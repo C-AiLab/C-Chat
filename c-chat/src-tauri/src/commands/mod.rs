@@ -1,0 +1,978 @@
+// Tauri command handlers — the IPC bridge between frontend and Rust core.
+// All commands return Result<T, String>; the frontend shows toasts on errors.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde::Serialize;
+use tauri::State;
+
+use crate::account::AccountManager;
+use crate::network::{self, NetCommand, WireRequest};
+use crate::user::ProfileInfo;
+use crate::{events, files, friends, groups, messaging, user, AppState};
+
+pub mod ext;
+pub mod slash;
+
+// ---------------------------------------------------------------------------
+// Bootstrap / auth
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct BootstrapInfo {
+    pub compliance_accepted: bool,
+    pub user_exists: bool,
+    pub peer_id: String,
+    /// One-shot flag: a staged backup restore was applied on this launch.
+    pub data_restored: bool,
+}
+
+#[tauri::command]
+pub fn get_bootstrap(mgr: State<'_, Arc<AccountManager>>) -> BootstrapInfo {
+    let state = mgr.current();
+    BootstrapInfo {
+        compliance_accepted: user::is_compliance_accepted(&state.db),
+        user_exists: user::has_user(&state.db),
+        peer_id: state.peer_id_str.clone(),
+        data_restored: crate::backup::consume_restored_ok_marker(),
+    }
+}
+
+#[tauri::command]
+pub fn accept_compliance(mgr: State<'_, Arc<AccountManager>>) -> Result<(), String> {
+    let state = mgr.current();
+    user::accept_compliance(&state.db);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn setup_user(
+    mgr: State<'_, Arc<AccountManager>>,
+    username: String,
+    password: String,
+    avatar_type: String,
+    avatar_data: String,
+) -> Result<ProfileInfo, String> {
+    let state = mgr.current();
+    let profile = user::setup_user(&state, &username, &password, &avatar_type, &avatar_data)?;
+    announce_after_login(&state);
+    Ok(profile)
+}
+
+#[tauri::command]
+pub fn login(mgr: State<'_, Arc<AccountManager>>, password: String) -> Result<ProfileInfo, String> {
+    let state = mgr.current();
+    let profile = user::login(&state, &password)?;
+    announce_after_login(&state);
+    Ok(profile)
+}
+
+/// After login: subscribe group topics (and active invite-code rendezvous
+/// topics so we can answer join handshakes), then introduce ourselves.
+/// Also called by `account::switch_account` after a hot switch.
+pub(crate) fn announce_after_login(state: &Arc<AppState>) {
+    let now = chrono::Utc::now().to_rfc3339();
+    for group in groups::get_groups(&state.db) {
+        if group.disbanded {
+            continue;
+        }
+        let _ = state.net_tx.send(NetCommand::Subscribe {
+            topic: group.topic.clone(),
+        });
+        for code in groups::list_codes(&state.db, group.id, &now) {
+            if code.active {
+                let _ = state.net_tx.send(NetCommand::Subscribe {
+                    topic: groups::join_topic(&code.code),
+                });
+            }
+        }
+    }
+    let _ = state.net_tx.send(NetCommand::BroadcastHello);
+}
+
+/// Encrypt + publish a locally applied op on the group topic.
+fn broadcast_op(state: &Arc<AppState>, group_id: i64, topic: &str, op: &groups::RosterOp) {
+    if let Some(op_key) = messaging::group_op_key(state, group_id) {
+        messaging::publish_group_op(state, topic, &op_key, op);
+    }
+}
+
+/// Re-announce a group's full signed op-log on its topic (the same
+/// anti-entropy unit the network loop runs periodically). Used right after
+/// joining so existing members learn the new roster without waiting for the
+/// periodic tick; receivers dedupe by op id, so repeats are harmless.
+fn announce_group_op_log(state: &Arc<AppState>, group_id: i64, topic: &str) {
+    let Some(secret) = groups::group_secret(&state.db, group_id) else { return };
+    if secret.len() != 32 {
+        return;
+    }
+    let mut s = [0u8; 32];
+    s.copy_from_slice(&secret);
+    let (_, op_key) = groups::derive_keys(&s);
+    let ops = groups::all_ops(&state.db, group_id);
+    if ops.is_empty() {
+        return;
+    }
+    messaging::publish_group_ops_json(state, topic, &op_key, &ops);
+}
+
+#[tauri::command]
+pub fn get_profile(mgr: State<'_, Arc<AccountManager>>) -> Result<ProfileInfo, String> {
+    let state = mgr.current();
+    user::get_profile(&state)
+}
+
+#[tauri::command]
+pub fn update_avatar(
+    mgr: State<'_, Arc<AccountManager>>,
+    avatar_type: String,
+    avatar_data: String,
+) -> Result<ProfileInfo, String> {
+    let state = mgr.current();
+    let profile = user::update_avatar(&state, &avatar_type, &avatar_data)?;
+    let _ = state.net_tx.send(NetCommand::BroadcastHello);
+    Ok(profile)
+}
+
+#[tauri::command]
+pub fn get_my_peer_id(mgr: State<'_, Arc<AccountManager>>) -> String {
+    let state = mgr.current();
+    state.peer_id_str.clone()
+}
+
+// ---------------------------------------------------------------------------
+// Friends
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn add_friend(mgr: State<'_, Arc<AccountManager>>, peer_id: String) -> Result<(), String> {
+    let state = mgr.current();
+    let peer = network::canonical_hex(peer_id.trim()).ok_or_else(|| "invalid peer id".to_string())?;
+    if peer == state.peer_id_str {
+        return Err("you cannot add yourself".into());
+    }
+    let profile = state.own_profile().ok_or("not logged in")?;
+    friends::add_outgoing_request(&state.db, peer.clone());
+    let _ = state.net_tx.send(NetCommand::DeliverOnConnect {
+        peer,
+        req: WireRequest::FriendRequest(profile),
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn respond_friend(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    peer_id: String,
+    accept: bool,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let peer = network::canonical_hex(&peer_id).ok_or_else(|| "invalid peer id".to_string())?;
+    if accept {
+        let row = friends::accept_incoming(&state.db, peer.clone())
+            .ok_or("request not found")?;
+        let profile = state.own_profile().ok_or("not logged in")?;
+        let _ = state.net_tx.send(NetCommand::DeliverOnConnect {
+            peer: peer.clone(),
+            req: WireRequest::FriendAccept(profile),
+        });
+        // Show our side of the safety code
+        show_safety_code(&state, &app, &row.peer_id, &row.username);
+    } else {
+        friends::remove_friend(&state.db, peer.clone());
+        let _ = state.net_tx.send(NetCommand::DeliverOnConnect {
+            peer,
+            req: WireRequest::FriendReject,
+        });
+    }
+    Ok(())
+}
+
+fn show_safety_code(state: &Arc<AppState>, app: &tauri::AppHandle, peer_id: &str, username: &str) {
+    let flag_key = format!("safety_shown_{peer_id}");
+    if user::get_setting(&state.db, &flag_key).is_some() {
+        return;
+    }
+    let their_key: Vec<u8> = state
+        .db
+        .query_row(
+            "SELECT public_key FROM friends WHERE peer_id = ?1",
+            &[&peer_id],
+            |r| r.get(0),
+        )
+        .unwrap_or_default();
+    if their_key.len() != 32 {
+        return;
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&their_key);
+    let code = crate::crypto::Identity::derive_safety_code(&state.identity.public_key_bytes(), &key);
+    user::set_setting(&state.db, &flag_key, "1");
+    events::emit_event(app, events::SAFETY_CODE, &events::SafetyCodeInfo {
+        peer_id: peer_id.to_string(),
+        username: username.to_string(),
+        code,
+    });
+}
+
+#[tauri::command]
+pub fn get_friends(mgr: State<'_, Arc<AccountManager>>) -> Vec<friends::FriendRow> {
+    let state = mgr.current();
+    let mut list = friends::get_friends(&state.db);
+    let online = state.online.lock().expect("online mutex");
+    for f in list.iter_mut() {
+        f.online = online.contains(&f.peer_id);
+    }
+    list
+}
+
+/// Global sidebar search: friends, groups and chat history in one shot
+/// (see `search` module).
+#[tauri::command]
+pub fn global_search(
+    mgr: State<'_, Arc<AccountManager>>,
+    query: String,
+) -> crate::search::GlobalSearchResults {
+    let state = mgr.current();
+    let online = state.online.lock().expect("online mutex").clone();
+    crate::search::global_search(&state.db, &online, &query)
+}
+
+#[tauri::command]
+pub fn remove_friend(mgr: State<'_, Arc<AccountManager>>, peer_id: String) -> Result<(), String> {
+    let state = mgr.current();
+    let peer = network::canonical_hex(peer_id.trim()).unwrap_or_else(|| peer_id.clone());
+    friends::remove_friend(&state.db, peer.clone());
+    // Tell the other side, persisting the notice if they are offline so it is
+    // delivered when they reconnect (reuses the pending_deliveries queue).
+    let _ = state.net_tx.send(NetCommand::DeliverOnConnect {
+        peer,
+        req: WireRequest::FriendRemove,
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_discovered_peers(mgr: State<'_, Arc<AccountManager>>) -> Vec<events::DiscoveredPeer> {
+    let state = mgr.current();
+    let discovered = state.discovered.lock().expect("discovered mutex").clone();
+    discovered
+        .into_values()
+        .filter(|p| {
+            p.peer_id != state.peer_id_str
+                && !state.db.exists(
+                    "SELECT COUNT(*) FROM friends WHERE peer_id = ?1",
+                    &[&p.peer_id],
+                ).unwrap_or(false)
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Groups v2 (role-based, signed roster ops)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn create_group(mgr: State<'_, Arc<AccountManager>>, name: String) -> Result<groups::GroupRow, String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let (info, genesis_ops) = groups::create_group(&state.db, &state.identity, &own.peer_id, &own.username, &name)?;
+    let _ = state.net_tx.send(NetCommand::Subscribe { topic: info.row.topic.clone() });
+    for op in &genesis_ops {
+        broadcast_op(&state, info.row.id, &info.row.topic, op);
+    }
+    Ok(info.row)
+}
+
+#[tauri::command]
+pub fn issue_invite_code(
+    mgr: State<'_, Arc<AccountManager>>,
+    group_id: i64,
+    ttl_hours: i64,
+    max_uses: i64,
+) -> Result<groups::InviteCodeRow, String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let (code, op) = groups::issue_invite_code(&state.db, &state.identity, &own.peer_id, group_id, ttl_hours, max_uses)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    // Listen for join handshakes on this code's rendezvous topic
+    let _ = state.net_tx.send(NetCommand::Subscribe { topic: groups::join_topic(&code.code) });
+    Ok(code)
+}
+
+#[tauri::command]
+pub fn revoke_invite_code(mgr: State<'_, Arc<AccountManager>>, group_id: i64, code: String) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let op = groups::revoke_invite_code(&state.db, &state.identity, &own.peer_id, group_id, &code)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    let _ = state.net_tx.send(NetCommand::Unsubscribe { topic: groups::join_topic(&code.trim().to_uppercase()) });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_invite_codes(mgr: State<'_, Arc<AccountManager>>, group_id: i64) -> Vec<groups::InviteCodeRow> {
+    let state = mgr.current();
+    let now = chrono::Utc::now().to_rfc3339();
+    groups::list_codes(&state.db, group_id, &now)
+}
+
+/// Subscribe to an invite code's rendezvous topic and keep re-announcing our
+/// hello until an online member answers with an offer. Shared by the Tauri
+/// command and the live E2E test so both exercise the same handshake timing.
+pub(crate) async fn request_join_offer(
+    state: &Arc<AppState>,
+    code: &str,
+    own_peer_id: &str,
+    username: &str,
+) -> Result<network::JoinOfferData, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    state.pending_joins.lock().expect("pending joins").insert(code.to_string(), tx);
+    let hello = network::JoinHello { peer_id: own_peer_id.to_string(), username: username.to_string() };
+    let data = serde_json::to_vec(&hello).map_err(|_| "serialize failed".to_string())?;
+    let jtopic = groups::join_topic(code);
+    let _ = state.net_tx.send(NetCommand::Subscribe { topic: jtopic.clone() });
+
+    // A gossip topic's mesh is formed asynchronously: a hello published once
+    // right after subscribing is routinely dropped before any neighbour exists,
+    // and the answering member may also need a few seconds to dial us back
+    // before it can unicast the offer. Keep re-publishing the hello until the
+    // offer arrives (or the deadline passes) so the join is not a coin flip.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    let mut rx = rx;
+    let offer = loop {
+        let _ = state.net_tx.send(NetCommand::Publish { topic: jtopic.clone(), data: data.clone(), reply: None });
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            break None;
+        }
+        let wait = remaining.min(std::time::Duration::from_secs(3));
+        match tokio::time::timeout(wait, &mut rx).await {
+            Ok(Ok(o)) => break Some(o),
+            Ok(Err(_)) => break None,
+            Err(_) => continue,
+        }
+    };
+    let offer = match offer {
+        Some(o) => o,
+        None => {
+            state.pending_joins.lock().expect("pending joins").remove(code);
+            let _ = state.net_tx.send(NetCommand::Unsubscribe { topic: jtopic });
+            return Err("no online member answered this invite code".into());
+        }
+    };
+    let _ = state.net_tx.send(NetCommand::Unsubscribe { topic: jtopic });
+    Ok(offer)
+}
+
+/// Direct variant of the join handshake for invite links that embed the
+/// issuing member's peer id. The hello is unicast straight to that member, so
+/// no gossip rendezvous topic is needed.
+pub(crate) async fn request_join_offer_direct(
+    state: &Arc<AppState>,
+    code: &str,
+    target_peer_id: &str,
+) -> Result<network::JoinOfferData, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    state.pending_joins.lock().expect("pending joins").insert(code.to_string(), tx);
+    let _ = state.net_tx.send(NetCommand::SendRequest {
+        peer: target_peer_id.to_string(),
+        req: WireRequest::GroupJoinHello { code: code.to_string() },
+        reply: None,
+    });
+    match tokio::time::timeout(std::time::Duration::from_secs(20), rx).await {
+        Ok(Ok(offer)) => Ok(offer),
+        Ok(Err(_)) => {
+            state.pending_joins.lock().expect("pending joins").remove(code);
+            Err("invite link peer did not answer".into())
+        }
+        Err(_) => {
+            state.pending_joins.lock().expect("pending joins").remove(code);
+            Err("invite link peer is unreachable".into())
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn join_group_by_code(
+    mgr: State<'_, Arc<AccountManager>>,
+    invite_code: String,
+    target_peer_id: Option<String>,
+) -> Result<groups::GroupRow, String> {
+    let state = mgr.current();
+    use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
+    let own = user::get_profile(&state)?;
+    let code = invite_code.trim().to_uppercase();
+    if code.len() != 6 {
+        return Err("invite code must be 6 characters".into());
+    }
+    let target = target_peer_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && *p != own.peer_id.as_str());
+    let offer = match target {
+        Some(peer) => request_join_offer_direct(&state, &code, peer).await?,
+        None => request_join_offer(&state, &code, &own.peer_id, &own.username).await?,
+    };
+
+    let secret = B64.decode(offer.secret_b64.as_bytes()).map_err(|_| "invalid group secret".to_string())?;
+    let row = groups::complete_join(&state.db, &own.peer_id, &secret, &offer.ops)?;
+
+    // Import history blocks (each a message-key-encrypted signed payload).
+    if secret.len() == 32 && !offer.history.is_empty() {
+        let mut s = [0u8; 32];
+        s.copy_from_slice(&secret);
+        let (msg_key, _) = groups::derive_keys(&s);
+        for block in &offer.history {
+            let Ok(ct) = B64.decode(block.as_bytes()) else { continue };
+            let Ok(plain) = crate::crypto::e2e::decrypt_with_key(&msg_key, &ct) else { continue };
+            let Ok(payload) = serde_json::from_slice::<network::GroupPayload>(&plain) else { continue };
+            if payload.sender_peer_id == own.peer_id { continue; }
+            if !network::verify_group_payload_signature(&payload, &payload.sender_peer_id) { continue; }
+            if !payload.msg_id.is_empty()
+                && state.db.exists("SELECT COUNT(*) FROM messages WHERE msg_id = ?1", &[&payload.msg_id]).unwrap_or(false)
+            {
+                continue;
+            }
+            groups::store_incoming_group_message(&state.db, &row.topic, &payload);
+            if let Some(meta) = groups::group_file_meta(&payload) {
+                files::register_group_offer(&state.db, &payload.sender_peer_id, &meta);
+            }
+        }
+    }
+
+    let _ = state.net_tx.send(NetCommand::Subscribe { topic: row.topic.clone() });
+    // Announce our membership with a self-signed Join op.
+    let version = (row.roster_version + 1) as u64;
+    let op = groups::sign_op(&state.identity, &own.peer_id, &row.topic, version, groups::OpKind::Join {
+        username: own.username.clone(),
+        founder: false,
+    });
+    let _ = groups::apply_op(&state.db, &op, &own.peer_id);
+    broadcast_op(&state, row.id, &row.topic, &op);
+    // A lone publish right after subscribing often races with gossip mesh
+    // formation, so online members miss the Join op until the periodic
+    // anti-entropy tick (60s) or a message-triggered roster pull. Re-announce
+    // the full op-log a couple of times so they converge within seconds.
+    {
+        let st = state.clone();
+        let gid = row.id;
+        let topic = row.topic.clone();
+        tokio::spawn(async move {
+            for delay_ms in [1200u64, 3000] {
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                announce_group_op_log(&st, gid, &topic);
+            }
+        });
+    }
+    groups::get_group(&state.db, row.id).ok_or("join failed".into())
+}
+
+#[tauri::command]
+pub fn get_groups(mgr: State<'_, Arc<AccountManager>>) -> Vec<groups::GroupRow> {
+    let state = mgr.current();
+    groups::get_groups(&state.db)
+}
+
+#[tauri::command]
+pub fn get_group_members(mgr: State<'_, Arc<AccountManager>>, group_id: i64) -> Vec<groups::MemberRow> {
+    let state = mgr.current();
+    groups::get_members(&state.db, group_id)
+}
+
+#[tauri::command]
+pub fn set_member_role(
+    mgr: State<'_, Arc<AccountManager>>,
+    group_id: i64,
+    peer_id: String,
+    role: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let role = match role.as_str() {
+        "admin" => groups::Role::Admin,
+        "member" => groups::Role::Member,
+        _ => return Err("role must be admin or member".into()),
+    };
+    let op = groups::set_member_role(&state.db, &state.identity, &own.peer_id, group_id, &peer_id, role)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn transfer_ownership(mgr: State<'_, Arc<AccountManager>>, group_id: i64, peer_id: String) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let op = groups::transfer_ownership(&state.db, &state.identity, &own.peer_id, group_id, &peer_id)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn update_group_meta(
+    mgr: State<'_, Arc<AccountManager>>,
+    group_id: i64,
+    name: Option<String>,
+    announcement: Option<String>,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let op = groups::update_meta(&state.db, &state.identity, &own.peer_id, group_id, name, announcement)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn remove_member(mgr: State<'_, Arc<AccountManager>>, group_id: i64, peer_id: String) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let op = groups::remove_member(&state.db, &state.identity, &own.peer_id, group_id, &peer_id)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_history_policy(
+    mgr: State<'_, Arc<AccountManager>>,
+    group_id: i64,
+    enabled: bool,
+    limit: i64,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let op = groups::set_history_policy(&state.db, &state.identity, &own.peer_id, group_id, enabled, limit)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    broadcast_op(&state, group_id, &topic, &op);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn disband_group(mgr: State<'_, Arc<AccountManager>>, group_id: i64) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
+    let op = groups::disband_group(&state.db, &state.identity, &own.peer_id, group_id)?;
+    broadcast_op(&state, group_id, &topic, &op);
+    let _ = state.net_tx.send(NetCommand::Unsubscribe { topic });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn leave_group(mgr: State<'_, Arc<AccountManager>>, group_id: i64) -> Result<(), String> {
+    let state = mgr.current();
+    let own = user::get_profile(&state)?;
+    let (op, topic) = groups::leave_group(&state.db, &state.identity, &own.peer_id, group_id)?;
+    if let Some(op) = op {
+        broadcast_op(&state, group_id, &topic, &op);
+    }
+    let _ = state.net_tx.send(NetCommand::Unsubscribe { topic });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_receipt_counts(mgr: State<'_, Arc<AccountManager>>, chat_id: String) -> Vec<(String, i64)> {
+    let state = mgr.current();
+    groups::receipt_counts(&state.db, &chat_id)
+}
+
+// ---------------------------------------------------------------------------
+// Messaging
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn send_message(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    chat_id: String,
+    chat_type: String,
+    content: String,
+    // `metadata.mentions`: @-mentioned Peer IDs and/or the "all" sentinel,
+    // extracted by the UI from the composer. Optional for older callers.
+    mentions: Option<Vec<String>>,
+) -> Result<messaging::MessageRow, String> {
+    let state = mgr.current();
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("message is empty".into());
+    }
+    let mentions = mentions.unwrap_or_default();
+    if chat_type == "group" {
+        // chat_id is the group's gossipsub topic (stable identifier)
+        messaging::send_group_typed(&state, &app, &chat_id, "text", content, mentions).await
+    } else {
+        messaging::send_direct_typed(&state, &app, &chat_id, "text", content, mentions).await
+    }
+}
+
+#[tauri::command]
+pub fn get_messages(
+    mgr: State<'_, Arc<AccountManager>>,
+    chat_id: String,
+    limit: i64,
+    offset: i64,
+) -> Vec<messaging::MessageRow> {
+    let state = mgr.current();
+    messaging::get_messages(&state.db, &chat_id, limit.clamp(1, 200), offset.max(0))
+}
+
+/// Retry an outgoing message that is still pending/failed. Direct text
+/// messages reuse their original row; group messages keep their original
+/// id/msg_id, so the receiver deduplicates the re-publish.
+#[tauri::command]
+pub async fn retry_message(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    message_id: i64,
+) -> Result<messaging::MessageRow, String> {
+    let state = mgr.current();
+    let row = messaging::get_message(&state.db, message_id)
+        .ok_or_else(|| "message not found".to_string())?;
+    if row.sender_peer_id != state.peer_id_str {
+        return Err("can only retry your own messages".into());
+    }
+    match row.chat_type.as_str() {
+        "direct" => messaging::resend_direct_message(&state, &app, message_id).await?,
+        "group" => messaging::resend_group_message(&state, &app, message_id).await?,
+        _ => return Err("unsupported chat type".into()),
+    }
+    Ok(messaging::get_message(&state.db, message_id).unwrap_or(row))
+}
+
+/// Batch-fold/unfold messages. Pure UI-hiding bookkeeping: rows are never
+/// deleted, history still returns them (with `is_folded`) so the frontend can
+/// collapse consecutive runs behind a placeholder bar.
+#[tauri::command]
+pub fn toggle_fold_messages(
+    mgr: State<'_, Arc<AccountManager>>,
+    message_ids: Vec<i64>,
+    is_folded: bool,
+) -> Result<usize, String> {
+    let state = mgr.current();
+    Ok(messaging::toggle_fold_messages(&state.db, &message_ids, is_folded))
+}
+
+/// Recall one of our own messages (within the 2-minute window). The backend
+/// re-validates author and send time from the database — the frontend's menu
+/// gating is convenience only. Direct messages still queued for delivery are
+/// pulled from the queue instead of sending a Recall.
+#[tauri::command]
+pub async fn recall_message(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    message_id: i64,
+) -> Result<(), String> {
+    let state = mgr.current();
+    messaging::recall_message(&state, &app, message_id).await
+}
+
+/// Fullscreen image preview: read the local file behind an image message and
+/// return it as a `data:` URL (the backend does the read — the webview's file
+/// scope is never widened). Only `image` messages with a local file qualify;
+/// the caller falls back to the bubble thumbnail on any error.
+#[tauri::command]
+pub fn read_image_data(
+    mgr: State<'_, Arc<AccountManager>>,
+    message_id: i64,
+) -> Result<String, String> {
+    let state = mgr.current();
+    messaging::read_image_data(&state.db, message_id)
+}
+
+// ---------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn send_file(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    peer_id: String,
+    file_path: String,
+) -> Result<files::TransferInfo, String> {
+    let state = mgr.current();
+    files::send_file(&state, &app, &peer_id, &file_path).await
+}
+
+/// Send a file/image into a group chat (chat_id is the group's topic).
+#[tauri::command]
+pub async fn send_group_file(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    chat_id: String,
+    file_path: String,
+) -> Result<files::TransferInfo, String> {
+    let state = mgr.current();
+    files::send_group_file(&state, &app, &chat_id, &file_path).await
+}
+
+/// Retry a failed direct file transfer in place, or re-broadcast a group file
+/// as a new message (group retries must create a fresh message/bubble).
+#[tauri::command]
+pub async fn retry_file_transfer(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    transfer_id: String,
+) -> Result<files::TransferInfo, String> {
+    let state = mgr.current();
+    let (chat_id, chat_type): (String, String) = state
+        .db
+        .query_row(
+            "SELECT chat_id, chat_type FROM messages WHERE transfer_id = ?1 ORDER BY id DESC LIMIT 1",
+            &[&transfer_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|_| "transfer message not found".to_string())?;
+    if chat_type == "group" {
+        let file_path: String = state
+            .db
+            .query_row(
+                "SELECT COALESCE(file_path, '') FROM file_transfers WHERE id = ?1",
+                &[&transfer_id],
+                |r| r.get(0),
+            )
+            .map_err(|_| "transfer not found".to_string())?;
+        if file_path.is_empty() {
+            return Err("source file is gone".into());
+        }
+        files::send_group_file(&state, &app, &chat_id, &file_path).await
+    } else {
+        files::retry_direct_transfer(&state, &app, &transfer_id).await
+    }
+}
+
+/// Abort an outgoing file transfer (pending offer or active chunk stream).
+#[tauri::command]
+pub fn abort_file_transfer(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    transfer_id: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    files::abort_file_transfer(&state, &app, &transfer_id)
+}
+
+/// Accept a pending incoming file offer and begin downloading it to the
+/// user-chosen destination path. Notifies the sender so it starts sending.
+#[tauri::command]
+pub async fn accept_file_transfer(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    transfer_id: String,
+    dest_path: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let pending = files::pending_transfer(&state.db, &transfer_id)
+        .ok_or_else(|| "transfer not found".to_string())?;
+    if pending.status != "pending" {
+        return Err(format!("transfer is no longer pending ({})", pending.status));
+    }
+    let peer_id = pending.peer_id.clone();
+
+    let dest = Path::new(&dest_path);
+    if !files::begin_receive_to(&state, &app, peer_id.clone(), transfer_id.clone(), dest) {
+        return Err("failed to prepare destination file".to_string());
+    }
+
+    // Mark local (incoming) as accepted.
+    files::update_transfer_status(&state.db, &transfer_id, "accepted");
+    events::emit_event(&app, events::FILE_STATUS, &events::FileStatusEvent {
+        message_id: 0,
+        transfer_id: transfer_id.clone(),
+        status: "accepted".into(),
+        path: Some(dest_path),
+        label: None,
+    });
+
+    // Tell the sender to proceed.
+    files::send_decision(&state, &peer_id, &transfer_id, true).await?;
+    Ok(())
+}
+
+/// Decline a pending incoming file offer; the sender aborts the transfer.
+#[tauri::command]
+pub async fn decline_file_transfer(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    transfer_id: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    let pending = files::pending_transfer(&state.db, &transfer_id)
+        .ok_or_else(|| "transfer not found".to_string())?;
+    if pending.status != "pending" {
+        return Err(format!("transfer is no longer pending ({})", pending.status));
+    }
+    let peer_id = pending.peer_id.clone();
+
+    files::update_transfer_status(&state.db, &transfer_id, "declined");
+    events::emit_event(&app, events::FILE_STATUS, &events::FileStatusEvent {
+        message_id: 0,
+        transfer_id: transfer_id.clone(),
+        status: "declined".into(),
+        path: None,
+        label: None,
+    });
+
+    files::send_decision(&state, &peer_id, &transfer_id, false).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Safety code & settings
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_safety_code(mgr: State<'_, Arc<AccountManager>>, peer_id: String) -> Result<String, String> {
+    let state = mgr.current();
+    let their_key: Vec<u8> = state
+        .db
+        .query_row(
+            "SELECT public_key FROM friends WHERE peer_id = ?1",
+            &[&peer_id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "friend not found".to_string())?;
+    if their_key.len() != 32 {
+        return Err("no key on record".into());
+    }
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&their_key);
+    Ok(crate::crypto::Identity::derive_safety_code(
+        &state.identity.public_key_bytes(),
+        &key,
+    ))
+}
+
+#[tauri::command]
+pub fn get_setting_cmd(mgr: State<'_, Arc<AccountManager>>, key: String) -> Option<String> {
+    let state = mgr.current();
+    user::get_setting(&state.db, &key)
+}
+
+/// Dev-mode telemetry for one message: transport, size, latency and
+/// encryption recorded while the message flowed through the wire pipeline.
+/// In-memory cache only (FIFO, 1000 entries) — nothing older than the
+/// current app run, and nothing persisted.
+#[tauri::command]
+pub fn get_message_telemetry(
+    mgr: State<'_, Arc<AccountManager>>,
+    msg_id: String,
+) -> Option<crate::telemetry::MessageTelemetry> {
+    let state = mgr.current();
+    state.telemetry.get(&msg_id)
+}
+
+/// Returns and clears the one-shot relay fallback notice (if any) so the GUI
+/// shows it exactly once per run.
+#[tauri::command]
+pub fn get_relay_fallback_notice(
+    mgr: State<'_, Arc<AccountManager>>,
+) -> Option<crate::network::RelayFallbackNotice> {
+    let state = mgr.current();
+    state
+        .relay_fallback_notice
+        .lock()
+        .ok()
+        .and_then(|mut slot| slot.take())
+}
+
+/// Current real network status (P2-2): "connecting" | "online" | "offline".
+/// The network loop's watcher keeps this fresh and also pushes the same
+/// value as the `net-status` event — this command is the startup catch-up
+/// for events that fired before the frontend registered its listener.
+#[tauri::command]
+pub fn get_net_status(mgr: State<'_, Arc<AccountManager>>) -> String {
+    let state = mgr.current();
+    state
+        .net_status
+        .lock()
+        .map(|s| s.clone())
+        .unwrap_or_else(|_| "connecting".to_string())
+}
+
+#[tauri::command]
+pub fn set_setting_cmd(
+    mgr: State<'_, Arc<AccountManager>>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    user::set_setting(&state.db, &key, &value);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Backup & restore
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct RestoreOutcome {
+    /// "confirm" -> the target already has data and overwrite was false;
+    /// "ready"  -> a staggered swap is armed and a restart will finish it.
+    pub status: String,
+}
+
+#[tauri::command]
+pub fn export_backup(
+    mgr: State<'_, Arc<AccountManager>>,
+    dest_path: String,
+    password: String,
+    include_env: Option<bool>,
+    ui_prefs_json: Option<String>,
+) -> Result<(), String> {
+    let state = mgr.current();
+    // The backup is encrypted with the account password; verify the caller
+    // actually knows it before writing anything.
+    if !user::password_matches(&state, &password) {
+        return Err("wrong password".into());
+    }
+    let dest = crate::backup::ensure_extension(&dest_path);
+    // Card 1: an optional `.ccconfig` member rides inside the container. It is
+    // built in memory from the same DB snapshot the zip is taken from, and
+    // carries the frontend's ui_prefs (an absent object is a valid package).
+    let env_package = if include_env.unwrap_or(false) {
+        let prefs = ui_prefs_json.as_deref().unwrap_or("{}");
+        Some(crate::config_portability::build_env_package(&state.db, prefs)?)
+    } else {
+        None
+    };
+    let payload = crate::backup::create_backup_with_env(&state.data_dir, env_package.as_deref())?;
+    let account_id = state.account_id.clone();
+    let blob = crate::backup::encrypt_payload(&password, &payload, &account_id)?;
+    std::fs::write(&dest, blob).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pending_restore_env() -> Option<String> {
+    crate::backup::pending_restore_env().map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub fn restore_backup(
+    path: String,
+    password: String,
+    overwrite: bool,
+) -> Result<RestoreOutcome, String> {
+    let status = crate::backup::restore_backup(Path::new(&path), &password, overwrite)?;
+    Ok(RestoreOutcome { status })
+}
+
+#[tauri::command]
+pub fn cancel_restore() {
+    crate::backup::cancel_restore();
+}
+
+#[tauri::command]
+pub fn finish_restore(app: tauri::AppHandle) {
+    // The staged swap is applied on the next startup (before the database is
+    // reopened), so restart the application to complete the restore.
+    app.restart();
+}

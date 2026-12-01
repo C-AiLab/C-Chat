@@ -1,0 +1,80 @@
+# --- Dependencies ---
+node_modules/
+.pnp
+.pnp.js
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Build output ---
+dist/
+dist-ssr/
+build/
+src-tauri/target/
+src-tauri/obj/
+uninstaller/target/
+release/
+# Regenerable tauri ACL schema for the Windows target (produced by any
+# cross-build; the tracked desktop/linux schemas cover the release line).
+src-tauri/gen/schemas/windows-schema.json
+
+# --- Rust build artifacts (sub-tools only) ---
+# The main app's src-tauri/Cargo.lock IS committed for reproducible builds.
+uninstaller/Cargo.lock
+*.pdb
+*.d
+
+# --- Runtime user data (NEVER commit private data) ---
+# C-Chat stores identity keys, chat history, X25519 keys and its SQLite
+# database inside a hidden `.cchat-data` folder next to the executable.
+# These are user-private and must never be uploaded.
+.cchat-data/
+.cchat/
+**/.cchat-data/
+**/.cchat/
+
+# --- IDE / editor ---
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# --- Environment / secrets ---
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# --- Internal documents (not for public release) ---
+.qoder/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# --- Local runtime / config scratch files ---
+*.db
+*.db-wal
+*.db-shm
+config.ini
+
+# --- Plugin guest build artifacts (rebuilt via scripts/build-example-plugin.sh
+#     for examples/hello; plugins/cc-sample-echo keeps the same recipe) ---
+plugins/*/target/
+plugins/*/main.wasm
+examples/*/target/
+examples/*/main.wasm
+examples/*/*.ccplugin
+
+# --- Sample-extension payloads are SOURCE, not build output ---
+# plugins/cc-sample-neon/dist/ ships with the repo: unit tests read it to
+# build a real .ccext and run it through the tier-4 installer.
+!plugins/*/dist/

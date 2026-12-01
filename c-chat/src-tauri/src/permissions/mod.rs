@@ -1,0 +1,430 @@
+//! Generic permission tri-state (card 0 excision).
+//!
+//! Extracted verbatim from the removed `plugins/manifest.rs`: the
+//! permission three-state (`allow`/`ask`/`deny`), the STATIC risk grading
+//! of every known permission (code-side, never manifest-declared), the
+//! tier normalization helper and the host version pin. These are generic
+//! concepts independent of the plugin subsystem; `config_portability`
+//! (`.ccconfig`) is their remaining consumer.
+//!
+//! The plugin manifest schema itself was NOT moved here — it was deleted
+//! with the subsystem (docs/PLUGIN_EXCISION.md §4).
+
+/// Host version pin recorded on `plugin_grants.host_version` rows
+/// (legacy schema kept for old-database compatibility; see migration 007).
+pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Sandbox tier marker (legacy `plugins.tier` column value normalization).
+pub const TIER_SANDBOX: u32 = 1;
+
+// ---------------------------------------------------------------------------
+// Four-level risk grading (static, code-side)
+// ---------------------------------------------------------------------------
+
+/// Static risk grading for every known permission. The mapping lives in
+/// code (never in manifests) — a package can never relabel its own
+/// capabilities. Levels map 1:1 to the frontend presentation:
+/// low = grey, medium = yellow, high = orange, critical = red + bold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RiskLevel {
+    /// e.g. `storage` — "stores a small amount of local data".
+    Low,
+    /// e.g. `read:messages` — "can read your chat history".
+    Medium,
+    /// e.g. `send:messages` — "can send messages as you".
+    High,
+    /// e.g. `native:fs`, `native:lib` — arbitrary code / full takeover.
+    Critical,
+}
+
+impl RiskLevel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RiskLevel::Low => "low",
+            RiskLevel::Medium => "medium",
+            RiskLevel::High => "high",
+            RiskLevel::Critical => "critical",
+        }
+    }
+}
+
+/// The permissions this host knows about, and therefore the only ones a
+/// manifest may request (card 2). Everything else is rejected at parse time —
+/// but any string that slips through elsewhere is still graded `Critical`.
+///
+/// Deliberately absent, for two different reasons:
+///
+///   * `ui:override` — existed only to hand the whole window to a package,
+///     which the v2 platform does not offer at all.
+///   * `render:custom_message`, `ui:chat-input-menu`, `native:fs`,
+///     `native:lib` — names for capabilities the host does not implement yet.
+///
+/// `send:messages` came back with card 10: `ext::chat` now really does put a
+/// view's text into one conversation, attributed and rate limited. Listing a
+/// name that no code backs made manifests parse and then deliver nothing, which
+/// is a lie in the only document an author reads. A permission returns to this
+/// list only when the code behind it exists.
+pub const KNOWN_PERMISSIONS: &[&str] = &[
+    "storage",
+    "read:messages",
+    "access:network",
+    "send:messages",
+    // Card 18: outbound HTTP, host by host. The door exists now, so the name
+    // becomes declarable — a manifest may not ask for a permission no code backs.
+    "http",
+];
+
+/// Static permission → risk grading. THE single source of truth (unknown
+/// permission → worst case, fail closed).
+pub fn risk_of(perm: &str) -> RiskLevel {
+    match perm {
+        "storage" => RiskLevel::Low,
+        "read:messages" => RiskLevel::Medium,
+        "access:network" => RiskLevel::High,
+        "send:messages" => RiskLevel::High,
+        // Sending data out is the same kind of "outwards" as speaking as the
+        // user: the allowlist limits *where*, not *what* leaves.
+        "http" => RiskLevel::High,
+        _ => RiskLevel::Critical, // unknown → worst case, fail closed
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Permission layering (card 11)
+// ---------------------------------------------------------------------------
+//
+// Two questions are kept apart on purpose:
+//
+//   * risk (low/medium/high/critical) — how bad is the worst case if this is
+//     granted? That is a label the user reads.
+//   * layer (L1–L4) — how far can this reach, and therefore what does a fresh
+//     install start as? That is a policy the host enforces.
+//
+// The ladder is a radius, not an action list: a permission's content (files,
+// messages, the clipboard) says nothing about which rung it belongs on. `files`
+// therefore shows up on three rungs — picked / a whole category / anywhere —
+// because the same interface reaches vastly different distances. The four live
+// permissions sit on L1, L3 and L4; the rest are defined here so the ladder is
+// complete, but they are not declarable until the door behind them exists
+// (`KNOWN_PERMISSIONS` is the list of what actually works).
+//
+// Defaults, one per rung, so the same permission is never auto-granted on one
+// machine and silently blocked on another:
+//
+//   L1 allow — it can only touch its own drawer; refusing would break it
+//   L2 ask   — the user points at one thing; pointing is the answer
+//   L3 ask   — a whole category of their data; they answer once
+//   L4 deny  — anywhere, or outwards into the world; must be switched on by hand
+//
+// `ask` and `deny` both block at runtime (there are no prompts). The difference
+// is what the UI says: "still waiting for you" versus "already off".
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Layer {
+    /// Its own drawer: `storage`, and `notify` (a notice only goes out).
+    L1,
+    /// One thing the user named: a picked file or folder, a clipboard write
+    /// that spills into other programs.
+    L2,
+    /// A whole category: the common directories, all conversation history.
+    L3,
+    /// Anywhere, or outwards: any path, the clipboard's contents, speaking as
+    /// the user, the network.
+    L4,
+}
+
+impl Layer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Layer::L1 => "l1",
+            Layer::L2 => "l2",
+            Layer::L3 => "l3",
+            Layer::L4 => "l4",
+        }
+    }
+
+    /// The state a fresh install starts in — host policy, not the package's.
+    pub fn default_state(self) -> PermissionState {
+        match self {
+            Layer::L1 => PermissionState::Allow,
+            Layer::L2 | Layer::L3 => PermissionState::Ask,
+            Layer::L4 => PermissionState::Deny,
+        }
+    }
+}
+
+/// Every permission name the ladder knows about, live or not yet built.
+///
+/// This is deliberately a superset of [`KNOWN_PERMISSIONS`]: the ladder must be
+/// able to place a door before the door is built (otherwise opening it later
+/// means editing the policy). Declarability is a separate question, answered by
+/// `KNOWN_PERMISSIONS`.
+pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
+    // L1 — its own drawer.
+    ("storage", Layer::L1),
+    ("notify", Layer::L1),
+    // L2 — what the user pointed at.
+    ("files:read:picked", Layer::L2),
+    ("files:write:picked", Layer::L2),
+    ("clipboard:write", Layer::L2),
+    // L3 — a whole category.
+    ("files:read:common", Layer::L3),
+    ("files:write:common", Layer::L3),
+    ("read:messages", Layer::L3), // legacy name for :text
+    ("read:messages:text", Layer::L3),
+    ("read:messages:media", Layer::L3),
+    ("read:messages:custom", Layer::L3),
+    // L4 — anywhere, or outwards.
+    ("files:read:any", Layer::L4),
+    ("files:write:any", Layer::L4),
+    ("clipboard:read", Layer::L4),
+    ("send:messages", Layer::L4), // legacy name for :text
+    ("send:messages:text", Layer::L4),
+    ("send:messages:media", Layer::L4),
+    ("send:messages:custom", Layer::L4),
+    ("access:network", Layer::L4),
+    ("http", Layer::L4),
+];
+
+/// Rung of a defined permission. `None` for a name the ladder has never heard
+/// of — callers must fail closed rather than invent a layer.
+pub fn layer_of(perm: &str) -> Option<Layer> {
+    DEFINED_PERMISSIONS
+        .iter()
+        .find(|(name, _)| *name == perm)
+        .map(|(_, layer)| *layer)
+}
+
+/// State a fresh grant of `perm` starts in (unknown → deny, fail closed).
+pub fn default_state(perm: &str) -> PermissionState {
+    layer_of(perm)
+        .map(Layer::default_state)
+        .unwrap_or(PermissionState::Deny)
+}
+
+// ---------------------------------------------------------------------------
+// Three-state permission model
+// ---------------------------------------------------------------------------
+
+/// Runtime state of a single permission, persisted in
+/// `plugin_grants.state` (legacy schema, kept for old-database compatibility).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionState {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl PermissionState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PermissionState::Allow => "allow",
+            PermissionState::Ask => "ask",
+            PermissionState::Deny => "deny",
+        }
+    }
+
+    /// `None` for garbage strings — callers must fail closed on those.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "allow" => Some(PermissionState::Allow),
+            "ask" => Some(PermissionState::Ask),
+            "deny" => Some(PermissionState::Deny),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tier normalization
+// ---------------------------------------------------------------------------
+
+/// Normalize a raw legacy tier value: tier 0 (unset) reads as sandbox.
+pub fn effective_tier(raw: u32) -> u32 {
+    if raw == 0 {
+        TIER_SANDBOX
+    } else {
+        raw
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn risk_grading_is_static_and_fail_closed() {
+        assert_eq!(risk_of("storage"), RiskLevel::Low);
+        assert_eq!(risk_of("read:messages"), RiskLevel::Medium);
+        assert_eq!(risk_of("access:network"), RiskLevel::High);
+        // A permission the host removed stays Critical if a stale row carries
+        // it: unknown strings never grade lower than their history.
+        assert_eq!(risk_of("native:fs"), RiskLevel::Critical);
+        assert_eq!(risk_of("totally-unknown"), RiskLevel::Critical);
+    }
+
+    #[test]
+    fn the_known_list_holds_only_permissions_that_do_something() {
+        // Ruling behind cards 7, 9 and 10: names for unimplemented capabilities
+        // are not offered, and are put back only with the code behind them.
+        for gone in [
+            "ui:override",
+            "render:custom_message",
+            "ui:chat-input-menu",
+            "native:fs",
+            "native:lib",
+        ] {
+            assert!(
+                !KNOWN_PERMISSIONS.contains(&gone),
+                "`{gone}` is not implemented and must not appear in the manifest whitelist"
+            );
+        }
+        // `send:messages` is implemented (ext::chat) and therefore offered.
+        assert!(KNOWN_PERMISSIONS.contains(&"send:messages"));
+        // Card 18: `http` joined the live list when the proxy landed.
+        assert!(KNOWN_PERMISSIONS.contains(&"http"));
+        assert_eq!(risk_of("http"), RiskLevel::High);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 5);
+        assert_eq!(risk_of("send:messages"), RiskLevel::High);
+    }
+
+    #[test]
+    fn permission_state_round_trip_and_garbage() {
+        for s in ["allow", "ask", "deny"] {
+            assert_eq!(PermissionState::parse(s).unwrap().as_str(), s);
+        }
+        assert!(PermissionState::parse("yes").is_none());
+        assert!(PermissionState::parse("").is_none());
+    }
+
+    #[test]
+    fn effective_tier_normalizes_zero_to_sandbox() {
+        assert_eq!(effective_tier(0), 1);
+        assert_eq!(effective_tier(1), 1);
+        assert_eq!(effective_tier(4), 4);
+    }
+
+    #[test]
+    fn layers_carry_the_default_not_the_manifest() {
+        // L1: usable out of the box, still revocable.
+        assert_eq!(layer_of("storage"), Some(Layer::L1));
+        assert_eq!(default_state("storage"), PermissionState::Allow);
+        // L2 / L3: the user answers; enabling waits for it.
+        assert_eq!(layer_of("files:read:picked"), Some(Layer::L2));
+        assert_eq!(default_state("files:read:picked"), PermissionState::Ask);
+        assert_eq!(layer_of("read:messages"), Some(Layer::L3));
+        assert_eq!(default_state("read:messages"), PermissionState::Ask);
+        // L4: anywhere, or outwards — off until switched on by hand.
+        assert_eq!(layer_of("send:messages"), Some(Layer::L4));
+        assert_eq!(default_state("send:messages"), PermissionState::Deny);
+        assert_eq!(layer_of("access:network"), Some(Layer::L4));
+        assert_eq!(default_state("access:network"), PermissionState::Deny);
+        assert_eq!(layer_of("files:write:any"), Some(Layer::L4));
+        assert_eq!(default_state("http"), PermissionState::Deny);
+        // Anything the ladder never heard of has no layer and no grant.
+        assert_eq!(layer_of("native:fs"), None);
+        assert_eq!(default_state("native:fs"), PermissionState::Deny);
+
+        // The message split: the same door at three scopes, all L3/L4.
+        assert_eq!(layer_of("read:messages:media"), Some(Layer::L3));
+        assert_eq!(layer_of("send:messages:custom"), Some(Layer::L4));
+        assert_eq!(default_state("send:messages:media"), PermissionState::Deny);
+    }
+
+    #[test]
+    fn the_ladder_is_complete_and_only_its_own_rungs_lead() {
+        // The whole table must be usable by `layer_of`, and the table is the
+        // only place a rung may come from.
+        for (name, layer) in DEFINED_PERMISSIONS {
+            assert_eq!(layer_of(name), Some(*layer), "`{name}` is missing from the ladder");
+            assert_eq!(default_state(name), layer.default_state());
+            assert_eq!(
+                layer_of(name).unwrap().default_state(),
+                default_state(name),
+                "`{name}` disagrees with its own rung"
+            );
+        }
+        // Four rungs, increasing radius, nothing below L1 or above L4.
+        assert_eq!(
+            [Layer::L1, Layer::L2, Layer::L3, Layer::L4].map(|l| l.as_str()),
+            ["l1", "l2", "l3", "l4"]
+        );
+        assert!(
+            Layer::L1 < Layer::L2 && Layer::L2 < Layer::L3 && Layer::L3 < Layer::L4,
+            "the ladder must be ordered by radius"
+        );
+        // Only L1 is granted without the user; nothing else starts allowed.
+        for (name, layer) in DEFINED_PERMISSIONS {
+            if *layer != Layer::L1 {
+                assert_ne!(
+                    default_state(name),
+                    PermissionState::Allow,
+                    "`{name}` is on {} and must never be granted without the user",
+                    layer.as_str()
+                );
+            }
+        }
+        // Everything the host offers must be nailed to a rung, and offering
+        // something nobody has placed would be a policy hole.
+        for perm in KNOWN_PERMISSIONS {
+            let layer = layer_of(perm).unwrap_or_else(|| panic!("`{perm}` has no rung"));
+            assert_ne!(
+                risk_of(perm),
+                RiskLevel::Critical,
+                "`{perm}` is offered but graded Critical"
+            );
+            match (risk_of(perm), layer) {
+                (RiskLevel::Low, Layer::L1) => {}
+                (RiskLevel::Medium, Layer::L3) => {}
+                (RiskLevel::High, Layer::L4) => {}
+                (risk, l) => panic!("`{perm}` is {risk:?} and on {}", l.as_str()),
+            }
+        }
+    }
+
+    #[test]
+    fn every_defined_door_that_is_not_built_stays_undeclarable() {
+        // Defined ≠ declareable: a manifest may only name what the code backs.
+        let unimplemented = [
+            "notify",
+            "files:read:picked",
+            "files:write:picked",
+            "clipboard:write",
+            "files:read:common",
+            "files:write:common",
+            "read:messages:text",
+            "read:messages:media",
+            "read:messages:custom",
+            "files:read:any",
+            "files:write:any",
+            "clipboard:read",
+            "send:messages:text",
+            "send:messages:media",
+            "send:messages:custom",
+        ];
+        for perm in unimplemented {
+            assert!(
+                layer_of(perm).is_some(),
+                "`{perm}` has a rung even though it is not built yet"
+            );
+            assert!(
+                !KNOWN_PERMISSIONS.contains(&perm),
+                "`{perm}` is not built and must not be declarable"
+            );
+        }
+        // The ladder is exactly "live + not built": adding a name to the table
+        // without a home for it on either side is the way policy drifts.
+        assert_eq!(
+            DEFINED_PERMISSIONS.len(),
+            KNOWN_PERMISSIONS.len() + unimplemented.len()
+        );
+        // Every live permission is in the table exactly once.
+        for perm in KNOWN_PERMISSIONS {
+            assert_eq!(
+                DEFINED_PERMISSIONS.iter().filter(|(n, _)| n == perm).count(),
+                1,
+                "`{perm}` appears once and only once on the ladder"
+            );
+        }
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "uninstaller"
+version = "0.9.0"
+edition = "2021"
+
+[[bin]]
+name = "uninstall"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+opt-level = "z"

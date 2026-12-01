@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>便签</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0;
+        padding: 12px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+      }
+      p.hint { margin: 0 0 8px; opacity: 0.65; }
+      textarea {
+        width: 100%;
+        min-height: 160px;
+        box-sizing: border-box;
+        padding: 8px;
+        border-radius: 8px;
+        border: 1px solid rgba(128, 128, 128, 0.35);
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        resize: vertical;
+      }
+      footer { margin-top: 8px; font-size: 11px; opacity: 0.6; display: flex; gap: 8px; }
+      #state { flex: 1; }
+      #state.err { color: #e5484d; opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <p class="hint">内容存进宿主给这个扩展的抽屉里（有配额、能跟着备份走），不是这个 iframe 的隐藏 localStorage。</p>
+    <textarea id="note" placeholder="随手写点什么…" disabled></textarea>
+    <footer>
+      <span id="state">等待宿主握手…</span>
+      <span id="usage"></span>
+    </footer>
+
+    <script>
+      // Contract (bridge v0 + storage):
+      //   host -> view : cc:init
+      //   view -> host : cc:ready / cc:resize
+      //   view -> host : cc:storage.get|set|delete|keys  { rid }
+      //   host -> view : cc:storage.result { rid, ok, value?/error? }
+      var note = document.getElementById('note');
+      var state = document.getElementById('state');
+      var usage = document.getElementById('usage');
+      var ready = false;
+      var pending = {};
+      var seq = 1;
+
+      function call(method, payload) {
+        return new Promise(function (resolve) {
+          var rid = seq++;
+          pending[rid] = resolve;
+          var msg = Object.assign({ type: 'cc:storage.' + method, rid: rid }, payload || {});
+          parent.postMessage(msg, '*');
+        });
+      }
+
+      function tellHost(type, extra) {
+        parent.postMessage(Object.assign({ type: type }, extra || {}), '*');
+      }
+
+      function reportHeight() {
+        tellHost('cc:resize', { height: document.body.scrollHeight + 24 });
+      }
+
+      function setState(text, isError) {
+        state.textContent = text;
+        state.className = isError ? 'err' : '';
+      }
+
+      window.addEventListener('message', function (ev) {
+        if (ev.source !== parent) return;
+        var data = ev.data || {};
+
+        if (data.type === 'cc:init') {
+          ready = true;
+          note.disabled = false;
+          setState('已连接：' + (data.extensionId || '?') + ' / ' + (data.viewId || '?'));
+          tellHost('cc:ready');
+          load();
+          reportHeight();
+          return;
+        }
+
+        if (data.type === 'cc:storage.result') {
+          var fn = pending[data.rid];
+          delete pending[data.rid];
+          if (fn) fn(data);
+        }
+      });
+
+      function load() {
+        call('get', { key: 'scratch' }).then(function (res) {
+          if (res.ok) {
+            note.value = res.value || '';
+            count();
+          } else {
+            // Not granted, not enabled, or quota — say which, do not swallow it.
+            setState(res.error || '读取失败', true);
+          }
+        });
+        call('keys').then(function (res) {
+          if (res.ok) usage.textContent = (res.keys || []).length + ' 键';
+        });
+      }
+
+      function count() {
+        var k = 'scratch';
+        usage.textContent = note.value.length + ' 字';
+      }
+
+      var timer = null;
+      note.addEventListener('input', function () {
+        count();
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          call('set', { key: 'scratch', value: note.value }).then(function (res) {
+            if (!res.ok) setState(res.error || '保存失败', true);
+            else setState('已保存 ' + new Date().toLocaleTimeString());
+          });
+        }, 300);
+      });
+
+      window.addEventListener('resize', reportHeight);
+    </script>
+  </body>
+</html>

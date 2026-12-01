@@ -1,0 +1,1454 @@
+//! v2 extension registry (card 2): one folder = one extension, one manifest.
+//!
+//! The registry is a *view over the filesystem*, not a database of truth:
+//! dropping `<data root>/extensions/<id>/` in place is enough to make an
+//! extension appear (disabled), and removing it makes it disappear. The
+//! `plugins` table holds only the two things the user decides — enabled or
+//! not, and the state of each permission — plus a fault note when the package
+//! on disk does not parse.
+//!
+//! Why the old `plugins` / `plugin_grants` tables instead of new ones:
+//! migration 007 created them for exactly this content, `.ccconfig` already
+//! exports and imports those columns (card 1 + B1), and reusing them means
+//! **zero migrations** and a portable environment package that keeps working.
+//!
+//! Zero state machine: there is no "enter extension mode". `enabled` only
+//! decides whether the declared views render inside their containers.
+
+pub mod manifest;
+pub mod runtime;
+pub mod sandbox;
+pub mod serve;
+pub mod storage;
+/// The door users actually walk through: install from a zip (card 7).
+pub mod install;
+/// The realtime band: rooms, frames, presence (card 8).
+pub mod channel;
+pub mod chat;
+/// Developer tools: the view's own log, and "save → see" fingerprints (card 13).
+pub mod dev;
+/// The one way out: allowlisted outbound HTTP through the host (card 18).
+pub mod net;
+
+/// Adversarial corpus for the whole platform (attack cases, not features).
+#[cfg(test)]
+mod corpus;
+/// Data-driven run of vendored public corpora against the same surface.
+#[cfg(test)]
+mod corpus_published;
+
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::db::Database;
+use crate::permissions::{default_state as layered_default, layer_of, risk_of, PermissionState, HOST_VERSION};
+use manifest::{Manifest, MANIFEST_FILE};
+
+/// Global extension root (shared by every account, like the old plugin root).
+pub fn extensions_root() -> PathBuf {
+    crate::data_dir_root().join("extensions")
+}
+
+/// Folder of one package under the global root. No validation beyond "must
+/// look like an id": every consumer already re-checks the manifest and the
+/// user's switch, and this path is never joined with user input beyond the id.
+pub fn extension_dir(id: &str) -> PathBuf {
+    extensions_root().join(id)
+}
+
+// ---------------------------------------------------------------------------
+// Types handed to the frontend
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ViewInfo {
+    pub id: String,
+    pub title: String,
+    pub container: String,
+    pub entry: String,
+    pub description: String,
+    /// Absolute `ccasset` URL — the host owns URL construction so the
+    /// frontend never has to know which platform spelling is in play.
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PermissionInfo {
+    pub name: String,
+    /// Static code-side grading — never from the manifest.
+    pub risk: String,
+    pub state: String,
+    /// Which rung of the radius ladder this permission sits on (`l1` … `l4`),
+    /// so the UI can group and explain instead of printing four unrelated
+    /// switch rows. `None` only for a name the ladder does not know.
+    pub layer: Option<String>,
+    /// What a fresh grant of this permission starts as — the host's policy,
+    /// shown so "why is this already allowed?" has an on-screen answer.
+    pub default_state: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandInfo {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+}
+
+/// The wasm half of an extension, as the settings page needs to show it.
+#[derive(Debug, Clone, Serialize)]
+pub struct LogicInfo {
+    pub entry: String,
+    pub events: Vec<String>,
+    pub commands: Vec<CommandInfo>,
+}
+
+/// One line of the room registry (card 14).
+///
+/// The manifest declares rooms; this is what the host publishes about them.
+/// `reachable` is the honest part: a room exists only if the package is enabled
+/// *and* the user opened the network door — otherwise the room is a promise, not
+/// a place.
+#[derive(Debug, Clone, Serialize)]
+pub struct RoomInfo {
+    pub id: String,
+    /// What to print. Falls back to `id` when the package gave no title.
+    pub title: String,
+    /// Seats the host will honour (manifest `max`, or the default).
+    pub seats: u16,
+    /// `true` when the package says it declared this room as a full object,
+    /// i.e. it also supplied a title and/or a seat count — used only for display.
+    pub detailed: bool,
+    /// Whether this room can actually be opened right now.
+    pub reachable: bool,
+    /// Why not, when `reachable` is false. Empty otherwise.
+    pub blocked: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CommandEntry {
+    /// Bare name, as typed after the `/`.
+    pub id: String,
+    /// What the composer shows: `/echo`.
+    pub trigger: String,
+    /// Composer label; falls back to `id` when the package gave none.
+    pub title: String,
+    pub description: String,
+    /// Whether the command can run right now (the package is enabled).
+    pub reachable: bool,
+    /// Why not, when `reachable` is false. Empty otherwise.
+    pub blocked: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThemeInfo {
+    /// Chip label: the declared name, or the extension's own name.
+    pub name: String,
+    /// Normalised `#rrggbb`, for the swatch the card draws.
+    pub primary: String,
+    pub accent: String,
+    /// `47 109 246` — already in the triplet form the stylesheet wants, so the
+    /// frontend never has to know that the variables are space-separated.
+    pub primary_rgb: String,
+    pub accent_rgb: String,
+    /// Whether the pack can be worn right now (the package is enabled).
+    pub reachable: bool,
+    /// Why not, when `reachable` is false. Empty otherwise.
+    pub blocked: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct HttpInfo {
+    /// The allowlist, spelled the way the host matched it (`https://a.example`).
+    pub hosts: Vec<String>,
+    /// Whether a request would be attempted right now.
+    pub reachable: bool,
+    /// `not-enabled` | `needs-grant` | "" — the one thing missing.
+    pub blocked: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExtensionEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub author: String,
+    /// `enabled` | `disabled` | `fault`
+    pub state: String,
+    /// Empty unless `state == "fault"`: the user-facing reason.
+    pub fault_note: String,
+    pub views: Vec<ViewInfo>,
+    pub permissions: Vec<PermissionInfo>,
+    /// Present only when the package ships a wasm logic module.
+    pub logic: Option<LogicInfo>,
+    /// Rooms the package declared for the realtime band (empty = no channel).
+    pub realtime: Vec<String>,
+    /// The same rooms as registry entries: title, seats, and whether the door
+    /// is actually open. `realtime` stays for compatibility.
+    pub rooms: Vec<RoomInfo>,
+    /// Slash commands the package offers, with the trigger it is typed as and
+    /// whether it would run right now (card 15).
+    pub commands: Vec<CommandEntry>,
+    /// The theme pack this package ships, if any (card 16).
+    pub theme: Option<ThemeInfo>,
+    /// The outbound hosts it declared, if any (card 18).
+    pub http: Option<HttpInfo>,
+    /// Host services live for this package under the user's current grants
+    /// (`storage`, `realtime`). Empty means "call nothing, the door is shut".
+    pub services: Vec<String>,
+}
+
+impl ExtensionEntry {
+    fn fault(id: &str, note: String) -> Self {
+        ExtensionEntry {
+            id: id.to_string(),
+            name: id.to_string(),
+            version: String::new(),
+            description: String::new(),
+            author: String::new(),
+            state: "fault".into(),
+            fault_note: note,
+            views: Vec::new(),
+            permissions: Vec::new(),
+            logic: None,
+            realtime: Vec::new(),
+            rooms: Vec::new(),
+            commands: Vec::new(),
+            theme: None,
+            http: None,
+            services: Vec::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scan
+// ---------------------------------------------------------------------------
+
+/// Index the global root and merge it with the user's stored decisions.
+pub fn scan(db: &Database) -> Vec<ExtensionEntry> {
+    scan_at(db, &extensions_root())
+}
+
+/// Same as [`scan`], against an explicit root (tests, and the future
+/// `open folder` affordance that lets a user point at a side load).
+pub fn scan_at(db: &Database, root: &Path) -> Vec<ExtensionEntry> {
+    let mut out = Vec::new();
+    if std::fs::create_dir_all(root).is_err() {
+        return out;
+    }
+    let Ok(read) = std::fs::read_dir(root) else {
+        return out;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let folder = entry.file_name().to_string_lossy().to_string();
+        if folder.starts_with('.') || folder.starts_with('_') {
+            // Dot folders and `_archived` are not extensions.
+            continue;
+        }
+        out.push(index_one(db, &path, &folder));
+    }
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+fn index_one(db: &Database, dir: &Path, folder: &str) -> ExtensionEntry {
+    let (manifest, raw_json) = match std::fs::read(dir.join(MANIFEST_FILE)) {
+        Ok(bytes) => match Manifest::parse(&bytes) {
+            Ok(m) => {
+                let raw = String::from_utf8_lossy(&bytes).to_string();
+                (Ok(m), raw)
+            }
+            Err(e) => (Err(e), String::new()),
+        },
+        Err(e) => (Err(format!("can't read {MANIFEST_FILE}: {e}")), String::new()),
+    };
+
+    let manifest = match manifest {
+        Ok(m) => {
+            if m.id != folder {
+                return record_fault(
+                    db,
+                    folder,
+                    dir,
+                    format!("folder name `{folder}` does not match manifest id `{}`", m.id),
+                );
+            }
+            let missing = m.missing_entries(dir);
+            if !missing.is_empty() {
+                let list = missing
+                    .iter()
+                    .map(|(id, entry)| format!("view `{id}` -> `{entry}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return record_fault(db, folder, dir, format!("missing view entry file: {list}"));
+            }
+            if let Some(entry) = m.missing_logic(dir) {
+                return record_fault(
+                    db,
+                    folder,
+                    dir,
+                    format!("logic module `{entry}` is declared but not in the package"),
+                );
+            }
+            m
+        }
+        Err(e) => return record_fault(db, folder, dir, e),
+    };
+
+    if let Err(e) = persist_manifest(db, &manifest, &raw_json, dir) {
+        return record_fault(db, folder, dir, format!("registry write failed: {e}"));
+    }
+    // A package installed from a zip carries a content fingerprint. If the
+    // files changed since then, say so — but never flip the user's switch for
+    // them: updating an extension on purpose is not an attack.
+    let note = install::verify_fingerprint(db, &manifest.id, dir).unwrap_or_default();
+    if !note.is_empty() {
+        let _ = db.execute(
+            "UPDATE plugins SET fault_note = ?2 WHERE id = ?1",
+            rusqlite::params![manifest.id, note],
+        );
+    }
+    build_entry(db, &manifest, note)
+}
+
+fn record_fault(db: &Database, folder: &str, dir: &Path, note: String) -> ExtensionEntry {
+    // Fail closed: a package that no longer parses is disabled, never left
+    // running on a stale row.
+    channel::close_all(folder);
+    let dir_str = dir.display().to_string();
+    let _ = db.execute(
+        "INSERT INTO plugins (id, version, manifest_json, dir, state, tier, ext_kind, fault_note)
+         VALUES (?1, '', '{}', ?2, 'disabled', 1, 'extension', ?3)
+         ON CONFLICT(id) DO UPDATE SET
+             dir = excluded.dir,
+             state = 'disabled',
+             tier = 1,
+             ext_kind = 'extension',
+             fault_note = excluded.fault_note",
+        rusqlite::params![folder, dir_str, note],
+    );
+    ExtensionEntry::fault(folder, note)
+}
+
+fn persist_manifest(
+    db: &Database,
+    manifest: &Manifest,
+    raw_json: &str,
+    dir: &Path,
+) -> Result<(), String> {
+    let dir_str = dir.display().to_string();
+    // A healthy package clears last run's fault note but must NOT flip the
+    // user's enabled/disabled choice: that is theirs, not the scanner's.
+    db.execute(
+        "INSERT INTO plugins (id, version, manifest_json, dir, state, tier, ext_kind, fault_note)
+         VALUES (?1, ?2, ?3, ?4, 'disabled', 1, 'extension', '')
+         ON CONFLICT(id) DO UPDATE SET
+             version = excluded.version,
+             manifest_json = excluded.manifest_json,
+             dir = excluded.dir,
+             tier = 1,
+             ext_kind = 'extension',
+             fault_note = ''",
+        rusqlite::params![manifest.id, manifest.version, raw_json, dir_str],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Every declared permission starts at the default of its layer, not at a
+    // blanket `ask`: local storage is usable out of the box, reads wait for one
+    // answer, writes and network stay denied until granted on purpose
+    // (permissions::Layer). Grants the user already set are preserved; rows for
+    // permissions this manifest no longer declares are dropped so the UI cannot
+    // show phantom toggles.
+    let declared = manifest.permission_list();
+    for perm in &declared {
+        db.execute(
+            "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(plugin_id, permission) DO UPDATE SET
+                 risk_level = excluded.risk_level",
+            rusqlite::params![
+                manifest.id,
+                perm,
+                HOST_VERSION,
+                layered_default(perm).as_str(),
+                risk_of(perm).as_str()
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let existing: Vec<String> = db
+        .query_all(
+            "SELECT permission FROM plugin_grants WHERE plugin_id = ?1",
+            rusqlite::params![manifest.id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|e| e.to_string())?;
+    for perm in existing {
+        if !declared.contains(&perm) {
+            db.execute(
+                "DELETE FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
+                rusqlite::params![manifest.id, perm],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+fn build_entry(db: &Database, manifest: &Manifest, note: String) -> ExtensionEntry {
+    let state = read_state(db, &manifest.id).unwrap_or_else(|| "disabled".to_string());
+    let stored: Vec<(String, String)> = db
+        .query_all(
+            "SELECT permission, state FROM plugin_grants WHERE plugin_id = ?1 ORDER BY permission",
+            rusqlite::params![manifest.id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .unwrap_or_default();
+
+    let permissions = manifest
+        .permission_list()
+        .into_iter()
+        .map(|name| {
+            // No row means the persister never ran for this name; fall back to
+            // the layer's default rather than a blanket `ask`.
+            let raw = stored
+                .iter()
+                .find(|(p, _)| p == &name)
+                .map(|(_, s)| s.as_str())
+                .unwrap_or_else(|| layered_default(&name).as_str());
+            // Garbage in the column reads as `deny`: fail closed.
+            let state = PermissionState::parse(raw)
+                .unwrap_or(PermissionState::Deny)
+                .as_str()
+                .to_string();
+            PermissionInfo {
+                risk: risk_of(&name).as_str().to_string(),
+                state,
+                layer: layer_of(&name).map(|l| l.as_str().to_string()),
+                default_state: layered_default(&name).as_str().to_string(),
+                name,
+            }
+        })
+        .collect();
+
+    let is_enabled = state == "enabled";
+    // A command or a theme is a promise the host keeps only while the package
+    // runs. A faulted package carries no rows at all (see
+    // `ExtensionEntry::fault`), so "off" is the only reason a listed promise
+    // can be blocked.
+    let off_reason = if is_enabled {
+        String::new()
+    } else {
+        "not-enabled".to_string()
+    };
+
+    ExtensionEntry {
+        id: manifest.id.clone(),
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        description: manifest.description.clone(),
+        author: manifest.author.clone(),
+        state,
+        fault_note: note,
+        views: manifest
+            .views
+            .iter()
+            .map(|v| ViewInfo {
+                id: v.id.clone(),
+                title: v.title.clone(),
+                container: v.container.as_str().to_string(),
+                entry: v.entry.clone(),
+                description: v.description.clone(),
+                url: serve::view_url(&manifest.id, &v.entry),
+            })
+            .collect(),
+        permissions,
+        logic: manifest.logic.as_ref().map(|l| LogicInfo {
+            entry: l.entry.clone(),
+            events: l.events.clone(),
+            commands: l
+                .commands
+                .iter()
+                .map(|c| CommandInfo {
+                    id: c.id.clone(),
+                    title: c.title.clone(),
+                    description: c.description.clone(),
+                })
+                .collect(),
+        }),
+        realtime: manifest.room_list(),
+        rooms: {
+            // Card 14: the registry is honest about *reachable* rooms. A room
+            // listed only because the manifest mentions it would be a lie the
+            // first time somebody clicked it.
+            let net = grant_of(db, &manifest.id, "access:network").as_deref() == Some("allow");
+            let enabled = is_enabled;
+            manifest
+                .room_decls()
+                .iter()
+                .map(|r| {
+                    let (reachable, blocked) = if !enabled {
+                        (false, "not-enabled".to_string())
+                    } else if !net {
+                        (false, "needs-network".to_string())
+                    } else {
+                        (true, String::new())
+                    };
+                    RoomInfo {
+                        id: r.id.clone(),
+                        title: r.label().to_string(),
+                        seats: r.seats(),
+                        detailed: !r.title.trim().is_empty() || r.max != 0,
+                        reachable,
+                        blocked,
+                    }
+                })
+                .collect()
+        },
+        commands: {
+            // Card 15: same shape as the room registry, same honesty. A command
+            // listed while the package is off would be a click that does
+            // nothing — the composer only offers commands of enabled packages,
+            // so the index says `reachable: false` instead of pretending.
+            manifest
+                .logic
+                .as_ref()
+                .map(|l| {
+                    l.commands
+                        .iter()
+                        .map(|c| CommandEntry {
+                            id: c.id.clone(),
+                            trigger: format!("/{}", c.id),
+                            title: c.label().to_string(),
+                            description: c.description.clone(),
+                            reachable: is_enabled,
+                            blocked: off_reason.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        },
+        theme: manifest.theme.as_ref().map(|t| {
+            // Card 16: the pack is a promise like everything else in this card.
+            // A theme only exists while its package runs — wearing the colours
+            // of a package the user just switched off would be the loudest
+            // possible version of "the UI is lying".
+            let (primary, accent) = (
+                manifest::parse_hex(&t.primary).unwrap_or_default(),
+                manifest::parse_hex(&t.accent).unwrap_or_default(),
+            );
+            ThemeInfo {
+                name: t.label(&manifest.name).to_string(),
+                primary_rgb: manifest::hex_to_triplet(&primary),
+                accent_rgb: manifest::hex_to_triplet(&accent),
+                primary,
+                accent,
+                reachable: is_enabled,
+                blocked: off_reason.clone(),
+            }
+        }),
+        http: manifest.http.as_ref().map(|h| {
+            // Card 18: same honesty as every other promise. Both the switch and
+            // the grant are needed, and the card says which one is missing.
+            let granted = grant_of(db, &manifest.id, "http").as_deref() == Some("allow");
+            let (reachable, blocked) = if !is_enabled {
+                (false, "not-enabled".to_string())
+            } else if !granted {
+                (false, "needs-grant".to_string())
+            } else {
+                (true, String::new())
+            };
+            HttpInfo {
+                hosts: h
+                    .hosts
+                    .iter()
+                    .filter_map(|raw| manifest::parse_host_entry(raw).ok())
+                    .map(|r| r.render())
+                    .collect(),
+                reachable,
+                blocked,
+            }
+        }),
+        services: services_for(db, manifest),
+    }
+}
+// ---------------------------------------------------------------------------
+// User decisions
+// ---------------------------------------------------------------------------
+
+fn read_state(db: &Database, id: &str) -> Option<String> {
+    db.query_row(
+        "SELECT state FROM plugins WHERE id = ?1",
+        rusqlite::params![id],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
+/// Stored state for `id` (`enabled` / `disabled` / `fault`), None if unknown.
+pub fn state_of(db: &Database, id: &str) -> Option<String> {
+    read_state(db, id)
+}
+
+/// Which host services are actually live for this package **right now**.
+///
+/// This is the loader's answer to "what can I actually call?": computed from
+/// the user's grants, never from what the manifest wishes. A package that wants
+/// storage but has not been allowed storage gets an empty list, and its view
+/// can degrade instead of throwing a red error at the user.
+///
+/// Deliberately not derived by name from `permissions`: two packages can both
+/// declare `access:network` and only one also declares a room, and a permission
+/// without an implementation is not a service.
+pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
+    let mut out = Vec::new();
+    if grant_of(db, &manifest.id, "storage").as_deref() == Some("allow") {
+        out.push("storage".to_string());
+    }
+    if !manifest.room_list().is_empty()
+        && grant_of(db, &manifest.id, "access:network").as_deref() == Some("allow")
+    {
+        out.push("realtime".to_string());
+    }
+    if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow") {
+        out.push("chat".to_string());
+    }
+    // Card 18: the proxy is a service only when the package declared hosts *and*
+    // the user let it out. A view that sees no `http` here should render a
+    // degraded panel, not a "request failed" banner.
+    if manifest
+        .http
+        .as_ref()
+        .is_some_and(|h| !h.hosts.is_empty())
+        && grant_of(db, &manifest.id, "http").as_deref() == Some("allow")
+    {
+        out.push("http".to_string());
+    }
+    out
+}
+
+/// What the host promises this package's *documents* (card 12).
+///
+/// `None` = every file is served byte-for-byte, exactly as a browser would
+/// serve it. `Some` = HTML documents get the `localStorage` shim injected,
+/// primed with the package's own drawer. Two conditions, both the user's:
+/// the manifest asked (`compat: ["localStorage"]`) and the drawer is allowed
+/// (`storage` = `allow`). A package that asked but was refused gets no shim —
+/// the page then behaves like any other opaque-origin frame, loudly.
+pub fn web_compat(db: &Database, id: &str) -> Option<serve::Compat> {
+    let m = stored_manifest(db, id).ok()?;
+    if !m
+        .compat
+        .iter()
+        .any(|c| c == manifest::COMPAT_LOCAL_STORAGE)
+    {
+        return None;
+    }
+    if grant_of(db, id, "storage").as_deref() != Some("allow") {
+        return None;
+    }
+    let snapshot = storage::snapshot(db, id).ok()?;
+    Some(serve::Compat {
+        local_storage: true,
+        snapshot,
+    })
+}
+
+/// One line of the host's ledger, as a card can show it (card 19).
+///
+/// The audit table has been written since card 7 and read by nobody: every
+/// refused call left a row the user never saw. A ledger nobody can read is a
+/// diary, not accountability — so the card now asks for the last few lines.
+#[derive(Debug, Clone, Serialize)]
+pub struct AuditLine {
+    /// SQLite's `datetime('now')`, UTC, `YYYY-MM-DD HH:MM:SS`.
+    pub at: String,
+    /// `enable` / `install` / `net-request` / `chat-send` / `uninstall` …
+    pub action: String,
+    /// Human sentence the host wrote when the thing happened.
+    pub detail: String,
+}
+
+/// The last `limit` rows the host wrote about this package.
+///
+/// Read-only and deliberately small: the card shows a handful, not a log
+/// viewer. `limit` is clamped so a page cannot ask for the whole table.
+pub fn recent_audit(db: &Database, id: &str, limit: usize) -> Result<Vec<AuditLine>, String> {
+    if !manifest::valid_id(id) {
+        return Err("not a valid extension id".to_string());
+    }
+    let cap = limit.clamp(1, 50) as i64;
+    db.query_all(
+        "SELECT at, action, detail FROM plugin_audit WHERE plugin_id = ?1 ORDER BY id DESC LIMIT ?2",
+        &[&id, &cap],
+        |r| {
+            Ok(AuditLine {
+                at: r.get(0)?,
+                action: r.get(1)?,
+                detail: r.get(2)?,
+            })
+        },
+    )
+    .map_err(|e| format!("could not read the audit: {e}"))
+}
+
+/// One permission's stored state (`allow` / `ask` / `deny`), None if the
+/// manifest never declared it. Read the row, never the package: a user's
+/// decision lives in the database.
+pub fn grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
+    db.query_row(
+        "SELECT state FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
+        rusqlite::params![id, permission],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
+/// Load the manifest the registry stored for `id` (the single source of what
+/// this extension declared — never a second read of the folder, so a
+/// half-edited package cannot drift between list and toggle).
+pub(crate) fn stored_manifest(db: &Database, id: &str) -> Result<Manifest, String> {
+    let raw: String = db
+        .query_row(
+            "SELECT manifest_json FROM plugins WHERE id = ?1",
+            rusqlite::params![id],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|_| format!("unknown extension `{id}` — refresh the list first"))?;
+    let m = Manifest::parse(raw.as_bytes()).map_err(|e| format!("`{id}` is not runnable: {e}"))?;
+    Ok(m)
+}
+
+/// Master switch. Enabling requires every declared permission to be answered
+/// (nothing left at `ask`): there are no runtime prompts, so an `ask` at enable
+/// time would be a lie. Write and outside permissions can stay `deny` — that is
+/// an answer ("no"), not a pending question.
+pub fn set_enabled(db: &Database, id: &str, enabled: bool) -> Result<(), String> {
+    set_enabled_at(db, &extensions_root(), id, enabled)
+}
+
+/// [`set_enabled`] against an explicit root (tests, side loads).
+///
+/// Enabling runs the guest's `on-load` once. A guest that refuses to start is
+/// switched straight back off with the reason attached: an extension that only
+/// half-works must not sit in the UI pretending to be on.
+pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Result<(), String> {
+    // Parse-only gate: a package whose manifest no longer validates must not
+    // be switchable back on from a stale row.
+    let _manifest = stored_manifest(db, id)?;
+    if enabled {
+        let unresolved: Vec<String> = db
+            .query_all(
+                "SELECT permission FROM plugin_grants WHERE plugin_id = ?1 AND state = 'ask'",
+                rusqlite::params![id],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !unresolved.is_empty() {
+            return Err(format!(
+                "answer these permission questions first (allow or deny): {}",
+                unresolved.join(", ")
+            ));
+        }
+    }
+    db.execute(
+        "UPDATE plugins SET state = ?2, fault_note = '' WHERE id = ?1",
+        rusqlite::params![id, if enabled { "enabled" } else { "disabled" }],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let dir = root.join(id);
+    if enabled {
+        if let Err(e) = runtime::on_load_at(root, db, id) {
+            let note = format!("on-load failed: {e}");
+            let _ = db.execute(
+                "UPDATE plugins SET state = 'disabled', fault_note = ?2 WHERE id = ?1",
+                rusqlite::params![id, note],
+            );
+            runtime::forget_at(&dir);
+            runtime::refresh(db, root);
+            return Err(note);
+        }
+    } else {
+        // Switching off must actually stop the guest, not just hide it: the
+        // cached instance (and whatever it kept in memory) is dropped.
+        runtime::forget_at(&dir);
+        // A live room outliving its switch would be a door with no handle.
+        channel::close_all(id);
+        // Same for the chat budget: switching back on starts from zero.
+        chat::forget(id);
+        // And for the outbound budget (card 18).
+        net::forget(id);
+    }
+    runtime::refresh(db, root);
+    Ok(())
+}
+
+/// One permission, one switch. Nothing is granted in bundles (card 2).
+pub fn set_permission(db: &Database, id: &str, permission: &str, state: &str) -> Result<(), String> {
+    let manifest = stored_manifest(db, id)?;
+    if !manifest.permissions.iter().any(|p| p == permission) {
+        return Err(format!("`{permission}` is not declared by `{id}`"));
+    }
+    let parsed = PermissionState::parse(state)
+        .ok_or_else(|| format!("state must be allow/ask/deny, got `{state}`"))?;
+    if parsed == PermissionState::Ask && read_state(db, id).as_deref() == Some("enabled") {
+        return Err(
+            "disable the extension before setting a permission back to `ask` — there are no runtime prompts"
+                .to_string(),
+        );
+    }
+    db.execute(
+        "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(plugin_id, permission) DO UPDATE SET
+             state = excluded.state,
+             host_version = excluded.host_version,
+             risk_level = excluded.risk_level",
+        rusqlite::params![
+            id,
+            permission,
+            HOST_VERSION,
+            parsed.as_str(),
+            risk_of(permission).as_str()
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Removal (card 17)
+// ---------------------------------------------------------------------------
+
+/// Take a package off this machine: folder, rows, drawer, cached guest.
+///
+/// Refuses while it is enabled — uninstalling a running package is a race
+/// between the delete and whatever the guest is doing, and "it asked twice in
+/// ten milliseconds and one of them half-worked" is not a state anyone wants to
+/// debug. The UI's one button does the two steps in order.
+///
+/// The folder removed is `root/<id>`, and `id` is only accepted when the current
+/// scan published exactly that id: a caller cannot name a path the host never
+/// indexed. The audit trail is deliberately kept (and gets an `uninstall` line):
+/// "this id existed here, and this is what it did" survives the package.
+pub fn uninstall(db: &Database, id: &str) -> Result<(), String> {
+    uninstall_at(db, &extensions_root(), id)
+}
+
+/// [`uninstall`] against an explicit root (tests, side loads).
+pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> {
+    // Never build a path from an unvalidated string: this is the one place in
+    // the extension code that deletes a directory.
+    if !manifest::valid_id(id) {
+        return Err(format!("`{id}` is not a valid extension id"));
+    }
+    let entry = scan_at(db, root)
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or_else(|| format!("no extension `{id}` in {}", root.display()))?;
+    if entry.state == "enabled" {
+        return Err("switch the extension off before uninstalling it".to_string());
+    }
+
+    // Runtime first: a cached guest holding an open handle is the usual reason a
+    // folder delete fails on Windows, and forgetting it costs one hash lookup.
+    runtime::forget_at(&root.join(id));
+    channel::close_all(id);
+    chat::forget(id);
+    dev::forget(id);
+    net::forget(id);
+
+    // Then the rows. Grants and the storage drawer are the two things the user
+    // would be surprised to find still there after "删掉".
+    for sql in [
+        "DELETE FROM plugin_grants WHERE plugin_id = ?1",
+        "DELETE FROM ext_kv WHERE ext_id = ?1",
+        "DELETE FROM ext_fingerprints WHERE plugin_id = ?1",
+        "DELETE FROM plugins WHERE id = ?1",
+    ] {
+        db.execute(sql, rusqlite::params![id])
+            .map_err(|e| format!("cannot clear the records of `{id}`: {e}"))?;
+    }
+
+    let dir = root.join(id);
+    // A symlinked package folder is removed as a link, never followed: the
+    // target may be anywhere on disk and is not ours to delete.
+    let is_link = std::fs::symlink_metadata(&dir)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    let removal = if is_link {
+        std::fs::remove_dir(&dir).or_else(|_| std::fs::remove_file(&dir))
+    } else {
+        std::fs::remove_dir_all(&dir)
+    };
+    if let Err(e) = removal {
+        // The rows are already gone, so the next scan sees a folder it no longer
+        // indexes — the package is inert either way. Say what happened.
+        return Err(format!(
+            "records cleared, but the folder could not be deleted ({}): {e}",
+            dir.display()
+        ));
+    }
+
+    let _ = db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![id, "uninstall", dir.display().to_string()],
+    );
+
+    runtime::refresh(db, root);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture {
+        root: PathBuf,
+        db: Database,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn fixture(tag: &str) -> Fixture {
+        let root = std::env::temp_dir().join(format!(
+            "cchat-ext-{}-{}-{}",
+            tag,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ext")).unwrap();
+        let db = Database::new(&root.join("data.db")).unwrap();
+        Fixture { root: root.join("ext"), db }
+    }
+
+    fn install(fx: &Fixture, folder: &str, manifest: &str) {
+        let dir = fx.root.join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MANIFEST_FILE), manifest).unwrap();
+        std::fs::write(dir.join("panel.html"), b"<html><body>hi</body></html>").unwrap();
+    }
+
+    fn notes_manifest(perms: &str) -> String {
+        format!(
+            r#"{{"manifest_version":2,"id":"cc.notes","name":"Notes","version":"1.2.0",
+                "description":"scratch notes","author":"z",
+                "views":[{{"id":"main","title":"Notes","container":"sidebar","entry":"panel.html"}}],
+                "permissions":[{perms}]}}"#
+        )
+    }
+
+    #[test]
+    fn dropped_folder_is_indexed_disabled_with_layers_applied() {
+        let fx = fixture("index");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage","read:messages""#));
+
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list.len(), 1);
+        let e = &list[0];
+        assert_eq!(e.id, "cc.notes");
+        assert_eq!(e.state, "disabled", "a new package never arrives enabled");
+        assert!(e.fault_note.is_empty());
+        assert_eq!(e.views.len(), 1);
+        assert_eq!(e.views[0].container, "sidebar");
+        // The layer, not the manifest, decides where each switch starts:
+        // storage is the extension's own drawer (usable), history reading waits
+        // for one answer.
+        assert_eq!(e.permissions[0].name, "read:messages");
+        assert_eq!(e.permissions[0].risk, "medium");
+        assert_eq!(e.permissions[0].state, "ask");
+        assert_eq!(e.permissions[0].layer.as_deref(), Some("l3"));
+        assert_eq!(e.permissions[0].default_state, "ask");
+        assert_eq!(e.permissions[1].name, "storage");
+        assert_eq!(e.permissions[1].risk, "low");
+        assert_eq!(e.permissions[1].state, "allow");
+        assert_eq!(e.permissions[1].layer.as_deref(), Some("l1"));
+        assert_eq!(e.permissions[1].default_state, "allow");
+
+        // Persisted row carries the v2 kind marker, not the legacy one.
+        let kind: String = fx
+            .db
+            .query_row("SELECT ext_kind FROM plugins WHERE id='cc.notes'", &[], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kind, "extension");
+    }
+
+    #[test]
+    fn a_defined_but_unbuilt_permission_is_still_refused() {
+        // The ladder knows `files:read:any` (L4), but no code backs it yet. A
+        // manifest naming it must fault, not silently list a door that never
+        // opens — that is the "fake permission" card 7 removed.
+        let fx = fixture("unbuilt");
+        install(
+            &fx,
+            "cc.files",
+            &notes_manifest(r#""files:read:any""#),
+        );
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "fault");
+        assert!(
+            e.fault_note.contains("files:read:any"),
+            "the note names the offender: {}",
+            e.fault_note
+        );
+        assert!(e.permissions.is_empty(), "{:?}", e.permissions);
+    }
+
+    #[test]
+    fn write_and_network_start_denied_not_asked() {
+        let fx = fixture("layers");
+        // `access:network` only validates alongside a declared room, so this
+        // manifest carries one; the point of the test is the default state.
+        let m = r#"{"manifest_version":2,"id":"cc.loud","name":"Loud","version":"1.0.0",
+            "views":[{"id":"main","title":"Loud","container":"sidebar","entry":"panel.html"}],
+            "permissions":["send:messages","access:network"],
+            "realtime":{"rooms":["lobby"]}}"#;
+        install(&fx, "cc.loud", m);
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "disabled", "fault: {}", e.fault_note);
+        assert_eq!(e.permissions.len(), 2, "both declared permissions are listed");
+        for p in &e.permissions {
+            assert_eq!(p.state, "deny", "`{}` must start off", p.name);
+            assert_eq!(p.default_state, "deny");
+        }
+        let write = e.permissions.iter().find(|p| p.name == "send:messages").unwrap();
+        assert_eq!(write.layer.as_deref(), Some("l4"));
+        let net = e.permissions.iter().find(|p| p.name == "access:network").unwrap();
+        assert_eq!(net.layer.as_deref(), Some("l4"));
+    }
+
+    #[test]
+    fn enabling_waits_for_every_permission_then_persists() {
+        let fx = fixture("enable");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage","read:messages""#));
+        scan_at(&fx.db, &fx.root);
+
+        // Storage came pre-granted by its layer, so the only thing blocking the
+        // enable is the read decision the user actually has to make.
+        let err = set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap_err();
+        assert!(err.contains("read:messages"), "{err}");
+        assert!(!err.contains("storage"), "local storage is not a question: {err}");
+
+        set_permission(&fx.db, "cc.notes", "read:messages", "deny").unwrap();
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+        assert_eq!(scan_at(&fx.db, &fx.root)[0].state, "enabled");
+
+        // A rescan keeps the user's choice and their per-permission states.
+        let again = scan_at(&fx.db, &fx.root);
+        assert_eq!(again[0].state, "enabled");
+        assert_eq!(again[0].permissions[0].state, "deny");
+        assert_eq!(again[0].permissions[1].state, "allow");
+    }
+
+    #[test]
+    fn ask_on_an_enabled_extension_is_refused() {
+        let fx = fixture("ask");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        scan_at(&fx.db, &fx.root);
+        set_permission(&fx.db, "cc.notes", "storage", "allow").unwrap();
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+
+        let err = set_permission(&fx.db, "cc.notes", "storage", "ask").unwrap_err();
+        assert!(err.contains("disable the extension"), "{err}");
+    }
+
+    #[test]
+    fn broken_packages_are_listed_as_fault_and_forced_disabled() {
+        let fx = fixture("fault");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        scan_at(&fx.db, &fx.root);
+        set_permission(&fx.db, "cc.notes", "storage", "allow").unwrap();
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+
+        // The author "updates" the package into a takeover.
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#).replace("\"sidebar\"", "\"window\""));
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].state, "fault");
+        assert!(list[0].fault_note.contains("may never take over the window"));
+        assert_eq!(read_state(&fx.db, "cc.notes").as_deref(), Some("disabled"));
+    }
+
+    #[test]
+    fn folder_name_must_match_the_manifest_id() {
+        let fx = fixture("mismatch");
+        install(&fx, "wrong-folder", &notes_manifest(r#""storage""#));
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].state, "fault");
+        assert!(list[0].fault_note.contains("does not match manifest id"));
+    }
+
+    #[test]
+    fn undeclared_permission_and_garbage_state_are_refused() {
+        let fx = fixture("perms");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        scan_at(&fx.db, &fx.root);
+
+        assert!(set_permission(&fx.db, "cc.notes", "read:messages", "allow").is_err());
+        assert!(set_permission(&fx.db, "cc.notes", "storage", "yes").is_err());
+        assert!(set_enabled_at(&fx.db, &fx.root, "nope.nothing", true).is_err());
+    }
+
+    #[test]
+    fn grants_for_removed_permissions_are_pruned_and_stale_notes_cleared() {
+        let fx = fixture("prune");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage","read:messages""#));
+        scan_at(&fx.db, &fx.root);
+        set_permission(&fx.db, "cc.notes", "read:messages", "allow").unwrap();
+
+        // Author drops the medium-risk permission in the next version.
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].permissions.len(), 1);
+        let left: i64 = fx
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM plugin_grants WHERE plugin_id='cc.notes' AND permission='read:messages'",
+                &[],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn services_report_what_the_user_actually_opened() {
+        // The loader's promise: a view is told which services are live *now*,
+        // computed from grants rather than from the manifest's wish list.
+        let fx = fixture("services");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        let list = scan_at(&fx.db, &fx.root);
+        // Local storage is the one door the layer opens on install, so a notes
+        // package can actually remember a draft the moment it is added.
+        assert_eq!(list[0].services, vec!["storage".to_string()]);
+
+        // Denying it takes the service away, without touching the manifest.
+        set_permission(&fx.db, "cc.notes", "storage", "deny").unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(list[0].services.is_empty());
+
+        // A realtime package advertises the band only with the door open.
+        let lobby = format!(
+            r#""permissions":["access:network"],"realtime":{{"rooms":["lobby"]}}"#
+        );
+        let dir = fx.root.join("cc.lobby");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            format!(
+                r#"{{"manifest_version":2,"id":"cc.lobby","name":"L","version":"1.0.0",
+                    "views":[{{"id":"main","title":"L","container":"canvas","entry":"p.html"}}],{lobby}}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(dir.join("p.html"), "<html></html>").unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        let e = list.iter().find(|e| e.id == "cc.lobby").unwrap();
+        assert!(e.services.is_empty(), "door not opened yet: {:?}", e.services);
+        set_permission(&fx.db, "cc.lobby", "access:network", "allow").unwrap();
+        let e = scan_at(&fx.db, &fx.root)
+            .into_iter()
+            .find(|e| e.id == "cc.lobby")
+            .unwrap();
+        assert_eq!(e.services, vec!["realtime".to_string()]);
+    }
+
+    #[test]
+    fn commands_are_indexed_with_trigger_and_reachability() {
+        // Card 15: the registry answers "what does this package add to the
+        // composer, and would it run right now?" — with the same honesty the
+        // room list already has.
+        let fx = fixture("cmds");
+        let m = r#"{"manifest_version":2,"id":"cc.echo","name":"Echo","version":"1.0.0",
+            "views":[{"id":"main","title":"E","container":"sidebar","entry":"panel.html"}],
+            "permissions":["storage"],
+            "logic":{"entry":"main.wasm","commands":[
+                {"id":"echo","title":"回响","description":"repeat what you typed"}]}}"#;
+        install(&fx, "cc.echo", m);
+        // A real module with the guest ABI (`memory` + `cc_alloc`/`cc_handle`),
+        // because enabling loads and validates it — the same contract the
+        // runtime enforces.
+        let wasm = r#"(module
+            (memory (export "memory") 1)
+            (func (export "cc_alloc") (param i32) (result i32) (i32.const 0))
+            (func (export "cc_handle") (param i32 i32) (result i64) (i64.const 0)))"#;
+        std::fs::write(
+            fx.root.join("cc.echo").join("main.wasm"),
+            wat::parse_str(wasm).unwrap(),
+        )
+        .unwrap();
+
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "disabled", "{}", e.fault_note);
+        assert_eq!(e.commands.len(), 1);
+        assert_eq!(e.commands[0].trigger, "/echo");
+        assert_eq!(e.commands[0].title, "回响");
+        assert_eq!(e.commands[0].description, "repeat what you typed");
+        assert!(!e.commands[0].reachable, "off means the command is a promise");
+        assert_eq!(e.commands[0].blocked, "not-enabled");
+
+        // Turning the package on makes the same row reachable — no manifest
+        // change, no rescanned package needed beyond the usual refresh.
+        set_enabled_at(&fx.db, &fx.root, "cc.echo", true).unwrap();
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "enabled");
+        assert!(e.commands[0].reachable);
+        assert!(e.commands[0].blocked.is_empty());
+    }
+
+    #[test]
+    fn a_faulted_package_offers_no_commands_at_all() {
+        // A package the host cannot load is a fault line, not a half-filled
+        // card: it gets no view rows and no command rows. Better an empty row
+        // set than a `/echo` that can only ever fail.
+        let fx = fixture("cmdfault");
+        let m = r#"{"manifest_version":2,"id":"cc.echo","name":"Echo","version":"1.0.0",
+            "views":[{"id":"main","title":"E","container":"window","entry":"panel.html"}],
+            "logic":{"entry":"main.wasm","commands":[{"id":"echo","title":"Echo"}]}}"#;
+        install(&fx, "cc.echo", m);
+        std::fs::write(
+            fx.root.join("cc.echo").join("main.wasm"),
+            wat::parse_str(r#"(module (memory (export "memory") 1))"#).unwrap(),
+        )
+        .unwrap();
+
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "fault", "{}", e.fault_note);
+        assert!(e.views.is_empty());
+        assert!(e.commands.is_empty(), "{:?}", e.commands);
+    }
+
+    #[test]
+    fn a_theme_pack_is_indexed_with_rgb_triplets_and_reachability() {
+        // Card 16: the pack reaches the UI already converted, so the frontend
+        // never invents the variable spelling, and it is honest about whether
+        // the colours may be worn right now.
+        let fx = fixture("theme");
+        let m = r##"{"manifest_version":2,"id":"cc.sea","name":"海盐","version":"1.0.0",
+            "views":[{"id":"main","title":"S","container":"sidebar","entry":"panel.html"}],
+            "permissions":["storage"],
+            "theme":{"name":"海盐夜","primary":"#2F6DF6","accent":"#7c5"}}"##;
+        install(&fx, "cc.sea", m);
+
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.state, "disabled", "{}", e.fault_note);
+        let t = e.theme.as_ref().expect("a declared pack is indexed");
+        assert_eq!(t.name, "海盐夜");
+        assert_eq!(t.primary, "#2f6df6");
+        assert_eq!(t.accent, "#77cc55");
+        assert_eq!(t.primary_rgb, "47 109 246");
+        assert_eq!(t.accent_rgb, "119 204 85");
+        assert!(!t.reachable);
+        assert_eq!(t.blocked, "not-enabled");
+
+        set_enabled_at(&fx.db, &fx.root, "cc.sea", true).unwrap();
+        let t = scan_at(&fx.db, &fx.root)
+            .remove(0)
+            .theme
+            .expect("still there");
+        assert!(t.reachable);
+        assert!(t.blocked.is_empty());
+
+        // A package without a pack has no theme row at all — not an empty one.
+        let fx2 = fixture("notheme");
+        install(&fx2, "cc.notes", &notes_manifest(r#""storage""#));
+        assert!(scan_at(&fx2.db, &fx2.root)[0].theme.is_none());
+    }
+
+    #[test]
+    fn non_extension_folders_are_ignored() {
+        let fx = fixture("ignore");
+        std::fs::create_dir_all(fx.root.join("_archived")).unwrap();
+        std::fs::create_dir_all(fx.root.join(".trash")).unwrap();
+        std::fs::write(fx.root.join("loose-file.txt"), b"x").unwrap();
+        assert!(scan_at(&fx.db, &fx.root).is_empty());
+    }
+
+    #[test]
+    fn a_browser_style_page_is_served_with_its_own_drawer_inlined() {
+        // Card 12, end to end minus the GUI: a package that declared
+        // `compat: ["localStorage"]`, a value the page wrote earlier, and the
+        // document it gets back on the next open.
+        let fx = fixture("compat");
+        let manifest = r#"{"manifest_version":2,"id":"cc.web","name":"Web","version":"1.0.0",
+            "views":[{"id":"main","title":"W","container":"tab","entry":"page.html"}],
+            "permissions":["storage"],"compat":["localStorage"]}"#;
+        let dir = fx.root.join("cc.web");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(MANIFEST_FILE), manifest).unwrap();
+        std::fs::write(
+            dir.join("page.html"),
+            "<!doctype html><html><head><script src=\"app.js\"></script></head><body></body></html>",
+        )
+        .unwrap();
+        scan_at(&fx.db, &fx.root);
+        set_enabled_at(&fx.db, &fx.root, "cc.web", true).unwrap();
+        storage::set(&fx.db, "cc.web", "save", "{\"score\":3}").unwrap();
+
+        let root = fx.root.clone();
+        let db = &fx.db;
+        let served = serve::serve(
+            &root,
+            |id| state_of(db, id).as_deref() == Some("enabled"),
+            |id| web_compat(db, id),
+            "/cc.web/page.html",
+        );
+        assert!(served.ok());
+        let body = String::from_utf8(served.body).unwrap();
+        let shim = body.find("cc-compat-local-storage").expect("shim inlined");
+        let own = body.find("app.js").expect("page script present");
+        assert!(shim < own, "the shim must run first");
+        assert!(body.contains("{\\\"score\\\":3}"), "the drawer travels with the page");
+
+        // Taking the drawer away takes the shim away: no silent empty store.
+        set_permission(&fx.db, "cc.web", "storage", "deny").unwrap();
+        let served = serve::serve(
+            &root,
+            |id| state_of(db, id).as_deref() == Some("enabled"),
+            |id| web_compat(db, id),
+            "/cc.web/page.html",
+        );
+        assert!(!String::from_utf8(served.body)
+            .unwrap()
+            .contains("cc-compat-local-storage"));
+    }
+
+    #[test]
+    fn uninstalling_takes_the_folder_the_rows_and_the_drawer() {
+        // Card 17: "删掉" has to mean the folder is gone *and* nothing about it
+        // is left behind — except the audit line that says it was here.
+        let fx = fixture("uninstall");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage","read:messages""#));
+        scan_at(&fx.db, &fx.root);
+        set_permission(&fx.db, "cc.notes", "storage", "allow").unwrap();
+        // A drawer entry written while the package ran; the row is all that
+        // matters here, so it is inserted directly (storage::set wants it on).
+        fx.db.execute(
+            "INSERT INTO ext_kv (ext_id, key, value, updated_at) VALUES ('cc.notes', 'draft', 'hello', 0)",
+            rusqlite::params![],
+        )
+        .unwrap();
+
+        let count = |sql: &str| -> i64 { fx.db.query_row(sql, rusqlite::params![], |r| r.get(0)).unwrap() };
+        assert_eq!(count("SELECT count(*) FROM plugins"), 1);
+        assert_eq!(count("SELECT count(*) FROM plugin_grants"), 2, "one row per permission");
+        assert_eq!(count("SELECT count(*) FROM ext_kv"), 1);
+
+        uninstall_at(&fx.db, &fx.root, "cc.notes").unwrap();
+
+        assert!(!fx.root.join("cc.notes").exists(), "the folder is the point");
+        assert_eq!(count("SELECT count(*) FROM plugins"), 0);
+        assert_eq!(count("SELECT count(*) FROM plugin_grants"), 0, "grants die with the package");
+        assert_eq!(count("SELECT count(*) FROM ext_kv"), 0, "so does the storage drawer");
+        assert_eq!(count("SELECT count(*) FROM ext_fingerprints"), 0);
+        assert_eq!(
+            count("SELECT count(*) FROM plugin_audit WHERE plugin_id = 'cc.notes' AND action = 'uninstall'"),
+            1,
+            "the trail survives what it describes"
+        );
+        assert!(scan_at(&fx.db, &fx.root).is_empty(), "and the list is empty");
+    }
+
+    #[test]
+    fn a_running_package_is_refused_until_it_is_switched_off() {
+        // Deleting a folder out from under a loaded guest is a race with no good
+        // ending. One refusal, one instruction: switch it off first.
+        let fx = fixture("uninstall-run");
+        let m = r#"{"manifest_version":2,"id":"cc.echo","name":"Echo","version":"1.0.0",
+            "views":[{"id":"main","title":"E","container":"sidebar","entry":"panel.html"}],
+            "logic":{"entry":"main.wasm"}}"#;
+        install(&fx, "cc.echo", m);
+        let wasm = r#"(module
+            (memory (export "memory") 1)
+            (func (export "cc_alloc") (param i32) (result i32) (i32.const 0))
+            (func (export "cc_handle") (param i32 i32) (result i64) (i64.const 0)))"#;
+        std::fs::write(fx.root.join("cc.echo").join("main.wasm"), wat::parse_str(wasm).unwrap())
+            .unwrap();
+        scan_at(&fx.db, &fx.root);
+        set_enabled_at(&fx.db, &fx.root, "cc.echo", true).unwrap();
+
+        let err = uninstall_at(&fx.db, &fx.root, "cc.echo").unwrap_err();
+        assert!(err.contains("switch the extension off"), "{err}");
+        assert!(fx.root.join("cc.echo").exists(), "a refusal changes nothing");
+
+        set_enabled_at(&fx.db, &fx.root, "cc.echo", false).unwrap();
+        uninstall_at(&fx.db, &fx.root, "cc.echo").unwrap();
+        assert!(!fx.root.join("cc.echo").exists());
+    }
+
+    #[test]
+    fn uninstall_only_deletes_a_folder_the_host_actually_listed() {
+        // The one place in the extension code that calls `remove_dir_all`, so it
+        // takes the strictest id: never a path the caller invented, never a
+        // neighbour of the package, never something outside the root.
+        let fx = fixture("uninstall-scope");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        scan_at(&fx.db, &fx.root);
+
+        let bad = uninstall_at(&fx.db, &fx.root, "../cc.notes").unwrap_err();
+        assert!(bad.contains("not a valid extension id"), "{bad}");
+        let ghost = uninstall_at(&fx.db, &fx.root, "cc.ghost").unwrap_err();
+        assert!(ghost.contains("no extension"), "{ghost}");
+        assert!(fx.root.join("cc.notes").exists());
+
+        std::fs::write(fx.root.join("keep.txt"), b"not a package").unwrap();
+        uninstall_at(&fx.db, &fx.root, "cc.notes").unwrap();
+        assert!(fx.root.join("keep.txt").exists(), "only the package folder goes");
+    }
+
+    #[test]
+    fn the_ledger_is_readable_newest_first_and_only_for_one_package() {
+        // Card 19: the audit table was write-only for twelve cards. Reading it
+        // back is the whole point, so the shape is pinned here: newest first,
+        // capped, scoped to one package, and never a path the caller invented.
+        let fx = fixture("audit-read");
+        let note = |action: &str, detail: &str| {
+            fx.db
+                .execute(
+                    "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+                    &[&"cc.notes", &action, &detail],
+                )
+                .unwrap();
+        };
+        note("install", "installed 1.0.0");
+        note("net-request", "GET https://example.com/ -> 200");
+        note("enable", "switched on");
+        fx.db
+            .execute(
+                "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+                &[&"cc.other", &"install", &"someone else"],
+            )
+            .unwrap();
+
+        let rows = recent_audit(&fx.db, "cc.notes", 2).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].action, "enable", "newest first");
+        assert_eq!(rows[1].action, "net-request");
+        assert!(!rows.iter().any(|r| r.detail.contains("someone else")), "one package only");
+        assert!(!rows[0].at.is_empty(), "the host stamps when it happened");
+
+        // A page cannot ask for the whole table, and cannot name a path.
+        assert_eq!(recent_audit(&fx.db, "cc.notes", 0).unwrap().len(), 1);
+        assert_eq!(recent_audit(&fx.db, "cc.notes", 100_000).unwrap().len(), 3);
+        let bad = recent_audit(&fx.db, "../cc.notes", 5).unwrap_err();
+        assert!(bad.contains("not a valid extension id"), "{bad}");
+    }
+}

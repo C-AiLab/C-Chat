@@ -1,0 +1,764 @@
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { confirm, open } from '@tauri-apps/plugin-dialog';
+import { openPath } from '@tauri-apps/plugin-opener';
+
+import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
+import { useAppStore } from '../stores/appStore';
+
+/** Static code-side grading → colour. Never comes from the package. */
+const RISK_STYLE: Record<string, string> = {
+  low: 'text-text-secondary',
+  medium: 'text-amber-600 dark:text-amber-400',
+  high: 'text-orange-600 dark:text-orange-400',
+  critical: 'text-red-600 dark:text-red-400 font-semibold',
+};
+
+const STATE_STYLE: Record<string, string> = {
+  enabled: 'text-emerald-600 dark:text-emerald-400',
+  disabled: 'text-text-secondary',
+  fault: 'text-red-600 dark:text-red-400',
+};
+
+const STATES: Array<'allow' | 'ask' | 'deny'> = ['allow', 'ask', 'deny'];
+
+/**
+ * The one place decisions are coloured: green = on, amber = waiting for the
+ * user, red = off. These are fills over `.btn-chip`, so the frosted material
+ * still shows through — colour is added, the glass is not replaced.
+ */
+const STATE_TONE: Record<'allow' | 'ask' | 'deny', string> = {
+  allow:
+    'border-emerald-600/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 dark:border-emerald-400/45',
+  ask:
+    'border-amber-600/45 bg-amber-500/15 text-amber-700 dark:text-amber-300 dark:border-amber-400/45',
+  deny:
+    'border-red-600/45 bg-red-500/15 text-red-700 dark:text-red-300 dark:border-red-400/45',
+};
+
+/** Rungs of the permission ladder, innermost first. */
+const LAYER_ORDER = ['l1', 'l2', 'l3', 'l4'] as const;
+
+type PermissionRow = ExtensionInfo['permissions'][number];
+
+/**
+ * Permission names contain colons (`read:messages`), and i18next treats a
+ * colon as a namespace separator — `t('extensions.permDesc.read:messages')`
+ * silently misses and renders nothing. So the catalogue is addressed by a
+ * colon-free alias; anything unknown still gets a readable fallback.
+ */
+const PERM_KEY: Record<string, string> = {
+  storage: 'storage',
+  'read:messages': 'readMessages',
+  'send:messages': 'sendMessages',
+  'access:network': 'accessNetwork',
+  http: 'http',
+};
+
+function permKey(name: string): string {
+  return PERM_KEY[name] ?? name.replace(/[^a-zA-Z0-9]/g, '_');
+}
+
+/**
+ * Group permissions by layer, innermost first.
+ *
+ * Order matters: it is the ladder itself, from "only its own drawer" up to
+ * "reaches other machines". A package's permission list is alphabetical on the
+ * wire, which is a terrible reading order for a decision.
+ */
+function groupByLayer(perms: PermissionRow[]): Array<[string, PermissionRow[]]> {
+  const groups = new Map<string, PermissionRow[]>();
+  for (const p of perms) {
+    const key = p.layer ?? 'other';
+    const rows = groups.get(key) ?? [];
+    rows.push(p);
+    groups.set(key, rows);
+  }
+  return [...LAYER_ORDER, 'other']
+    .filter((layer) => groups.has(layer))
+    .map((layer) => [layer, groups.get(layer)!] as [string, PermissionRow[]]);
+}
+
+/**
+ * v2 extension list (card 2).
+ *
+ * Deliberately flat: no install wizard, no "plugin mode" switch. A package
+ * shows up here because its folder exists; the two decisions the user owns are
+ * the master switch and one switch per permission.
+ */
+export default function ExtensionsSection() {
+  const { t } = useTranslation();
+  const showToast = useAppStore((s) => s.showToast);
+  const themePack = useAppStore((s) => s.themePack);
+  const setThemePack = useAppStore((s) => s.setThemePack);
+  const clearThemePack = useAppStore((s) => s.clearThemePack);
+  const [list, setList] = useState<ExtensionInfo[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  /**
+   * "Customise" per card. `undefined` means "follow the default": open when
+   * something is still waiting for an answer (otherwise the user could be
+   * blocked by a switch they cannot see), closed once everything is settled.
+   */
+  const [detailOpen, setDetailOpen] = useState<Record<string, boolean>>({});
+  /**
+   * Card 13: the package's own log, open per card. `undefined` = closed; an
+   * empty array = opened and genuinely nothing written yet (which is a fact,
+   * not a loading state).
+   */
+  const [logsFor, setLogsFor] = useState<Record<string, ExtLogLine[] | undefined>>({});
+  /**
+   * Card 19: the host's ledger, open per card. Same shape as the log above —
+   * `undefined` means closed, and an empty array is a real answer.
+   */
+  const [auditFor, setAuditFor] = useState<Record<string, ExtensionAuditLine[] | undefined>>({});
+  /**
+   * Card 17: which card is one click away from being deleted. `null` = nobody;
+   * a second click on the same card is the confirmation, so no dialog interrupts
+   * a page the user is already reading.
+   */
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+
+  const load = () => {
+    api
+      .listExtensions()
+      .then((rows) => {
+        setList(rows);
+        // A pack whose package is gone (folder deleted, archive replaced by a
+        // version without a theme) must come off here, or the window would keep
+        // wearing a colour nothing in the list can account for.
+        const worn = useAppStore.getState().themePack;
+        if (worn) {
+          const owner = rows.find((r) => r.id === worn.id && r.state === 'enabled');
+          if (!owner || !owner.theme) clearThemePack();
+        }
+      })
+      .catch((e) => showToast(String(e), 'err'));
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * One host error crosses this boundary and it is the one the user hits most:
+   * "enable refused because a permission is still unanswered". The backend
+   * speaks English (it is a log line), the user reads Chinese — so translate
+   * that one shape here, with the permission names in their UI spelling.
+   */
+  const friendlyError = (raw: unknown): string => {
+    const message = String(raw);
+    const gate = /^answer these permission questions first \(allow or deny\): (.+)$/.exec(
+      message.trim(),
+    );
+    if (!gate) return message;
+    const names = gate[1]
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean)
+      .map((n) => t(`extensions.permName.${permKey(n)}`, { defaultValue: n }))
+      .join('、');
+    return t('extensions.answerFirst', { names });
+  };
+
+  const run = async (id: string, fn: () => Promise<ExtensionInfo[]>) => {
+    setBusy(id);
+    try {
+      setList(await fn());
+    } catch (e) {
+      showToast(friendlyError(e), 'err');
+      load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggle = (e: ExtensionInfo) => {
+    const turningOff = e.state === 'enabled';
+    void run(e.id, () => api.setExtensionEnabled(e.id, !turningOff)).then(() => {
+      // Card 16: a pack only exists while its package runs. Switching the
+      // package off takes the colours off in the same breath, otherwise the
+      // window would wear the theme of something that is not running.
+      if (turningOff && themePack?.id === e.id) clearThemePack();
+    });
+  };
+
+  const setPerm = (e: ExtensionInfo, permission: string, state: 'allow' | 'ask' | 'deny') =>
+    run(e.id, () => api.setExtensionPermission(e.id, permission, state));
+
+  /**
+   * Card 17: off, then gone. The backend refuses a running package, so the one
+   * button does it in order — switch off, wait, uninstall — and the theme comes
+   * off with it for the same reason the toggle takes it off.
+   */
+  const uninstall = async (e: ExtensionInfo) => {
+    setBusy(e.id);
+    try {
+      let rows = list;
+      if (e.state === 'enabled') rows = await api.setExtensionEnabled(e.id, false);
+      rows = await api.uninstallExtension(e.id);
+      setList(rows);
+      if (themePack?.id === e.id) clearThemePack();
+      setPendingDelete(null);
+      showToast(t('extensions.uninstallDone', { name: e.name }), 'ok');
+    } catch (err) {
+      showToast(friendlyError(err), 'err');
+      load();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Card 13: read a package's own log. Read-only and cheap, so a click is
+   *  the whole interaction — no spinner, no second dialog. */
+  const showLogs = async (id: string) => {
+    try {
+      const lines = await api.extLogs(id);
+      setLogsFor((m) => ({ ...m, [id]: lines }));
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  /** Card 19: read back what the host did for this package. */
+  const showAudit = async (id: string) => {
+    try {
+      const lines = await api.extensionAudit(id, 8);
+      setAuditFor((m) => ({ ...m, [id]: lines }));
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  /**
+   * Card 7: the door. The backend validates the archive (names, types, sizes,
+   * manifest) before anything is written; this handler owns the two questions
+   * a host cannot answer alone — which file, and "replace the old copy?".
+   */
+  const install = async () => {
+    const picked = await open({
+      multiple: false,
+      filters: [{ name: 'C-Chat extension', extensions: ['zip'] }],
+    });
+    if (typeof picked !== 'string') return;
+    setBusy('install');
+    try {
+      setList(await api.installExtensionZip(picked, false));
+      showToast(t('extensions.installDone'), 'ok');
+    } catch (e) {
+      const message = String(e);
+      const existing = /ALREADY_INSTALLED: `([^`]+)`/.exec(message)?.[1];
+      if (existing) {
+        const go = await confirm(t('extensions.alreadyInstalledBody', { id: existing }), {
+          title: t('extensions.alreadyInstalledTitle'),
+        });
+        if (go) {
+          try {
+            setList(await api.installExtensionZip(picked, true));
+            showToast(t('extensions.installDone'), 'ok');
+          } catch (e2) {
+            showToast(String(e2), 'err');
+          }
+        }
+      } else {
+        showToast(message, 'err');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openExtensionFolder = async () => {
+    try {
+      await openPath(await api.extensionsDir());
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-2">
+        <h3 className="text-sm font-medium">{t('extensions.title')}</h3>
+        <div className="flex items-center gap-1">
+          <button
+            className="btn-primary text-[11px] px-2 py-1"
+            onClick={install}
+            disabled={busy === 'install'}
+          >
+            {busy === 'install' ? t('common.loading') : t('extensions.install')}
+          </button>
+          <button className="btn-secondary text-[11px] px-2 py-1" onClick={openExtensionFolder}>
+            {t('extensions.openFolder')}
+          </button>
+          <button className="btn-secondary text-[11px] px-2 py-1" onClick={load}>
+            {t('extensions.rescan')}
+          </button>
+        </div>
+      </div>
+
+      <p className="text-[11px] text-text-secondary mb-2">{t('extensions.hint')}</p>
+
+      {list.length === 0 && (
+        <p className="text-[11px] text-text-secondary">{t('extensions.empty')}</p>
+      )}
+
+      <div className="space-y-2">
+        {list.map((e) => {
+          const groups = groupByLayer(e.permissions);
+          const waiting = e.permissions.filter((p) => p.state === 'ask').length;
+          const open = detailOpen[e.id] ?? waiting > 0;
+          return (
+          <div key={e.id} className="rounded-xl border border-black/5 dark:border-white/10 p-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-medium truncate">
+                  {e.name}
+                  <span className="text-text-secondary font-normal"> · {e.version || e.id}</span>
+                </div>
+                {e.description && (
+                  <div className="text-[11px] text-text-secondary mt-0.5">{e.description}</div>
+                )}
+              </div>
+              <button
+                className="btn-secondary text-[11px] px-2 py-1 shrink-0"
+                onClick={() => toggle(e)}
+                disabled={busy === e.id || e.state === 'fault'}
+                title={e.state === 'fault' ? t('extensions.faultHint') : undefined}
+              >
+                {e.state === 'enabled' ? t('extensions.disable') : t('extensions.enable')}
+              </button>
+            </div>
+
+            <div className={`text-[11px] mt-1 ${STATE_STYLE[e.state] ?? ''}`}>
+              {t(`extensions.state_${e.state}`)}
+            </div>
+            {e.fault_note && (
+              <div className="text-[11px] text-red-600 dark:text-red-400 mt-0.5 break-words">
+                {e.fault_note}
+              </div>
+            )}
+
+            {e.views.length > 0 && (
+              <div className="mt-2">
+                <div className="text-[11px] text-text-secondary mb-1">{t('extensions.viewsLabel')}</div>
+                <div className="flex flex-wrap gap-1">
+                  {e.views.map((v) => (
+                    <span
+                      key={v.id}
+                      className="text-[11px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10"
+                      title={v.entry}
+                    >
+                      {v.title}
+                      <span className="text-text-secondary"> · {t(`extensions.container_${v.container}`)}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(e.rooms?.length ?? 0) > 0 && (
+              <div className="mt-2">
+                <div className="text-[11px] text-text-secondary mb-1">{t('extensions.roomsLabel')}</div>
+                <div className="flex flex-wrap gap-1">
+                  {e.rooms!.map((r) => (
+                    <span
+                      key={r.id}
+                      className={`text-[11px] px-1.5 py-0.5 rounded ${
+                        r.reachable
+                          ? 'bg-black/5 dark:bg-white/10'
+                          : 'bg-black/5 dark:bg-white/10 opacity-60'
+                      }`}
+                      title={r.id}
+                    >
+                      {r.title}
+                      <span className="text-text-secondary"> · {r.seats}{t('extensions.roomSeats')}</span>
+                      {!r.reachable && r.blocked && (
+                        <span className="text-text-secondary">
+                          {' '}· {t(`extensions.room_${r.blocked}`)}
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Card 19: the ledger, made visible. Every decision the host made
+                for this package is already in `plugin_audit` — refusals
+                included. Hiding it made the honesty a claim; showing it makes
+                the honesty a thing the user can check. */}
+            <div className="mt-2">
+              <button
+                className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                onClick={() => {
+                  if (auditFor[e.id]) {
+                    setAuditFor((m) => {
+                      const next = { ...m };
+                      delete next[e.id];
+                      return next;
+                    });
+                  } else {
+                    void showAudit(e.id);
+                  }
+                }}
+              >
+                {auditFor[e.id] ? t('extensions.auditHide') : t('extensions.auditShow')}
+              </button>
+              {auditFor[e.id] && (
+                <div className="mt-1 max-h-40 overflow-auto rounded-lg bg-black/5 dark:bg-white/10 p-2 font-mono text-[10px] leading-relaxed space-y-0.5">
+                  {auditFor[e.id]!.length === 0 && (
+                    <div className="text-text-secondary">{t('extensions.auditEmpty')}</div>
+                  )}
+                  {auditFor[e.id]!.map((ln, i) => (
+                    <div key={i} className="break-words">
+                      <span className="text-text-secondary">{ln.at} </span>
+                      <span>{ln.action}</span> {ln.detail}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {e.state === 'enabled' && (
+              <div className="mt-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                    onClick={() => {
+                      if (logsFor[e.id]) {
+                        setLogsFor((m) => {
+                          const next = { ...m };
+                          delete next[e.id];
+                          return next;
+                        });
+                      } else {
+                        void showLogs(e.id);
+                      }
+                    }}
+                  >
+                    {logsFor[e.id] ? t('extensions.logHide') : t('extensions.logShow')}
+                  </button>
+                  {logsFor[e.id] && (
+                    <>
+                      <button
+                        className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                        onClick={() => void showLogs(e.id)}
+                      >
+                        {t('extensions.logRefresh')}
+                      </button>
+                      <button
+                        className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                        onClick={async () => {
+                          await api.extLogsClear(e.id);
+                          setLogsFor((m) => ({ ...m, [e.id]: [] }));
+                        }}
+                      >
+                        {t('extensions.logClear')}
+                      </button>
+                    </>
+                  )}
+                </div>
+                {logsFor[e.id] && (
+                  <div className="mt-1 max-h-40 overflow-auto rounded-lg bg-black/5 dark:bg-white/10 p-2 font-mono text-[10px] leading-relaxed space-y-0.5">
+                    {logsFor[e.id]!.length === 0 && (
+                      <div className="text-text-secondary">{t('extensions.logEmpty')}</div>
+                    )}
+                    {logsFor[e.id]!.map((ln, i) => (
+                      <div key={i} className="break-words">
+                        <span className="text-text-secondary">
+                          {new Date(ln.at).toLocaleTimeString()}{' '}
+                        </span>
+                        <span
+                          className={
+                            ln.level === 'error'
+                              ? 'text-red-600 dark:text-red-400'
+                              : ln.level === 'warn'
+                                ? 'text-amber-600 dark:text-amber-400'
+                                : ln.level === 'debug'
+                                  ? 'text-text-secondary'
+                                  : ''
+                          }
+                        >
+                          [{ln.level}]
+                        </span>{' '}
+                        {ln.text}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {e.logic && (
+              <div className="mt-2 flex flex-wrap gap-1 items-center">
+                <span className="text-[11px] text-text-secondary">{t('extensions.logicLabel')}</span>
+                {e.logic.events.map((ev) => (
+                  <span
+                    key={ev}
+                    className="text-[11px] px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10"
+                    title={e.logic?.entry}
+                  >
+                    {ev}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {e.theme && (
+              <div className="mt-2">
+                <div className="text-[11px] text-text-secondary mb-1">
+                  {t('extensions.themeLabel')}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded ${
+                      e.theme.reachable
+                        ? 'bg-black/5 dark:bg-white/10'
+                        : 'bg-black/5 dark:bg-white/10 opacity-60'
+                    }`}
+                    title={`${e.theme.primary} / ${e.theme.accent}`}
+                  >
+                    {/* The swatches are the pack's own colours — a caption
+                        saying "blue" would be a guess, the two dots are not. */}
+                    <span
+                      className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                      style={{ backgroundColor: e.theme.primary }}
+                    />
+                    <span
+                      className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                      style={{ backgroundColor: e.theme.accent }}
+                    />
+                    {e.theme.name}
+                    {!e.theme.reachable && e.theme.blocked && (
+                      <span className="text-text-secondary">
+                        · {t(`extensions.theme_${e.theme.blocked}`)}
+                      </span>
+                    )}
+                  </span>
+                  {e.theme.reachable &&
+                    (themePack?.id === e.id ? (
+                      <button
+                        className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                        onClick={clearThemePack}
+                      >
+                        {t('extensions.themeRemove')}
+                      </button>
+                    ) : (
+                      <button
+                        className="btn-chip text-[10px] px-2 py-0.5"
+                        onClick={() =>
+                          setThemePack({
+                            id: e.id,
+                            name: e.theme!.name,
+                            primaryRgb: e.theme!.primary_rgb,
+                            accentRgb: e.theme!.accent_rgb,
+                          })
+                        }
+                      >
+                        {t('extensions.themeApply')}
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {(e.http?.hosts.length ?? 0) > 0 && (
+              <div className="mt-2">
+                <div className="text-[11px] text-text-secondary mb-1">
+                  {t('extensions.httpLabel')}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {e.http!.hosts.map((h) => (
+                    <span
+                      key={h}
+                      className={`text-[11px] px-1.5 py-0.5 rounded font-mono ${
+                        e.http!.reachable
+                          ? 'bg-black/5 dark:bg-white/10'
+                          : 'bg-black/5 dark:bg-white/10 opacity-60'
+                      }`}
+                    >
+                      {h}
+                    </span>
+                  ))}
+                  {!e.http!.reachable && e.http!.blocked && (
+                    <span className="text-[10px] text-text-secondary">
+                      {t(`extensions.http_${e.http!.blocked}`)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(e.commands?.length ?? 0) > 0 && (
+              <div className="mt-2">
+                <div className="text-[11px] text-text-secondary mb-1">
+                  {t('extensions.commandsLabel')}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {e.commands!.map((c) => (
+                    <span
+                      key={c.id}
+                      className={`text-[11px] px-1.5 py-0.5 rounded ${
+                        c.reachable
+                          ? 'bg-black/5 dark:bg-white/10'
+                          : 'bg-black/5 dark:bg-white/10 opacity-60'
+                      }`}
+                      title={c.description || c.trigger}
+                    >
+                      {c.trigger}
+                      {c.title && c.title !== c.id && (
+                        <span className="text-text-secondary"> · {c.title}</span>
+                      )}
+                      {!c.reachable && c.blocked && (
+                        <span className="text-text-secondary">
+                          {' '}· {t(`extensions.command_${c.blocked}`)}
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-2">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="text-[11px] text-text-secondary">
+                  {t('extensions.permissionsLabel')}
+                  <span className="ml-1.5">
+                    {t('extensions.permCount', { n: e.permissions.length })}
+                  </span>
+                  {waiting > 0 && (
+                    <span className="ml-1.5 text-amber-700 dark:text-amber-300">
+                      {t('extensions.permWaiting', { n: waiting })}
+                    </span>
+                  )}
+                </div>
+                {e.permissions.length > 0 && (
+                  <button
+                    className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary shrink-0"
+                    onClick={() => setDetailOpen((m) => ({ ...m, [e.id]: !open }))}
+                  >
+                    {open ? t('extensions.permFold') : t('extensions.permCustomize')}
+                  </button>
+                )}
+              </div>
+              {e.permissions.length === 0 && (
+                <div className="text-[11px] text-text-secondary">{t('extensions.noPermissions')}</div>
+              )}
+              {open && e.permissions.length > 0 && (
+                <div className="text-[10px] text-text-secondary mb-1">{t('extensions.permLegend')}</div>
+              )}
+              <div className="space-y-2">
+                {groups.map(([layer, rows]) => {
+                  const changed = rows.filter((p) => p.state !== p.default_state).length;
+                  return (
+                    <div key={layer} className="space-y-1.5">
+                      {/* The layer is the host's policy, so it gets a title and
+                          one plain sentence — not another switch. */}
+                      <div className="text-[10px] font-medium text-text-secondary">
+                        {t(`extensions.layer.${layer}`)}
+                        <span className="ml-1.5 font-normal opacity-70">
+                          {t(`extensions.layerHint.${layer}`, { defaultValue: '' })}
+                        </span>
+                        {!open && (
+                          <span className="ml-1.5 font-normal">
+                            {t('extensions.permLayerBrief', {
+                              n: rows.length,
+                              def: t(`extensions.perm_${rows[0].default_state}`),
+                            })}
+                            {changed > 0 && (
+                              <span className="ml-1 text-primary">
+                                {t('extensions.permLayerChanged', { n: changed })}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </div>
+                      {open &&
+                        rows.map((p) => (
+                          <div key={p.name}>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0 text-[11px]">
+                                <span className="truncate">
+                                  {t(`extensions.permName.${permKey(p.name)}`, { defaultValue: p.name })}
+                                </span>
+                                <span className={`ml-1.5 ${RISK_STYLE[p.risk] ?? ''}`}>
+                                  {t(`extensions.risk_${p.risk}`)}
+                                </span>
+                                {p.state === p.default_state && (
+                                  <span className="ml-1.5 text-[10px] text-text-secondary opacity-70">
+                                    {t('extensions.permDefault')}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex gap-1 shrink-0">
+                                {STATES.map((s) => (
+                                  <button
+                                    key={s}
+                                    data-selected={p.state === s}
+                                    data-tone={p.state === s ? s : undefined}
+                                    className={`btn-chip text-[11px] px-2 py-1 ${
+                                      p.state === s ? STATE_TONE[s] : 'text-text-secondary'
+                                    }`}
+                                    onClick={() => setPerm(e, p.name, s)}
+                                    disabled={busy === e.id || p.state === s}
+                                  >
+                                    {t(`extensions.perm_${s}`)}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                            {/* What the switch actually does, in one line. */}
+                            <div className="text-[10px] text-text-secondary">
+                              {t(`extensions.permDesc.${permKey(p.name)}`, {
+                                defaultValue: t(`extensions.permDescGeneric`, { name: p.name }),
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Card 17: the way out. Quiet until asked for, two clicks wide,
+                and it says out loud what "uninstall" deletes. */}
+            <div className="mt-2 pt-2 border-t border-black/5 dark:border-white/10 flex items-center justify-end gap-1">
+              {pendingDelete === e.id ? (
+                <>
+                  <span className="text-[10px] text-text-secondary mr-auto">
+                    {t('extensions.uninstallWhat')}
+                  </span>
+                  <button
+                    className="btn-chip text-[10px] px-2 py-0.5 text-red-600 dark:text-red-400"
+                    onClick={() => void uninstall(e)}
+                    disabled={busy === e.id}
+                  >
+                    {t('extensions.uninstallConfirm')}
+                  </button>
+                  <button
+                    className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                    onClick={() => setPendingDelete(null)}
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </>
+              ) : (
+                <button
+                  className="text-[10px] text-text-secondary hover:text-red-600 dark:hover:text-red-400 px-1"
+                  onClick={() => setPendingDelete(e.id)}
+                  disabled={busy === e.id}
+                >
+                  {t('extensions.uninstall')}
+                </button>
+              )}
+            </div>
+          </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

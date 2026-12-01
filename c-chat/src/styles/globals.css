@@ -1,0 +1,401 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-primary: 59 130 246;      /* blue-500 (default theme) */
+    --color-accent: 99 102 241;       /* indigo-500 */
+    --color-surface: 255 255 255;
+    --color-surface-alt: 248 250 252; /* slate-50 */
+    --color-bg-rgb: 255 255 255;      /* surface base: opaque panels + frosted glass */
+    --color-text: 15 23 42;           /* slate-900 */
+    --color-text-secondary: 100 116 139; /* slate-500 */
+    --color-border: 226 232 240;      /* slate-200 */
+    /* Ambient wash strength + geometry: the wash IS the "main page" that
+       frosted elements float on — it must carry visible color mid-screen,
+       or white glass over a white page shows nothing. Strong enough in
+       light mode to stay visible through the frosted bubbles/inputs
+       (dark mode needs slightly less or the glow turns muddy). */
+    --wash-primary: 0.32;
+    --wash-accent: 0.24;
+    /* Floating layer (glass) — see the material note further down. One set
+       of knobs for every small element, so the material is tuned in a single
+       place instead of per component. */
+    --glass-blur: 18px;
+    --glass-sat: 150%;
+    --glass-fill: rgba(var(--color-bg-rgb) / 0.56);
+    --glass-edge: rgba(15 23 42 / 0.08);
+    --glass-sheen: inset 0 1px 0 rgba(255 255 255 / 0.9);
+    --glass-shadow: 0 8px 20px rgb(30 41 59 / 0.1), var(--glass-sheen);
+    --glass-shadow-hover: 0 14px 30px rgb(30 41 59 / 0.16), var(--glass-sheen);
+    --glass-shadow-tinted: 0 8px 20px rgb(var(--color-primary) / 0.22),
+      inset 0 1px 0 rgba(255 255 255 / 0.32);
+  }
+
+  .dark {
+    --color-surface: 30 41 59;        /* slate-800 */
+    --color-surface-alt: 15 23 42;    /* slate-900 */
+    --color-bg-rgb: 30 41 59;
+    --color-text: 248 250 252;        /* slate-50 */
+    --color-text-secondary: 148 163 184; /* slate-400 */
+    --color-border: 51 65 85;         /* slate-700 */
+    --wash-primary: 0.30;
+    --wash-accent: 0.22;
+    /* Dark glass: the wallpaper behind is darker than the pane, so a plain
+       white fill only greys out. Keep the fill low (white reads at ~8% via
+       the sheen) and let a tighter black shadow do the floating. */
+    --glass-fill: rgba(var(--color-bg-rgb) / 0.52);
+    --glass-edge: rgba(255 255 255 / 0.1);
+    --glass-sheen: inset 0 1px 0 rgba(255 255 255 / 0.08);
+    --glass-shadow: 0 10px 24px rgb(0 0 0 / 0.45), var(--glass-sheen);
+    --glass-shadow-hover: 0 16px 34px rgb(0 0 0 / 0.55), var(--glass-sheen);
+    --glass-shadow-tinted: 0 10px 24px rgb(0 0 0 / 0.45),
+      inset 0 1px 0 rgba(255 255 255 / 0.16);
+  }
+
+  /* Theme palette overrides — only the accent variables change per theme.
+     Slate stays mid-tone (500) so both light and dark keep readable
+     text-on-primary and primary-on-surface contrast. */
+  [data-theme='purple'] {
+    --color-primary: 168 85 247;     /* purple-500 */
+    --color-accent: 217 70 239;       /* fuchsia-500 */
+  }
+  [data-theme='green'] {
+    --color-primary: 22 163 74;       /* green-600 */
+    --color-accent: 16 185 129;       /* emerald-500 */
+  }
+  [data-theme='gray'] {
+    --color-primary: 100 116 139;     /* slate-500 */
+    --color-accent: 71 85 105;        /* slate-600 */
+  }
+
+  body {
+    /* Surface base + a faint ambient wash in the theme color: the wash is
+       what the frosted bubbles/inputs/buttons blur/bleed through, and it
+       follows the active theme automatically because it reads the same
+       variables. Large panels are opaque, so the wash shows mainly in the
+       chat column where those small floating elements live. */
+    background-color: rgb(var(--color-surface));
+    /* Wide radii: the gradients reach mid-screen so glass elements always
+       have color to refract, and the solid panels/cards get a real
+       "hovering above the page" contrast instead of sitting on flat white. */
+    background-image:
+      radial-gradient(1800px 1400px at 88% -10%, rgba(var(--color-primary) / var(--wash-primary)), transparent 65%),
+      radial-gradient(1400px 1000px at 18% 108%, rgba(var(--color-accent) / var(--wash-accent)), transparent 68%);
+    background-attachment: fixed;
+    transition: background-color 0.3s ease;
+    @apply text-text antialiased;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    overflow: hidden;
+    height: 100vh;
+    margin: 0;
+    user-select: none;
+  }
+
+  * {
+    @apply border-border;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply px-4 py-2 bg-primary text-white rounded-lg font-medium
+           hover:opacity-90 transition-opacity disabled:opacity-50
+           disabled:cursor-not-allowed;
+  }
+
+  .btn-secondary {
+    @apply px-4 py-2 bg-surface-alt text-text rounded-lg font-medium
+           border hover:bg-opacity-80 transition-colors;
+  }
+
+  .input-field {
+    @apply w-full px-3 py-2 bg-surface border rounded-lg
+           focus:outline-none focus:ring-2 focus:ring-primary/50
+           text-text placeholder:text-text-secondary;
+  }
+
+  .card {
+    /* Base layer: a card is always opaque. Its floating feel comes entirely
+       from the shadow under it — never from translucency (see the material
+       note at the bottom of this file). */
+    @apply bg-surface rounded-xl border shadow-lg;
+  }
+
+  /* Small controls that carry their own border instead of using
+     btn-secondary (settings chips, permission tri-states, filter pills).
+     They belong to the floating layer — glass rules are further down. */
+  .btn-chip {
+    @apply rounded-md border text-text disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  /* Bare icon buttons (gear, attach, row actions). Size stays in the JSX;
+     here is only the shared shape + the quiet resting state. They turn into
+     glass on hover — a permanent pane around a single glyph is noise. */
+  .icon-btn {
+    @apply flex items-center justify-center rounded-lg text-text-secondary;
+  }
+}
+
+/* Dropdown entrance (login account picker): fade + slight rise.
+   The keyframe carries translate(-50%) so the panel stays centered
+   while animating, then hands back to the -translate-x-1/2 utility. */
+@keyframes dropdown-pop {
+  from { opacity: 0; transform: translate(-50%, -6px) scale(0.97); }
+  to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+.dropdown-pop { animation: dropdown-pop 0.16s ease-out; }
+
+/* Smooth in-place expansion of a folded message block (multi-select hiding). */
+@keyframes fold-expand {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.fold-expand { animation: fold-expand 0.18s ease-out; }
+
+/* Global-search jump target: the located message row pulses once so the
+   user's eye lands on it after the scroll (ChatWindow adds/removes the
+   class around the scrollIntoView). Uses the theme-aware primary RGB
+   triplet with a soft wash, so it adapts to dark mode / theme colors. */
+@keyframes search-flash {
+  0%   { background-color: transparent; }
+  20%  { background-color: rgb(var(--color-primary) / 0.20); }
+  60%  { background-color: rgb(var(--color-primary) / 0.20); }
+  100% { background-color: transparent; }
+}
+.search-flash {
+  animation: search-flash 1.6s ease-out;
+  border-radius: 0.75rem;
+}
+
+/* Dev telemetry sidebar: slides in from the right edge. */
+@keyframes telemetry-in {
+  from { opacity: 0; transform: translateX(24px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.telemetry-in { animation: telemetry-in 0.18s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dropdown-pop { animation: none; }
+  .fold-expand { animation: none; }
+  .telemetry-in { animation: none; }
+}
+
+/* --------------------------------------------------------------------------
+   Material system: two layers, always on
+   --------------------------------------------------------------------------
+   Base layer (solid). .panel / .card — the large surfaces that carry reading:
+   sidebar, header strips, dialogs, menus, progress strips, list blocks. They
+   are opaque and flat; all of their depth comes from a small shadow. Nothing
+   behind them ever shows through, so body text keeps exactly the same
+   contrast no matter what scrolls past.
+
+   Floating layer (glass). .bubble / .input-field / .btn-primary /
+   .btn-secondary / .btn-chip — small, interactive, short-lived things. They
+   are frosted, lit from behind, sit on a soft shadow and hop up 2px on hover.
+
+   Why the split cannot be inverted (kept here so it does not get "simplified"
+   back into all-glass):
+     1. A large frosted card makes text contrast follow the wallpaper, so the
+        same paragraph changes legibility as the background drifts.
+     2. Content scrolling under a big pane makes the whole card shimmer.
+     3. backdrop-filter recomputes every frame. Blurring hundreds of bubbles
+        is already the expensive case — a screenful of large panes drops
+        frames. Blur therefore lives only on small elements, one pane deep.
+     4. Glass on glass greys out. Floaters may only ever sit on the base
+        layer, or on the canvas wash — never on another pane.
+
+   There is no `data-texture` mode switch anymore: both layers are always
+   active, which is why `--glass-*` tokens (top of this file) are the single
+   place the material is tuned.
+   -------------------------------------------------------------------------- */
+
+/* Base layer: opaque, in every state. */
+.panel {
+  background-color: rgb(var(--color-bg-rgb));
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+/* The chat column is the canvas: one wallpaper spans the message stream AND
+   the strip under the composer, so the input floats on the same background
+   as the bubbles above it instead of sitting on its own white bar. Panels
+   (sidebar, dialogs) cover the window-level wash; this one is local to the
+   column, so glass always has color to refract even when the window wash has
+   drifted off-screen. */
+.canvas-wash {
+  background-image:
+    radial-gradient(900px 760px at 94% 2%, rgba(var(--color-primary) / 0.26), transparent 62%),
+    radial-gradient(820px 680px at 6% 98%, rgba(var(--color-accent) / 0.22), transparent 66%);
+  background-repeat: no-repeat;
+}
+.dark .canvas-wash {
+  background-image:
+    radial-gradient(900px 760px at 94% 2%, rgba(var(--color-primary) / 0.24), transparent 62%),
+    radial-gradient(820px 680px at 6% 98%, rgba(var(--color-accent) / 0.2), transparent 66%);
+}
+
+/* Floating layer: glass on everything small. Blur + saturation only — the
+   fill, edge and shadow differences live in the groups below so a neutral
+   bubble and a tinted primary button can share one blur. */
+.bubble,
+.input-field,
+.btn-primary,
+.btn-secondary,
+.btn-chip {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+
+/* Neutral glass: other people's bubbles, inputs, secondary buttons, chips. */
+.bubble-other,
+.input-field,
+.btn-secondary,
+.btn-chip {
+  background-color: var(--glass-fill);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow);
+}
+
+/* Inputs carry a gloss instead of relying on translucency alone: over a pale
+   wash a 56% white fill is nearly white, and the lit top edge is what reads
+   as "pane". Focus keeps the glass shadow AND adds the ring, because the
+   unlayered shadow here beats Tailwind's focus:ring. */
+.input-field {
+  background-image: linear-gradient(to bottom, rgba(255 255 255 / 0.25), rgba(255 255 255 / 0) 42%);
+}
+.dark .input-field {
+  background-image: linear-gradient(to bottom, rgba(255 255 255 / 0.07), rgba(255 255 255 / 0) 42%);
+}
+.input-field:focus {
+  border-color: rgba(var(--color-primary) / 0.55);
+  box-shadow: var(--glass-shadow), 0 0 0 2px rgba(var(--color-primary) / 0.45);
+}
+
+/* Tinted glass: own bubbles and primary buttons keep the theme colour but
+   let the wash glow through, with white text on top. */
+.bubble-own,
+.btn-primary {
+  background-color: rgba(var(--color-primary) / 0.8);
+  border-color: rgba(255 255 255 / 0.28);
+  box-shadow: var(--glass-shadow-tinted);
+}
+/* Dark mode: the wash behind is darker than the tint, so plain translucency
+   only muddies it. Pre-lighten the tint instead — the pane then reads as
+   lit from behind. colour-mix wins where supported; rgba is the fallback. */
+.dark .bubble-own,
+.dark .btn-primary {
+  background-color: rgba(var(--color-primary) / 0.86);
+  background-color: color-mix(in srgb, rgb(var(--color-primary)) 84%, white 16%);
+}
+
+/* Lift: the floaters hop up on hover and drop a deeper shadow. This is the
+   "悬浮感" half of the glass layer — the shadow does the reading, the 2px
+   is only the tell. Bubbles stay put: they live in a scrolling stream where
+   a moving target would fight the hover action bar. */
+.btn-primary,
+.btn-secondary,
+.btn-chip {
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease,
+    opacity 0.18s ease;
+}
+.btn-primary:hover:not(:disabled),
+.btn-secondary:hover:not(:disabled),
+.btn-chip:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: var(--glass-shadow-hover);
+}
+/* Densify on hover for the neutral ones: the utility hover:bg-* sits in a
+   layered block and loses to these unlayered rules, so state lives here. */
+.btn-secondary:hover,
+.btn-chip:hover {
+  background-color: rgba(var(--color-bg-rgb) / 0.82);
+}
+.dark .btn-secondary:hover,
+.dark .btn-chip:hover {
+  background-color: rgba(var(--color-bg-rgb) / 0.72);
+}
+
+/* A chip that carries a decision is tinted glass, not a neutral pane: green
+   on / amber waiting / red off. Selected chips get the primary tint. */
+.btn-chip[data-selected='true'] {
+  background-color: rgba(var(--color-primary) / 0.16);
+  border-color: rgba(var(--color-primary) / 0.6);
+}
+.btn-chip[data-selected='true'][data-tone='allow'] {
+  background-color: rgb(16 185 129 / 0.42);
+  border-color: rgb(16 185 129 / 0.7);
+}
+.btn-chip[data-selected='true'][data-tone='ask'] {
+  background-color: rgb(245 158 11 / 0.42);
+  border-color: rgb(245 158 11 / 0.7);
+}
+.btn-chip[data-selected='true'][data-tone='deny'] {
+  background-color: rgb(239 68 68 / 0.4);
+  border-color: rgb(239 68 68 / 0.7);
+}
+.dark .btn-chip[data-selected='true'][data-tone='allow'] {
+  background-color: rgb(16 185 129 / 0.5);
+  border-color: rgb(52 211 153 / 0.6);
+}
+.dark .btn-chip[data-selected='true'][data-tone='ask'] {
+  background-color: rgb(245 158 11 / 0.5);
+  border-color: rgb(251 191 36 / 0.6);
+}
+.dark .btn-chip[data-selected='true'][data-tone='deny'] {
+  background-color: rgb(239 68 68 / 0.5);
+  border-color: rgb(248 113 113 / 0.6);
+}
+/* Hovering a coloured chip brightens the decision rather than dropping back
+   to neutral glass: the lift comes from the shadow, not from the fill. */
+.btn-chip[data-selected='true'][data-tone]:hover {
+  box-shadow: var(--glass-shadow-hover);
+}
+.btn-chip[data-selected='true'][data-tone='allow']:hover {
+  background-color: rgb(16 185 129 / 0.54);
+}
+.btn-chip[data-selected='true'][data-tone='ask']:hover {
+  background-color: rgb(245 158 11 / 0.54);
+}
+.btn-chip[data-selected='true'][data-tone='deny']:hover {
+  background-color: rgb(239 68 68 / 0.52);
+}
+
+/* Icon buttons: quiet at rest (a lone glyph needs no pane), glass the moment
+   the pointer is on them. Same lift as the other floaters, so every clickable
+   surface answers the same way regardless of which class it started from. */
+.icon-btn {
+  transition:
+    background-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.18s ease,
+    color 0.18s ease;
+}
+.icon-btn:hover {
+  background-color: var(--glass-fill);
+  border-color: var(--glass-edge);
+  box-shadow: var(--glass-shadow-hover);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  transform: translateY(-2px);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  @apply bg-text-secondary/30 rounded-full;
+}
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-text-secondary/50;
+}
+
+

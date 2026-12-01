@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<title>Shared pointer</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; background: transparent; font: 12px/1.4 system-ui, sans-serif; }
+  #wrap { position: relative; height: 100%; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #bar {
+    position: absolute; left: 8px; top: 8px; display: flex; gap: 8px; align-items: center;
+    padding: 4px 8px; border-radius: 8px; backdrop-filter: blur(6px);
+    background: rgba(127,127,127,.14); color: #888; user-select: none;
+  }
+  #bar b { color: inherit; font-weight: 600; }
+  #err { color: #d33; }
+  .dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; pointer-events: none; }
+  #me { opacity: .45; }
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="c"></canvas>
+    <div id="bar">
+      <span>房间 <b id="room">—</b></span>
+      <span id="who">连接中…</span>
+      <span id="err"></span>
+    </div>
+    <div class="dot" id="me" style="display:none"></div>
+  </div>
+
+<script>
+// One room, one cursor per peer. Nothing is stored: when the last frame stops,
+// the dot is gone. That is the whole point of the band.
+const ROOM = 'lobby';
+let rid = 0;
+const pending = new Map();          // rid -> resolve
+const peers = new Map();            // peer -> {x, y, seen}
+const me = document.getElementById('me');
+const canvas = document.getElementById('c');
+const errBox = document.getElementById('err');
+const whoBox = document.getElementById('who');
+const ctx = canvas.getContext('2d');
+let joined = false;
+
+function ask(type, body) {
+  return new Promise((resolve) => {
+    const id = ++rid;
+    pending.set(id, resolve);
+    parent.postMessage({ type, rid: id, ...body }, '*');
+  });
+}
+
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'cc:init') {
+    document.getElementById('room').textContent = ROOM;
+    // The loader tells us which services are live under the user's grants.
+    // If `realtime` is missing, do not try: say what to open instead.
+    const services = Array.isArray(d.services) ? d.services : [];
+    if (!services.includes('realtime')) {
+      errBox.textContent = '实时服务未开启：请在 设置 → 扩展 里允许“网络访问”并启用此扩展';
+      return;
+    }
+    start();
+  } else if (d.type === 'cc:net.result') {
+    const r = pending.get(d.rid);
+    if (r) { pending.delete(d.rid); r(d); }
+  } else if (d.type === 'cc:net.event' && d.room === ROOM) {
+    let p = {};
+    try { p = JSON.parse(d.payload); } catch (_) {}
+    if (typeof p.x !== 'number' || typeof p.y !== 'number') return;
+    peers.set(d.from, { x: p.x, y: p.y, seen: performance.now() });
+  }
+});
+
+async function start() {
+  const res = await ask('cc:net.join', { room: ROOM });
+  if (!res.ok) { errBox.textContent = '加入房间失败：' + res.error; return; }
+  joined = true;
+  report(null, 0);
+  requestAnimationFrame(draw);
+}
+
+function report(err, reached) {
+  errBox.textContent = err || '';
+  whoBox.textContent = err ? '不在房间' : (reached ? reached + ' 人在房间里' : '房间空着，等朋友加入');
+}
+
+let last = 0, lastX = -1, lastY = -1;
+window.addEventListener('pointermove', (ev) => {
+  const box = canvas.getBoundingClientRect();
+  const x = (ev.clientX - box.left) / Math.max(1, box.width);
+  const y = (ev.clientY - box.top) / Math.max(1, box.height);
+  me.style.display = 'block';
+  me.style.left = (x * box.width) + 'px';
+  me.style.top = (y * box.height) + 'px';
+  if (!joined) return;
+  const now = performance.now();
+  if (now - last < 80) return;                       // ~12 Hz ceiling
+  if (Math.abs(x - lastX) < 0.002 && Math.abs(y - lastY) < 0.002) return;
+  last = now; lastX = x; lastY = y;
+  const payload = JSON.stringify({ x: +x.toFixed(4), y: +y.toFixed(4) });
+  ask('cc:net.send', { room: ROOM, payload }).then((r) => {
+    if (r.ok) report(null, r.reached);
+    else report(r.error || '发送失败', 0);
+  });
+});
+
+function hashHue(peer) {
+  let h = 0;
+  for (let i = 0; i < peer.length; i++) h = (h * 31 + peer.charCodeAt(i)) % 360;
+  return h;
+}
+
+function resize() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const box = canvas.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(box.width * dpr));
+  canvas.height = Math.max(1, Math.round(box.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+function draw(now) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  ctx.clearRect(0, 0, w, h);
+  for (const [peer, p] of peers) {
+    const age = (performance.now() - p.seen) / 1000;
+    if (age > 3) { peers.delete(peer); continue; }
+    const alpha = Math.max(0, 1 - age / 3);
+    ctx.beginPath();
+    ctx.arc(p.x * w, p.y * h, 6, 0, Math.PI * 2);
+    ctx.fillStyle = `hsla(${hashHue(peer)}, 70%, 55%, ${alpha})`;
+    ctx.fill();
+    ctx.fillStyle = `rgba(140,140,140,${alpha})`;
+    ctx.font = '11px system-ui';
+    ctx.fillText(peer.slice(0, 8), p.x * w + 9, p.y * h + 4);
+  }
+  requestAnimationFrame(draw);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.notes",
+  "name": "便签",
+  "version": "1.0.0",
+  "description": "v2 扩展样例：一个侧栏面板，不需要任何消息权限。",
+  "author": "C-Chat",
+  "host": { "min_version": "0.9.0" },
+  "views": [
+    {
+      "id": "main",
+      "title": "便签",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "写下你不想发出去的那一句。"
+    }
+  ],
+  "permissions": ["storage"]
+}

@@ -1,0 +1,272 @@
+//! v2 extension registry commands (card 2).
+//!
+//! Every mutation returns the freshly scanned list: the UI never patches its
+//! own copy of the truth, so a rejected write (unresolved permission, broken
+//! package) cannot leave the screen describing a state the host does not have.
+
+use std::sync::Arc;
+
+use tauri::State;
+
+use crate::account::AccountManager;
+use crate::ext::{self, ExtensionEntry};
+
+#[tauri::command]
+pub fn list_extensions(mgr: State<'_, Arc<AccountManager>>) -> Result<Vec<ExtensionEntry>, String> {
+    let state = mgr.current();
+    let list = ext::scan(&state.db);
+    // Keep the event snapshot warm: a folder dropped in while the app runs is
+    // picked up here, before the user ever opens the settings page again.
+    ext::runtime::refresh(&state.db, &ext::extensions_root());
+    Ok(list)
+}
+
+/// Storage commands (card 6). The extension id is supplied by the *host*
+/// (ExtensionFrame knows which package owns the frame), and the backend
+/// re-checks state + grant on every call: a frame cannot promote itself.
+#[tauri::command]
+pub fn ext_storage_get(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    ext::storage::get(&mgr.current().db, &id, &key)
+}
+
+#[tauri::command]
+pub fn ext_storage_set(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    ext::storage::set(&mgr.current().db, &id, &key, &value)
+}
+
+#[tauri::command]
+pub fn ext_storage_delete(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    key: String,
+) -> Result<bool, String> {
+    ext::storage::delete(&mgr.current().db, &id, &key)
+}
+
+#[tauri::command]
+pub fn ext_storage_keys(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<Vec<String>, String> {
+    ext::storage::keys(&mgr.current().db, &id)
+}
+
+#[tauri::command]
+pub fn set_extension_enabled(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    enabled: bool,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let state = mgr.current();
+    ext::set_enabled(&state.db, &id, enabled)?;
+    Ok(ext::scan(&state.db))
+}
+
+/// Install one extension from a `.zip` (card 7). Everything about the archive
+/// is decided in `ext::install` before a byte lands; this command only wires
+/// it to the running account and re-indexes the result, so the screen shows
+/// what the host actually has.
+#[tauri::command]
+pub fn install_extension_zip(
+    mgr: State<'_, Arc<AccountManager>>,
+    path: String,
+    replace: Option<bool>,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let state = mgr.current();
+    let root = ext::extensions_root();
+    let zip = std::path::Path::new(&path);
+    if replace.unwrap_or(false) {
+        ext::install::install_with(&state.db, zip, &root, ext::install::DEFAULT_LIMITS, true)
+            .map_err(|e| e.to_string())?;
+    } else {
+        ext::install::install_from_zip(&state.db, zip, &root).map_err(|e| e.to_string())?;
+    }
+    ext::runtime::refresh(&state.db, &root);
+    Ok(ext::scan(&state.db))
+}
+
+/// One outbound HTTP request for a view (card 18).
+///
+/// The `id` comes from the frame's prop, never from the page, exactly like
+/// storage. Every gate (enabled, `http` granted, host allowlisted, method,
+/// caps, budget) is decided in `ext::net` before a socket opens, and every
+/// attempt — refused or not — leaves an audit line.
+///
+/// `spawn_blocking` on purpose: this call may sit in a 10-second timeout, and
+/// the async runtime is not the place to wait for a webhook.
+#[tauri::command]
+pub async fn ext_http_request(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    url: String,
+    method: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
+    body: Option<String>,
+) -> Result<ext::net::Response, String> {
+    let state = mgr.current();
+    let method = method.unwrap_or_else(|| "GET".to_string());
+    let headers = headers.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        ext::net::request(&state.db, &id, &method, &url, headers, body)
+    })
+    .await
+    .map_err(|e| format!("request task failed: {e}"))?
+}
+
+/// Where extensions live, so the UI can open the folder instead of telling
+/// the user to find it themselves.
+#[tauri::command]
+pub fn extensions_dir() -> String {
+    ext::extensions_root().display().to_string()
+}
+
+/// Remove a package (card 17): folder, grants, storage drawer, cached guest.
+///
+/// The index is re-scanned and returned, same as every other mutation: the
+/// screen only ever shows a list the host just built. Refused while enabled —
+/// the UI turns it off first.
+#[tauri::command]
+pub fn uninstall_extension(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let state = mgr.current();
+    ext::uninstall(&state.db, &id)?;
+    Ok(ext::scan(&state.db))
+}
+
+/// The host's own ledger for one package (card 19): the last few things it
+/// did on the package's behalf, refusals included. Read-only.
+#[tauri::command]
+pub fn extension_audit(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    limit: Option<usize>,
+) -> Result<Vec<ext::AuditLine>, String> {
+    let state = mgr.current();
+    ext::recent_audit(&state.db, &id, limit.unwrap_or(5))
+}
+
+// ---------------------------------------------------------------------------
+// Realtime band (card 8). Called by a view, never by the wasm guest.
+// ---------------------------------------------------------------------------
+
+/// Open a declared room: presence starts going out, frames start arriving.
+#[tauri::command]
+pub async fn ext_net_join(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    room: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    ext::channel::join(&state, &id, &room).await
+}
+
+/// Close a room. Idempotent: unmounting a view that never joined is fine.
+#[tauri::command]
+pub async fn ext_net_leave(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    room: String,
+) -> Result<(), String> {
+    let state = mgr.current();
+    ext::channel::leave(&state, &id, &room).await
+}
+
+/// One frame. Returns how many friends it reached (0 = an error, not a quiet
+/// success: the view should show "nobody is here", not pretend it sent).
+#[tauri::command]
+pub async fn ext_net_send(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    room: String,
+    payload: String,
+) -> Result<usize, String> {
+    let state = mgr.current();
+    ext::channel::send_frame(&state, &id, &room, &payload).await
+}
+
+/// One message into the conversation the view was opened in (card 10).
+/// Attribution, target validation and the 2 s / 20-per-minute budget all live
+/// in `ext::chat`; this is only the door.
+#[tauri::command]
+pub async fn ext_chat_send(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    chat_type: String,
+    text: String,
+) -> Result<crate::messaging::MessageRow, String> {
+    let state = mgr.current();
+    crate::ext::chat::send(&state, &app, &id, &chat_id, &chat_type, &text).await
+}
+
+#[tauri::command]
+pub fn set_extension_permission(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    permission: String,
+    state: String,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let app = mgr.current();
+    ext::set_permission(&app.db, &id, &permission, &state)?;
+    // A permission change can stop (or resume) event delivery, so the
+    // subscription snapshot is rebuilt right here.
+    ext::runtime::refresh(&app.db, &ext::extensions_root());
+    Ok(ext::scan(&app.db))
+}
+
+// ---------------------------------------------------------------------------
+// Developer tools (card 13)
+// ---------------------------------------------------------------------------
+
+/// One line from a view's own log. Only an *enabled* package may write: a
+/// disabled one has no frame on screen, so a line from it would be a stranger's
+/// note in someone else's notebook. Throttling and bounds live in `ext::dev`.
+#[tauri::command]
+pub fn ext_log(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    level: String,
+    text: String,
+) -> Result<(), String> {
+    if ext::state_of(&mgr.current().db, &id).as_deref() != Some("enabled") {
+        return Ok(());
+    }
+    ext::dev::record(&id, &level, &text);
+    Ok(())
+}
+
+/// The last lines this package wrote, oldest first. Read-only and harmless:
+/// the buffer holds nothing but that package's own messages.
+#[tauri::command]
+pub fn ext_logs(id: String) -> Vec<ext::dev::LogLine> {
+    ext::dev::read(&id)
+}
+
+#[tauri::command]
+pub fn ext_logs_clear(id: String) {
+    ext::dev::clear(&id);
+}
+
+/// Fingerprint of the package folder. The view polls it every couple of
+/// seconds and offers a reload when it moves — "save → see", without a
+/// watcher thread per extension.
+#[tauri::command]
+pub fn ext_stamp(id: String) -> Result<String, String> {
+    let dir = ext::extension_dir(&id);
+    if !dir.is_dir() {
+        return Err(format!("`{id}` 没装在这台机器上"));
+    }
+    Ok(ext::dev::signature(&dir))
+}

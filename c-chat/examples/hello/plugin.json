@@ -1,0 +1,29 @@
+{
+  "id": "cc.example.hello",
+  "name": { "zh-CN": "你好示例", "en-US": "Hello Example" },
+  "version": "0.1.0",
+  "api": "1",
+  "min_host": "0.9.0",
+  "description": {
+    "zh-CN": "最小 tier-1 示例：收到别人的文本消息时回一张单行卡片（docs/plugin-dev/ 快速开始的教学样例）。",
+    "en-US": "Minimal tier-1 example: replies with a one-row card when it sees someone else's text message (the docs/plugin-dev/ quick-start teaching sample)."
+  },
+  "author": { "name": "C-Chat Docs" },
+  "license": "MIT",
+  "icon": "👋",
+  "entry": "main.wasm",
+  "permissions": [
+    "read:messages",
+    "send:messages"
+  ],
+  "events": {
+    "subscribed": ["message:new"],
+    "emits": []
+  },
+  "message_types": [
+    {
+      "type": "cc.example.hello/card",
+      "interactive": true
+    }
+  ]
+}

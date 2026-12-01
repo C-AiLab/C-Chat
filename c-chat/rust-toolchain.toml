@@ -1,0 +1,8 @@
+# Toolchain pin (REPRO_AUDIT.md A1, item N1). The v0.9.0 official build's
+# exact rustc is unrecorded; this pin IS the new baseline — do not build
+# release artifacts with any other toolchain. Mirrors: RUSTUP_DIST_SERVER
+# (e.g. https://rsproxy.cn) can speed the download, content is identical.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc", "wasm32-unknown-unknown"]

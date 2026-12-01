@@ -1,0 +1,542 @@
+// Settings modal: language, dark mode, avatar change, relay server, about
+
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { getVersion } from '@tauri-apps/api/app';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { readFile } from '@tauri-apps/plugin-fs';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { api } from '../lib/api';
+import { useAppStore, type ThemeColor } from '../stores/appStore';
+import Avatar from './Avatar';
+import PixelArtEditor from './PixelArtEditor';
+import ConfigPortability, { collectUiPrefs } from './ConfigPortability';
+import ExtensionsSection from './ExtensionsSection';
+import pkg from '../../package.json';
+
+/** Gitee repository — opened with the system browser via the opener plugin
+ *  (opener:default already allows https:// URLs). */
+const REPO_URL = 'https://gitee.com/C-Space-AI-Project-Lab/c-chat';
+
+/** Theme swatches — hexes mirror the CSS variable values in globals.css. */
+const THEME_SWATCHES: { id: ThemeColor; hex: string }[] = [
+  { id: 'blue', hex: '#3b82f6' },
+  { id: 'purple', hex: '#a855f7' },
+  { id: 'green', hex: '#16a34a' },
+  { id: 'gray', hex: '#64748b' },
+];
+
+function resizeToDataUrl(dataUrl: string, size = 128): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(img, 0, 0, size, size);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.src = dataUrl;
+  });
+}
+
+export default function SettingsModal() {
+  const { t, i18n } = useTranslation();
+  const open_ = useAppStore((s) => s.settingsOpen);
+  const setOpen = useAppStore((s) => s.setSettingsOpen);
+  const profile = useAppStore((s) => s.profile);
+  const setProfile = useAppStore((s) => s.setProfile);
+  const darkMode = useAppStore((s) => s.darkMode);
+  const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
+  const themeColor = useAppStore((s) => s.themeColor);
+  const setThemeColor = useAppStore((s) => s.setThemeColor);
+  const notifyContent = useAppStore((s) => s.notifyContent);
+  const toggleNotifyContent = useAppStore((s) => s.toggleNotifyContent);
+  const devMode = useAppStore((s) => s.devMode);
+  const toggleDevMode = useAppStore((s) => s.toggleDevMode);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const [tab, setTab] = useState<'pixel' | 'upload'>('pixel');
+  const [pixel, setPixel] = useState<string>('');
+  const [relay, setRelay] = useState('');
+  const [privacyMode, setPrivacyMode] = useState(false);
+  const [relayError, setRelayError] = useState('');
+
+  // Validate a custom relay address before it is persisted: must be a valid
+  // URL with an http/https scheme and a non-empty host (localhost allowed).
+  // Anything else is rejected client-side so garbage never reaches the Rust
+  // network layer.
+  const validateRelayUrl = (addr: string): boolean => {
+    try {
+      const u = new URL(addr);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+      if (!u.hostname) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const [backupPw, setBackupPw] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+  // Card 1: optionally carry the environment (.ccconfig) inside the backup.
+  const [backupIncludeEnv, setBackupIncludeEnv] = useState(false);
+  // Runtime app version: prefer the Tauri app version (tauri.conf.json, kept
+  // in sync with package.json by the build); package.json is the fallback
+  // when getVersion() is unavailable (plain browser preview).
+  const [version, setVersion] = useState(pkg.version);
+  // (The "plugins" section — the extension permission center — was removed
+  // with the plugin subsystem: settings now has a single general page,
+  // docs/PLUGIN_EXCISION.md.)
+
+  useEffect(() => {
+    if (open_ && profile) {
+      setTab(profile.avatar_type === 'image' ? 'upload' : 'pixel');
+      setPixel(profile.avatar_type === 'pixel' ? profile.avatar_data : '');
+      getVersion()
+        .then((v) => {
+          if (v) setVersion(v);
+        })
+        .catch(() => {});
+      Promise.all([api.getSetting('privacy_mode'), api.getSetting('relay_addr')])
+        .then(([privacy, addr]) => {
+          setPrivacyMode(privacy === '1');
+          setRelay(addr ?? '');
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open_]);
+
+  if (!open_ || !profile) return null;
+
+  const changeLanguage = (lang: string) => {
+    i18n.changeLanguage(lang);
+    useAppStore.getState().setLanguage(lang);
+  };
+
+  const saveAvatar = async (type: string, data: string) => {
+    try {
+      const updated = await api.updateAvatar(type, data);
+      setProfile(updated);
+      showToast(t('settings.saved'), 'ok');
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  const uploadImage = async () => {
+    const selected = await open({
+      multiple: false,
+      filters: [{ name: 'images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+    });
+    if (!selected || typeof selected !== 'string') return;
+    try {
+      const bytes = await readFile(selected);
+      const ext = selected.split('.').pop()?.toLowerCase() ?? 'png';
+      const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : `image/${ext}`;
+      let binary = '';
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.slice(i, i + chunk));
+      }
+      const dataUrl = await resizeToDataUrl(`data:${mime};base64,${btoa(binary)}`);
+      await saveAvatar('image', dataUrl);
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  const copyPeerId = async () => {
+    try {
+      await navigator.clipboard.writeText(profile.peer_id);
+      showToast(t('common.copied'), 'ok');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const exportBackup = async () => {
+    if (!backupPw || backupBusy) return;
+    const selected = await save({
+      title: t('backup.saveDialogTitle'),
+      defaultPath: 'cchat-backup',
+      filters: [{ name: 'C-Chat backup', extensions: ['ccdata'] }],
+    });
+    if (!selected) return;
+    setBackupBusy(true);
+    try {
+      await api.exportBackup(
+        selected,
+        backupPw,
+        backupIncludeEnv,
+        backupIncludeEnv ? collectUiPrefs() : '{}',
+      );
+      showToast(t('backup.exported'), 'ok');
+      setBackupPw('');
+    } catch (e) {
+      const msg = String(e);
+      showToast(msg.includes('wrong') ? t('backup.wrongPassword') : msg, 'err');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const currentLang = i18n.resolvedLanguage ?? 'en-US';
+
+  const togglePrivacyMode = () => {
+    const next = !privacyMode;
+    setPrivacyMode(next);
+    api
+      .setSetting('privacy_mode', next ? '1' : '0')
+      .catch((e) => showToast(String(e), 'err'));
+  };
+
+  const saveRelay = () => {
+    const addr = relay.trim();
+    // Saving an empty address clears the private relay, which is meaningful
+    // in privacy mode (pure P2P) and allowed in normal mode (N0 only).
+    if (addr && !validateRelayUrl(addr)) {
+      setRelayError(t('settings.relayInvalidUrl'));
+      showToast(t('settings.relayInvalidUrl'), 'err');
+      return;
+    }
+    setRelayError('');
+    api
+      .setSetting('relay_addr', addr)
+      .then(() => showToast(t('settings.saved'), 'ok'))
+      .catch((e) => showToast(String(e), 'err'));
+  };
+
+  return (
+    <div
+      className="scrim fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-40"
+      onClick={() => setOpen(false)}
+    >
+      <div
+        className="card w-full max-w-md max-h-[85vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 border-b flex items-center justify-between">
+          <h2 className="text-lg font-semibold">{t('settings.title')}</h2>
+          <button
+            aria-label={t('common.close')}
+            className="w-8 h-8 rounded-lg hover:bg-surface-alt flex items-center justify-center transition-colors"
+            onClick={() => setOpen(false)}
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* (The section navigation — general vs the plugins & extensions
+            center — was removed with the plugin subsystem.) */}
+
+        <div className="p-6 space-y-6">
+          {/* Profile */}
+          <div className="flex items-center gap-3">
+            <Avatar type={profile.avatar_type} data={profile.avatar_data} name={profile.username} size={48} />
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold">{profile.username}</div>
+              <button
+                className="text-xs text-primary hover:underline font-mono truncate block max-w-full"
+                onClick={copyPeerId}
+                title={profile.peer_id}
+              >
+                {profile.peer_id.slice(0, 20)}… ⧉
+              </button>
+            </div>
+          </div>
+
+          {/* Language */}
+          <div>
+            <h3 className="text-sm font-medium mb-2">{t('settings.language')}</h3>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                className={`btn-secondary text-sm ${currentLang.startsWith('zh') ? '!bg-primary/10 !border-primary' : ''}`}
+                onClick={() => changeLanguage('zh-CN')}
+              >
+                {t('settings.languageZh')}
+              </button>
+              <button
+                className={`btn-secondary text-sm ${currentLang.startsWith('en') ? '!bg-primary/10 !border-primary' : ''}`}
+                onClick={() => changeLanguage('en-US')}
+              >
+                {t('settings.languageEn')}
+              </button>
+            </div>
+          </div>
+
+          {/* Dark mode */}
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-medium">{t('settings.darkMode')}</h3>
+            <button
+              aria-label={t('settings.darkMode')}
+              className={`w-11 h-6 rounded-full transition-colors relative ${darkMode ? 'bg-primary' : 'bg-border'}`}
+              onClick={toggleDarkMode}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                  darkMode ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Appearance: theme color + material */}
+          <div>
+            <h3 className="text-sm font-medium mb-2.5">{t('settings.appearance')}</h3>
+
+            {/* Theme color swatches */}
+            <div className="flex items-center gap-3 mb-3">
+              <span className="text-xs text-text-secondary shrink-0">{t('settings.themeColor')}</span>
+              <div className="flex gap-2.5">
+                {THEME_SWATCHES.map(({ id, hex }) => {
+                  const selected = themeColor === id;
+                  return (
+                    <button
+                      key={id}
+                      className="w-7 h-7 rounded-full transition-transform hover:scale-110"
+                      style={{
+                        backgroundColor: hex,
+                        boxShadow: selected
+                          ? `0 0 0 2px rgb(var(--color-surface)), 0 0 0 4px ${hex}`
+                          : undefined,
+                      }}
+                      onClick={() => setThemeColor(id)}
+                      title={t(`settings.theme_${id}`)}
+                      aria-label={t(`settings.theme_${id}`)}
+                      aria-pressed={selected}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Material: no switch. The solid base layer and the glass
+                floating layer are both always on (globals.css owns the
+                recipe), so there is nothing here to toggle. */}
+          </div>
+
+          {/* Notification privacy */}
+          <div className="flex items-center justify-between">
+            <div className="pr-3">
+              <h3 className="text-sm font-medium">{t('settings.notifyContent')}</h3>
+              <p className="text-[11px] text-text-secondary mt-0.5">{t('settings.notifyContentHint')}</p>
+            </div>
+            <button
+              aria-label={t('settings.notifyContent')}
+              className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${notifyContent ? 'bg-primary' : 'bg-border'}`}
+              onClick={toggleNotifyContent}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                  notifyContent ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Developer mode: hover telemetry entry points on chat messages */}
+          <div className="flex items-center justify-between">
+            <div className="pr-3">
+              <h3 className="text-sm font-medium">{t('settings.devMode')}</h3>
+              <p className="text-[11px] text-text-secondary mt-0.5">{t('settings.devModeHint')}</p>
+            </div>
+            <button
+              aria-label={t('settings.devMode')}
+              className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${devMode ? 'bg-primary' : 'bg-border'}`}
+              onClick={toggleDevMode}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                  devMode ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Avatar */}
+          <div>
+            <h3 className="text-sm font-medium mb-2">{t('settings.avatar')}</h3>
+            <div className="grid grid-cols-2 gap-1.5 mb-3">
+              <button
+                className={`btn-secondary text-sm ${tab === 'pixel' ? '!bg-primary/10 !border-primary' : ''}`}
+                onClick={() => setTab('pixel')}
+              >
+                🎨 {t('setup.pixelDraw')}
+              </button>
+              <button
+                className={`btn-secondary text-sm ${tab === 'upload' ? '!bg-primary/10 !border-primary' : ''}`}
+                onClick={() => setTab('upload')}
+              >
+                🖼 {t('setup.avatarUpload')}
+              </button>
+            </div>
+            {tab === 'pixel' ? (
+              <div className="flex flex-col items-center gap-3">
+                <PixelArtEditor value={pixel} onChange={setPixel} />
+                <button
+                  className="btn-primary text-sm w-full"
+                  onClick={() => saveAvatar('pixel', pixel)}
+                >
+                  {t('common.save')}
+                </button>
+              </div>
+            ) : (
+              <button className="btn-secondary text-sm w-full" onClick={uploadImage}>
+                {t('files.selectFile')}
+              </button>
+            )}
+          </div>
+
+          {/* Data backup */}
+          <div>
+            <h3 className="text-sm font-medium mb-2">{t('backup.title')}</h3>
+            <div className="flex gap-1.5">
+              <input
+                type="password"
+                className="input-field text-xs flex-1"
+                placeholder={t('backup.exportPasswordPlaceholder')}
+                value={backupPw}
+                onChange={(e) => setBackupPw(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && exportBackup()}
+              />
+              <button
+                className="btn-primary text-xs shrink-0"
+                onClick={exportBackup}
+                disabled={backupBusy || !backupPw}
+              >
+                {backupBusy ? t('common.loading') : t('backup.exportButton')}
+              </button>
+            </div>
+            <p className="text-[11px] text-text-secondary mt-1">{t('backup.exportHint')}</p>
+            {/* Card 1: environment packages ride inside the container, so one
+                file still carries everything; off by default because it
+                exports settings the user may not mean to hand over. */}
+            <label className="flex items-start gap-2 mt-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={backupIncludeEnv}
+                onChange={(e) => setBackupIncludeEnv(e.target.checked)}
+              />
+              <span className="text-[11px] text-text-secondary">
+                <span className="text-text-primary">{t('backup.includeEnv')}</span>
+                <br />
+                {t('backup.includeEnvHint')}
+              </span>
+            </label>
+            {/* Card 7 honesty: ext_kv is not part of .ccconfig, so say it
+                here instead of letting a restore silently drop it. */}
+            <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1.5">
+              {t('backup.extDataNote')}
+            </p>
+          </div>
+
+          {/* v2 extensions (card 2): list + per-permission switches */}
+          <ExtensionsSection />
+
+          {/* Config portability (B1): .ccconfig environment packages */}
+          <ConfigPortability />
+
+          {/* Privacy mode + private relay */}
+          <div
+            className={`rounded-xl border p-3.5 transition-colors ${
+              privacyMode ? 'border-primary/40 bg-primary/5' : ''
+            }`}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-medium flex items-center gap-1.5">
+                  <span aria-hidden>🛡️</span>
+                  {t('settings.privacyMode')}
+                </h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  {t('settings.privacyModeHint')}
+                </p>
+              </div>
+              <button
+                className={`w-11 h-6 mt-0.5 rounded-full transition-colors relative shrink-0 ${
+                  privacyMode ? 'bg-primary' : 'bg-border'
+                }`}
+                role="switch"
+                aria-checked={privacyMode}
+                onClick={togglePrivacyMode}
+              >
+                <span
+                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                    privacyMode ? 'left-[22px]' : 'left-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {privacyMode && (
+              <div className="mt-2.5 space-y-2">
+                <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  {relay.trim()
+                    ? t('settings.privacyRelayHint')
+                    : t('settings.privacyP2PHint')}
+                </p>
+                <p className="text-[11px] text-amber-600/90 dark:text-amber-400/90 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-2">
+                  ⚠️ {t('settings.privacyRestartWarning')}
+                </p>
+              </div>
+            )}
+
+            <div className="mt-3">
+              <h3 className="text-xs font-medium mb-1.5">{t('settings.privateRelay')}</h3>
+              <div className="flex gap-1.5">
+                <input
+                  className={`input-field text-xs flex-1 font-mono ${relayError ? 'border-red-500' : ''}`}
+                  placeholder={t('settings.privateRelayPlaceholder')}
+                  value={relay}
+                  onChange={(e) => {
+                    setRelay(e.target.value);
+                    if (relayError) setRelayError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') saveRelay();
+                  }}
+                />
+                <button className="btn-secondary text-xs shrink-0" onClick={saveRelay}>
+                  {t('common.save')}
+                </button>
+              </div>
+              {relayError && (
+                <p className="text-[11px] text-red-500 mt-1">{relayError}</p>
+              )}
+              <p className="text-[11px] text-text-secondary mt-1">
+                {privacyMode ? t('settings.privateRelayHint') : t('settings.relayServerHint')}
+              </p>
+            </div>
+          </div>
+
+          {/* About (P1): live version, Gitee repository link, MIT license */}
+          <div className="border-t pt-4">
+            <h3 className="text-sm font-medium mb-2 text-center">{t('settings.about')}</h3>
+            <div className="flex items-center justify-center gap-2 text-xs text-text-secondary">
+              <span className="font-medium">💬 {t('app.name')}</span>
+              <span className="rounded-full bg-surface-alt px-2 py-0.5 font-mono">v{version}</span>
+            </div>
+            <p className="mt-1 text-center text-[11px] text-text-secondary">{t('app.tagline')}</p>
+            <div className="mt-2.5 flex justify-center">
+              <button
+                className="btn-secondary text-xs"
+                onClick={() => {
+                  openUrl(REPO_URL).catch((e) => showToast(String(e), 'err'));
+                }}
+              >
+                🔗 {t('settings.aboutRepo')}
+              </button>
+            </div>
+            <p className="mt-2 text-center text-[11px] text-text-secondary">
+              {t('settings.aboutLicense')}
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

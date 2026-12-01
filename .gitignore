@@ -1,0 +1,13 @@
+skills/
+node_modules/
+download/
+tool-results/
+scripts/vv-*
+/*.deb
+mwt/
+build-cache/
+
+# local env files - never track
+.env
+.env.local
+.env.*.local
