@@ -327,6 +327,77 @@ pub async fn ext_file_save(
     ext::files::save(&state.db, &id, &path, &text).map(Some)
 }
 
+/// Card 25: the folders this package may reach, for the settings list. Paths are
+/// shown to the *user*; the view only ever sees aliases.
+#[tauri::command]
+pub fn ext_folder_list(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<Vec<ext::folders::Folder>, String> {
+    ext::folders::list(&mgr.current().db, &id)
+}
+
+/// Card 25: add one folder, chosen in a native directory picker.
+#[tauri::command]
+pub async fn ext_folder_add(
+    app: tauri::AppHandle,
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<Option<ext::folders::Folder>, String> {
+    let state = mgr.current();
+    if ext::grant_of(&state.db, &id, "files:read:common").as_deref() != Some("allow") {
+        return Err("permission `files:read:common` is not allowed".into());
+    }
+    let title = format!("Choose a folder `{id}` may read");
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog().file().set_title(&title).blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("the folder dialog failed: {e}"))?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("the folder dialog returned no path: {e}"))?;
+    ext::folders::add(&state.db, &id, &path, "read").map(Some)
+}
+
+/// Card 25: take a folder back.
+#[tauri::command]
+pub fn ext_folder_remove(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    alias: String,
+) -> Result<(), String> {
+    ext::folders::remove(&mgr.current().db, &id, &alias)
+}
+
+/// Card 25: list one level of a handed-over folder.
+#[tauri::command]
+pub fn ext_dir_list(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    folder: String,
+    path: String,
+) -> Result<Vec<ext::folders::Entry>, String> {
+    ext::folders::list_dir(&mgr.current().db, &id, &folder, &path)
+}
+
+/// Card 25: read one text file inside a handed-over folder.
+#[tauri::command]
+pub fn ext_dir_read(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    folder: String,
+    path: String,
+) -> Result<serde_json::Value, String> {
+    ext::folders::read_file(&mgr.current().db, &id, &folder, &path)
+}
+
 #[tauri::command]
 pub fn ext_notify(
     mgr: State<'_, Arc<AccountManager>>,

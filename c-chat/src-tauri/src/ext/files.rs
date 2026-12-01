@@ -166,6 +166,12 @@ pub fn pick(db: &Database, ext_id: &str, path: &Path) -> Result<serde_json::Valu
     Ok(body)
 }
 
+/// Shared read meter. `ext::folders` spends from the same minute as a picked
+/// file: reading is reading, wherever the bytes came from.
+pub(crate) fn meter_read(ext_id: &str, bytes: u64) -> Result<(), String> {
+    mint_read(ext_id, bytes)
+}
+
 fn mint_read(ext_id: &str, bytes: u64) -> Result<(), String> {
     let now = Instant::now();
     let mut meters = meters();

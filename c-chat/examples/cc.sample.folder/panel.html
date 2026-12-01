@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>翻一翻</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex; flex-direction: column; gap: 8px;
+      }
+      .row { display: flex; gap: 6px; align-items: center; }
+      input {
+        width: 64px; font: inherit; padding: 4px 6px; border-radius: 6px;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button {
+        font: inherit; padding: 5px 10px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button:disabled { opacity: .5; cursor: default; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { padding: 2px 0; display: flex; gap: 6px; align-items: baseline; }
+      li button { padding: 1px 6px; font-size: 12px; }
+      .size { font-size: 10px; opacity: .6; }
+      pre {
+        margin: 0; padding: 8px; border-radius: 8px; max-height: 220px; overflow: auto;
+        border: 1px solid rgba(127,127,127,.25);
+        font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+        white-space: pre-wrap; word-break: break-word;
+      }
+      .err { color: #c0392b; font-size: 11px; min-height: 14px; }
+      .note { font-size: 11px; opacity: .65; }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <span class="size">文件夹代号</span>
+      <input id="folder" value="d1" />
+      <button id="list">列出</button>
+    </div>
+    <div class="err" id="err"></div>
+    <ul id="items"></ul>
+    <pre id="out" hidden></pre>
+    <div class="note">
+      代号在「设置 → 扩展」里那个包下面能看到；没交过文件夹，这里什么都列不出来。
+    </div>
+
+    <script>
+      var rid = 0;
+      var pending = {};
+      var canRead = false;
+      var err = document.getElementById('err');
+      var items = document.getElementById('items');
+      var out = document.getElementById('out');
+
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!d || typeof d.type !== 'string') return;
+        if (d.type === 'cc:init') {
+          canRead = (d.services || []).indexOf('files') >= 0;
+          if (!canRead) err.textContent = '宿主没有打开「读你交给它的文件夹」这个权限。';
+        } else if (d.type === 'cc:dir.result') {
+          var done = pending[d.rid];
+          if (done) { done(d); delete pending[d.rid]; }
+        }
+      });
+
+      function ask(msg, cb) {
+        var id = ++rid;
+        pending[id] = cb;
+        parent.postMessage(msg, '*');
+      }
+
+      function currentFolder() {
+        return document.getElementById('folder').value.trim() || 'd1';
+      }
+
+      function load(path) {
+        err.textContent = '';
+        ask({ type: 'cc:dir.list', rid: ++rid, folder: currentFolder(), path: path || '' },
+          function (r) {
+            items.innerHTML = '';
+            if (!r.ok) { err.textContent = String(r.error || '列不出来'); return; }
+            (r.entries || []).forEach(function (en) {
+              var li = document.createElement('li');
+              if (en.dir) {
+                var openDir = document.createElement('button');
+                openDir.textContent = '📁 ' + en.name;
+                openDir.onclick = function () {
+                  load(path ? path + '/' + en.name : en.name);
+                };
+                li.appendChild(openDir);
+              } else {
+                var readFile = document.createElement('button');
+                readFile.textContent = en.name;
+                readFile.onclick = function () { read(path ? path + '/' + en.name : en.name); };
+                li.appendChild(readFile);
+                var size = document.createElement('span');
+                size.className = 'size';
+                size.textContent = en.size + ' B';
+                li.appendChild(size);
+              }
+              items.appendChild(li);
+            });
+            if (!(r.entries || []).length) err.textContent = '这个文件夹里没有能显示的东西。';
+          });
+      }
+
+      function read(path) {
+        ask({ type: 'cc:dir.read', rid: ++rid, folder: currentFolder(), path: path },
+          function (r) {
+            if (!r.ok) { err.textContent = String(r.error || '读不出来'); out.hidden = true; return; }
+            var text = r.text;
+            out.textContent = text.length > 2000 ? text.slice(0, 2000) + '\n……（只显示前 2000 字）' : text;
+            out.hidden = false;
+          });
+      }
+
+      document.getElementById('list').addEventListener('click', function () { load(''); });
+
+      parent.postMessage({ type: 'cc:ready' }, '*');
+    </script>
+  </body>
+</html>

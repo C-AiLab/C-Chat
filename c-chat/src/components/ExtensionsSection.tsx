@@ -4,6 +4,7 @@ import { confirm, open } from '@tauri-apps/plugin-dialog';
 import { openPath } from '@tauri-apps/plugin-opener';
 
 import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
+import FolderGrants from './FolderGrants';
 import { useAppStore } from '../stores/appStore';
 
 /** Static code-side grading → colour. Never comes from the package. */
@@ -726,6 +727,11 @@ export default function ExtensionsSection() {
                 })}
               </div>
             </div>
+
+            {/* Card 25: folders, but only when the door that needs them is on. */}
+            {e.permissions.some(
+              (p) => p.name === 'files:read:common' && p.state === 'allow',
+            ) && <FolderGrants extId={e.id} />}
 
             {/* Card 17: the way out. Quiet until asked for, two clicks wide,
                 and it says out loud what "uninstall" deletes. */}

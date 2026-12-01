@@ -906,6 +906,11 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_file_pick,
             commands::ext::ext_file_read,
             commands::ext::ext_file_save,
+            commands::ext::ext_folder_list,
+            commands::ext::ext_folder_add,
+            commands::ext::ext_folder_remove,
+            commands::ext::ext_dir_list,
+            commands::ext::ext_dir_read,
             // card 8: the realtime band (rooms + frames + presence).
             commands::ext::ext_net_join,
             commands::ext::ext_net_leave,

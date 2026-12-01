@@ -262,6 +262,31 @@ export default function ExtensionFrame({
       }
     };
 
+    // Card 25: folders the user handed over. The view names a folder by alias
+    // and a file by a path *relative to it*; the host resolves and fences.
+    const handleDir = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyBoard = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:dir.result', rid, ...body },
+          '*',
+        );
+      };
+      const folder = typeof data.folder === 'string' ? data.folder : '';
+      const path = typeof data.path === 'string' ? data.path : '';
+      try {
+        if (data.type === 'cc:dir.list') {
+          const entries = await api.extDirList(extensionId, folder, path);
+          replyBoard({ ok: true, entries });
+        } else if (data.type === 'cc:dir.read') {
+          const out = await api.extDirRead(extensionId, folder, path);
+          replyBoard({ ok: true, ...out });
+        }
+      } catch (e) {
+        replyBoard({ ok: false, error: String(e) });
+      }
+    };
+
     // Card 22: the system clipboard. Never silent — a successful write raises a
     // toast in the app, because the text is now readable by every other program.
     const handleClipboard = async (data: Record<string, unknown>) => {
@@ -349,6 +374,8 @@ export default function ExtensionFrame({
         void handleHttp(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
         void handleChat(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:dir.')) {
+        void handleDir(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:file.')) {
         void handleFile(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:clipboard.')) {

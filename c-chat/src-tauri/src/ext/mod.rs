@@ -38,6 +38,8 @@ pub mod notify;
 pub mod clipboard;
 /// Files the user picked in a dialog, by handle (card 23).
 pub mod files;
+/// Folders the user handed over, by alias (card 25).
+pub mod folders;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -636,8 +638,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow") {
         out.push("clipboard".to_string());
     }
-    // Card 23: picked files.
-    if grant_of(db, &manifest.id, "files:read:picked").as_deref() == Some("allow") {
+    // Cards 23 and 25: picked files, handed-over folders (same service).
+    if grant_of(db, &manifest.id, "files:read:picked").as_deref() == Some("allow")
+        || grant_of(db, &manifest.id, "files:read:common").as_deref() == Some("allow")
+    {
         out.push("files".to_string());
     }
     // Card 18: the proxy is a service only when the package declared hosts *and*
@@ -894,6 +898,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     notify::forget(id);
     clipboard::forget(id);
     files::forget(id);
+    folders::forget(db, id);
 
     // Then the rows. Grants and the storage drawer are the two things the user
     // would be surprised to find still there after "删掉".

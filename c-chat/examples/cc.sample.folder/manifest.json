@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.folder",
+  "name": "翻一翻",
+  "version": "1.0.0",
+  "description": "卡 25 的最小样例：列出你交给它的文件夹，点开里面的文本文件。扩展只看到 d1 这样的代号。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "翻一翻",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "列出文件夹里有什么，点一下读文本"
+    }
+  ],
+  "permissions": ["files:read:common"]
+}

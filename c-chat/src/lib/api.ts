@@ -471,6 +471,16 @@ export interface ExtensionHttpInfo {
 }
 
 /** One line of the host's ledger, as the card shows it (card 19). */
+/** Card 25: one folder the user handed to one extension. */
+export interface ExtensionFolder {
+  /** `d3` — what the package uses; meaningless outside this package. */
+  alias: string;
+  /** Absolute path, shown to the user in settings only. */
+  path: string;
+  name: string;
+  mode: string;
+}
+
 export interface ExtensionAuditLine {
   /** UTC `YYYY-MM-DD HH:MM:SS`, as SQLite wrote it. */
   at: string;
@@ -696,6 +706,21 @@ export const api = {
       text,
       suggestedName: suggestedName ?? null,
     }),
+  /** Card 25: folders this package may reach. Paths are for the settings UI;
+   *  the view only ever sees the aliases. */
+  extFolderList: (id: string) => invoke<ExtensionFolder[]>('ext_folder_list', { id }),
+  extFolderAdd: (id: string) => invoke<ExtensionFolder | null>('ext_folder_add', { id }),
+  extFolderRemove: (id: string, alias: string) =>
+    invoke<void>('ext_folder_remove', { id, alias }),
+  /** Card 25: one level of a handed-over folder, and one text file inside it. */
+  extDirList: (id: string, folder: string, path: string) =>
+    invoke<Array<{ name: string; dir: boolean; size: number }>>('ext_dir_list', {
+      id,
+      folder,
+      path,
+    }),
+  extDirRead: (id: string, folder: string, path: string) =>
+    invoke<{ name: string; size: number; text: string }>('ext_dir_read', { id, folder, path }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

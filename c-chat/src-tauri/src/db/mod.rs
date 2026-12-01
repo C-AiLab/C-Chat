@@ -150,6 +150,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("012_message_delivery_state", MESSAGE_DELIVERY_STATE_SQL),
     ("013_extension_storage", EXTENSION_STORAGE_SQL),
     ("014_permission_layers", PERMISSION_LAYERS_SQL),
+    ("015_extension_folders", EXTENSION_FOLDERS_SQL),
 ];
 
 // Migration 013 (card 6): per-extension key/value storage.
@@ -181,6 +182,24 @@ CREATE INDEX IF NOT EXISTS idx_ext_kv_ext ON ext_kv(ext_id);
 //     user's answer, and enabling keeps being blocked until it is given.
 //
 // This grants nothing new at runtime: `ask` never allowed anything either.
+/// Card 25: folders the user handed to one extension, one row per folder.
+///
+/// The row **is** the permission: `files:read:common` with no row here opens
+/// nothing. `folder` is stored canonical, and every path a package asks for is
+/// resolved and prefix-checked against it.
+const EXTENSION_FOLDERS_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS extension_folders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plugin_id TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'read',
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (plugin_id, folder, mode)
+);
+CREATE INDEX IF NOT EXISTS idx_extension_folders_plugin
+    ON extension_folders(plugin_id);
+"#;
+
 const PERMISSION_LAYERS_SQL: &str = r#"
 UPDATE plugin_grants SET state = 'deny'
     WHERE state = 'ask' AND permission IN ('send:messages', 'access:network');

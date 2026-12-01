@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 9 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 12 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 10 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 11 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1474,3 +1474,43 @@ error[E0583]: file not found for module `net`
 `notify`（卡 21）、`clipboard:write`（卡 22）、`files:read:picked`（卡 23）、`files:write:picked`（卡 24）——四扇都通了，`KNOWN_PERMISSIONS` 从 4 项长到 9 项。剩下 12 项仍只在阶梯表里：`files:*:common`（L3）、`read:messages:*` 子类型（L3）、`files:*:any` / `clipboard:read` / `send:messages:*` 子类型（L4）。
 
 这些不是"没来得及"，是**故意没开**：它们的共同点是"不看用户指哪、直接给一整类或任何地方"。开它们的正确顺序是先有配额与审计之外的东西——比如按目录的规则、按会话的可见性——那是另一层设计，不该被"把清单填满"的冲动推着走。
+
+## 37. 卡 25：一整个文件夹，但要用户一个个交
+
+### 37.1 为什么这一张最难
+
+前四扇门（notify / clipboard / picked read / picked write）都是"一次一件事"：一次通知、一次剪贴板写入、一个用户点名的文件。到了文件夹，"一次"就不成立了——包要列目录、要往下走、要反复读。而**只要包能说出一条路径，平台就开始为路径的每一种解释负责**：`..` 算不算？绝对路径算不算？相对路径里藏个软链接算不算？这一张卡的大部分力气花在这三个问号上。
+
+### 37.2 四条锁
+
+1. **权限只是"可以问"，用户交文件夹才叫"可以读"。** `files:read:common` 进 `KNOWN_PERMISSIONS`（现 10 项）、`Medium`、L3。但**允许了权限=什么都读不到**：还得在设置里把具体的文件夹一个个加进来（`extension_folders` 表，一行一个，最多 8 个）。这一条是这一卡的核心——权限回答"能不能问"，行回答"能读哪"。
+2. **存的是真实路径，判的是前缀。** 加进来时 `canonicalize` 后存；每次请求都把它解出来再 `canonicalize`，并要求结果仍以这个根开头。`..`、绝对路径、指向外面的软链接，三种都在这一步被同一条规则挡住——比字符串比较可靠，也比黑名单干净。
+3. **包只知道代号。** 行 id 映射成 `d1`、`d2`…；同一串代号换个包什么都不指（测试 `a_package_cannot_borrow_another_packages_folder`）。
+4. **列与读都有界。** 一层最多 500 条、不列隐藏项、不列软链接；读只读纯文本 ≤1 MiB，和"你选的文件"共用每分钟 30 次 / 8 MiB 的额度——**阅读额度不因为来源不同而翻倍**。
+
+### 37.3 顺手改了文件夹的生命周期（想清楚才改的）
+
+句柄（卡 23）是"关掉就没"，因为它们是运行时状态。文件夹行是**用户的决定**，所以：**关掉扩展不清空**，只有**卸载**才删（`uninstall` 里 `folders::forget`）。关掉再打开，用户不用重新交一遍；但关着的时候照样读不到——`services_for` 与 `check_read_door` 都看开关。
+
+### 37.4 落地的位置
+
+- `db/mod.rs`：迁移 `015_extension_folders`（`id / plugin_id / folder / mode / added_at`，`UNIQUE(plugin_id, folder, mode)`）。
+- `ext/folders.rs`（新文件，约 430 行）：`list` / `add` / `remove` / `list_dir` / `read_file`，以及 `resolve_inside()` 这个唯一的路由判定点。
+- `commands/ext.rs`：`ext_folder_list` / `ext_folder_add`（原生目录选择器）/ `ext_folder_remove` / `ext_dir_list` / `ext_dir_read`。
+- 前端：`api.extFolder*` + `FolderGrants.tsx`（只在权限为 `allow` 时出现在扩展卡片里：列表 + 「添加文件夹…」+「收回」）；`ExtensionFrame` 的 `cc:dir.*`。
+- 桥接：`docs/BRIDGE.md` §4.12、上限表、权限表。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.folder`（代号输入框 + 列出 + 点开读），`--validate-extension` 退出码 0。
+
+### 37.5 这一段的验证
+
+- `cargo test`：**246 passed / 0 failed**，**0 警告**（卡 25 新增 7 条：权限不等于行、围栏挡住 `..`/绝对路径/穿越、软链接出不去、收回即失效、跨包借不到、8 个与 500 条的上限、开关与授权先于一切）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+- `main --validate-extension examples/cc.sample.folder` → 退出码 0
+
+**这轮又踩了一次同一个坑**：云主机的根文件系统第二次被重置，`-lgdk-3` 之类又消失了，重装系统库后缓存仍然有效。这条已经不算"意外"，而是这台机器的特性——**编译前先 `pkg-config --modversion webkit2gtk-4.1`**，比读一整屏链接错误便宜。
+
+**没验的**：原生目录选择器真的弹出来、以及"用户在设置里交了一个文件夹之后样例包真的列出内容"——都要在有桌面的机器上点一遍。这一条现在有三处欠账（通知、两个对话框、目录选择器），该在回本地机那一次一起还。
+
+### 37.6 门开到这里的样子
+
+10 项可声明、11 项仍只在阶梯表里。剩下的是两类：**"任何地方"**（`files:*:any`、`clipboard:read`）和**"消息的细分"**（`read:messages:*`、`send:messages:*`）。前者的问题是"没有边界可画"，后者的问题是"要先有按会话的可见性规则"。两张都不是靠再加几行限额能答的，所以停在这里是对的：**平台的可信度不取决于清单有多长，而取决于已开的每一扇门都能说清边界在哪。**

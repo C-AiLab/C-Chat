@@ -208,7 +208,8 @@
       "notify": "A desktop notice",
       "clipboardWrite": "Rewrites your clipboard",
       "filesReadPicked": "Reads a file you pick",
-      "filesWritePicked": "Writes a file you name"
+      "filesWritePicked": "Writes a file you name",
+      "filesReadCommon": "Reads folders you hand over"
     },
     "layer": {
       "l1": "L1 · itself",
@@ -236,6 +237,11 @@
     "perm_allow": "Allow",
     "perm_ask": "Unresolved",
     "perm_deny": "Deny",
+    "foldersTitle": "Folders it may read",
+    "foldersAdd": "Add a folder…",
+    "foldersEmpty": "None yet. Allowing the permission above is not enough — hand folders over here, one by one.",
+    "foldersRemove": "Take back",
+    "foldersHint": "Reads only inside folders you picked, at most 8; the extension sees aliases like d1, d2, never paths.",
     "canvas": "Canvas",
     "noChatTarget": "No conversation is open here — put this view in a chat canvas first",
     "permDesc": {
@@ -247,7 +253,8 @@
       "notify": "May raise one system notification; the title is always its own name, rate limited",
       "clipboardWrite": "May put text on the system clipboard, where every other program can read it; the host tells you each time and takes it back after 60 seconds",
       "filesReadPicked": "Reads pure text from one file you pick in the system dialog (at most 1 MB per read); it never learns the path",
-      "filesWritePicked": "Writes pure text (at most 2 MB) to the one destination you choose in a save dialog; the system asks before anything is replaced"
+      "filesWritePicked": "Writes pure text (at most 2 MB) to the one destination you choose in a save dialog; the system asks before anything is replaced",
+      "filesReadCommon": "Reads only inside the folders you hand over here (at most 8), pure text only, at most 1 MB per read"
     }
   },
   "files": {

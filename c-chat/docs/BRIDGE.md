@@ -244,6 +244,24 @@ parent.postMessage(
 
 这也是**加法**，`bridge` 仍然是 `1`。
 
+### 4.12 文件夹：`cc:dir.list` / `cc:dir.read`
+
+```js
+parent.postMessage({ type: 'cc:dir.list', rid: 6, folder: 'd1', path: '' }, '*');
+// → { type: 'cc:dir.result', rid: 6, ok: true, entries: [{ name: 'a.txt', dir: false, size: 12 }, …] }
+
+parent.postMessage({ type: 'cc:dir.read', rid: 7, folder: 'd1', path: 'sub/a.txt' }, '*');
+// → { type: 'cc:dir.result', rid: 7, ok: true, name: 'a.txt', size: 12, text: '…' }
+```
+
+- **`folder` 是代号，不是路径。** 用户把哪个文件夹交给这个包，它就有哪个代号（`d1`、`d2`…，按提交的先后）。代号只在这一个包里有意义；换一个包，同样的 `d1` 什么都不指。
+- **`path` 是相对那个文件夹的路径**，用 `/` 分隔，`''` 表示根本身。有没有爬出去由宿主判：`..`、绝对路径、指向外面的软链接，三种都会被 `canonicalize` 抓到，然后回 `that path is outside the folder`。
+- **列目录不列隐藏项、不列软链接**，一层最多 **500 条**，文件夹排前面。
+- **读文件**：只读纯文本、≤ **1 MiB**，和"你选的文件"共用同一份额度（**30 次/分钟**、**8 MiB/分钟**）。
+- 用户收回文件夹的那一刻，这个代号就作废（`unknown folder …`）。
+
+加法，`bridge` 仍然是 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -257,7 +275,7 @@ parent.postMessage(
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify / clipboard / files
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files
 
   // 容器上下文，视容器而定：
   container: 'canvas',
@@ -270,7 +288,7 @@ parent.postMessage(
 
 ### 5.2 四种应答
 
-`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result`、`cc:clipboard.result`、`cc:file.result` 同一个形状：
+`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result`、`cc:clipboard.result`、`cc:file.result`、`cc:dir.result` 同一个形状：
 
 ```js
 { type: 'cc:net.result', rid: 2, ok: false, error: 'rate limit: 60 requests per minute' }
@@ -306,6 +324,7 @@ parent.postMessage(
 | 剪贴板 | 8000 字 · 1 秒间隔 · 10 次/分 · 60 秒后收回 |
 | 文件读 | 16 个 handle/包 · 1 MiB/次读取 · 30 次/分 · 8 MiB/分 · 选时上限 64 MiB |
 | 文件写 | 2 MiB/次 · 10 次/分 · 只写用户当场指定的那一个文件 |
+| 文件夹 | 8 个/包 · 一层 500 条 · 相对路径且必须留在文件夹里 · 读取额度与文件读共用 |
 | 日志 | 500 字/行 · 120 行/包 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
@@ -321,6 +340,7 @@ parent.postMessage(
 | `clipboard:write` | `services` 里有 `clipboard` | `cc:clipboard.set` 被拒，剪贴板一个字节都不动 |
 | `files:read:picked` | `services` 里有 `files` | 连文件对话框都不弹，`cc:file.*` 一律被拒 |
 | `files:write:picked` | 同上 | `cc:file.save` 被拒，一个字节都不落盘 |
+| `files:read:common` | `services` 里有 `files`，且用户交过文件夹 | `cc:dir.*` 被拒；允许了但没交文件夹，同样什么都读不到 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 
