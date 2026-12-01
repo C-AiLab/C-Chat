@@ -213,6 +213,23 @@ pub async fn ext_chat_send(
 
 /// Card 21: one desktop notice. The title is the host's, the budget is the
 /// host's, and the ledger keeps the length rather than the text.
+/// Card 22: put text on the system clipboard, and take it back after a minute
+/// unless something else replaced it. Returns the character count so the UI can
+/// say what happened — a clipboard write is never silent.
+#[tauri::command]
+pub fn ext_clipboard_write(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    text: String,
+) -> Result<usize, String> {
+    let state = mgr.current();
+    let mut board = crate::ext::clipboard::System;
+    let placed = crate::ext::clipboard::write(&state.db, &id, &mut board, &text)?;
+    let chars = placed.text.chars().count();
+    crate::ext::clipboard::schedule_take_back(placed);
+    Ok(chars)
+}
+
 #[tauri::command]
 pub fn ext_notify(
     mgr: State<'_, Arc<AccountManager>>,

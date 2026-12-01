@@ -675,6 +675,10 @@ export const api = {
   /** Card 21: one desktop notice. The title is always the package's own name —
    *  a view supplies text only, so a notice cannot pose as a person or as the app. */
   extNotify: (id: string, text: string) => invoke<void>('ext_notify', { id, text }),
+  /** Card 22: put text on the system clipboard. Returns the character count;
+   *  the host takes the text back after a minute unless something replaced it. */
+  extClipboardWrite: (id: string, text: string) =>
+    invoke<number>('ext_clipboard_write', { id, text }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

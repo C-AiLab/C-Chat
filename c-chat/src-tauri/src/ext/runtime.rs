@@ -101,6 +101,8 @@ pub fn forget_all() {
     super::chat::forget_all();
     // So do notice budgets (card 21).
     super::notify::forget_all();
+    // And clipboard budgets (card 22).
+    super::clipboard::forget_all();
 }
 
 // ---------------------------------------------------------------------------

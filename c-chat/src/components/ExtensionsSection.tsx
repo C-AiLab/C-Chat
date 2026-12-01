@@ -53,6 +53,8 @@ const PERM_KEY: Record<string, string> = {
   'send:messages': 'sendMessages',
   'access:network': 'accessNetwork',
   http: 'http',
+  notify: 'notify',
+  'clipboard:write': 'clipboardWrite',
 };
 
 function permKey(name: string): string {

@@ -198,13 +198,15 @@
     "reloadView": "重新加载",
     "permDefault": "默认",
     "permDescGeneric": "“{{name}}”这个权限还没有说明",
+    "clipboardWritten": "扩展改写了剪贴板（{{n}} 字），60 秒后自动恢复",
     "permName": {
       "storage": "存自己的数据",
       "readMessages": "读新消息",
       "sendMessages": "替你发消息",
       "accessNetwork": "走好友网络",
       "http": "访问指定网站",
-      "notify": "弹一条系统通知"
+      "notify": "弹一条系统通知",
+      "clipboardWrite": "改你的剪贴板"
     },
     "layer": {
       "l1": "L1 只碰自己",
@@ -240,7 +242,8 @@
       "accessNetwork": "只能走你的好友关系收发实时小包，不能自己连外网",
       "sendMessages": "能替你发消息，每条都带扩展名，限频限长",
       "http": "只能访问下面列出的这几个网站，每次请求都记账，网址里的问号后面不记",
-      "notify": "能在系统托盘弹一条通知，标题永远是它自己的名字，限频"
+      "notify": "能在系统托盘弹一条通知，标题永远是它自己的名字，限频",
+      "clipboardWrite": "能往系统剪贴板里写一段文字，别的程序都能读到；宿主每次都会告诉你，60 秒后自动收回"
     }
   },
   "files": {

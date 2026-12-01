@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>抄一段</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      textarea {
+        width: 100%; min-height: 96px; resize: vertical; box-sizing: border-box;
+        font: inherit; padding: 8px; border-radius: 8px;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button {
+        font: inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button:disabled { opacity: .5; cursor: default; }
+      .note { font-size: 11px; opacity: .65; }
+      .err { color: #c0392b; font-size: 11px; min-height: 14px; }
+      .ok { color: #1f8b4c; font-size: 11px; min-height: 14px; }
+    </style>
+  </head>
+  <body>
+    <textarea id="text" maxlength="8000">https://example.com</textarea>
+    <button id="go">放进剪贴板</button>
+    <div class="err" id="err"></div>
+    <div class="ok" id="ok"></div>
+    <div class="note">
+      宿主会在应用里告诉你「抄一段」改了剪贴板，并在 60 秒后自动恢复；
+      中间你自己复制了别的东西，它就不动了。
+    </div>
+
+    <script>
+      var rid = 0;
+      var pending = {};
+      var canWrite = false;
+      var err = document.getElementById('err');
+      var ok = document.getElementById('ok');
+
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!d || typeof d.type !== 'string') return;
+        if (d.type === 'cc:init') {
+          canWrite = (d.services || []).indexOf('clipboard') >= 0;
+          document.getElementById('go').disabled = !canWrite;
+          if (!canWrite) {
+            err.textContent = '宿主没有打开剪贴板权限（设置 → 扩展 → 允许「改你的剪贴板」）。';
+          }
+        } else if (d.type === 'cc:clipboard.result') {
+          var done = pending[d.rid];
+          if (done) { done(d); delete pending[d.rid]; }
+        }
+      });
+
+      document.getElementById('go').addEventListener('click', function () {
+        var text = document.getElementById('text').value;
+        if (!text.trim()) { err.textContent = '先写点要复制的内容。'; return; }
+        err.textContent = '';
+        ok.textContent = '';
+        var id = ++rid;
+        pending[id] = function (r) {
+          if (r.ok) ok.textContent = r.chars + ' 字已放进剪贴板，60 秒后收回';
+          else err.textContent = String(r.error || '被拒绝了');
+        };
+        parent.postMessage({ type: 'cc:clipboard.set', rid: id, text: text }, '*');
+      });
+
+      parent.postMessage({ type: 'cc:ready' }, '*');
+    </script>
+  </body>
+</html>

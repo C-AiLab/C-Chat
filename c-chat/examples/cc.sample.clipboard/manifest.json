@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.clipboard",
+  "name": "抄一段",
+  "version": "1.0.0",
+  "description": "卡 22 的最小样例：把一段文字放进系统剪贴板，60 秒后宿主自动收回。没有 wasm、没有构建步骤。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "抄一段",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "写一段要复制的文字，点一下放进剪贴板"
+    }
+  ],
+  "permissions": ["clipboard:write"]
+}

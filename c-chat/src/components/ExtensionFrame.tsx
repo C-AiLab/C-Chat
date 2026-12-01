@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
 import { api } from '../lib/api';
+import { useAppStore } from '../stores/appStore';
 
 export interface ExtensionViewProps {
   extensionId: string;
@@ -229,6 +230,28 @@ export default function ExtensionFrame({
       }
     };
 
+    // Card 22: the system clipboard. Never silent — a successful write raises a
+    // toast in the app, because the text is now readable by every other program.
+    const handleClipboard = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyBoard = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:clipboard.result', rid, ...body },
+          '*',
+        );
+      };
+      const text = typeof data.text === 'string' ? data.text : '';
+      try {
+        if (data.type === 'cc:clipboard.set') {
+          const chars = await api.extClipboardWrite(extensionId, text);
+          useAppStore.getState().showToast(t('extensions.clipboardWritten', { n: chars }), 'ok');
+          replyBoard({ ok: true, chars });
+        }
+      } catch (e) {
+        replyBoard({ ok: false, error: String(e) });
+      }
+    };
+
     // Card 21: one desktop notice. Text only — the title is the host's, so the
     // notice can never be dressed up as a message from a person or from C-Chat.
     const handleNotify = async (data: Record<string, unknown>) => {
@@ -294,6 +317,8 @@ export default function ExtensionFrame({
         void handleHttp(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
         void handleChat(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:clipboard.')) {
+        void handleClipboard(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:notify.')) {
         void handleNotify(data);
       } else if (data.type === 'cc:log') {

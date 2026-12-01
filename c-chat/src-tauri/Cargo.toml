@@ -9,6 +9,9 @@ name = "main"
 path = "src/main.rs"
 
 [dependencies]
+# Card 22: clipboard:write. arboard is pure-Rust on X11 and Windows, so an
+# extension door does not add a system library to the build.
+arboard = "3"
 tauri = { version = "2", features = ["custom-protocol", "tray-icon", "test"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"

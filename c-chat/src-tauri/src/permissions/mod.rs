@@ -72,6 +72,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 21: one desktop notice. L1 because a notice carries no payload back
     // and writes nothing to disk; still a door, still the user's switch.
     "notify",
+    // Card 22: the system clipboard. L2 — the text spills into every other
+    // program, which is a bigger radius than a notice that is read and gone.
+    "clipboard:write",
     // Card 18: outbound HTTP, host by host. The door exists now, so the name
     // becomes declarable — a manifest may not ask for a permission no code backs.
     "http",
@@ -83,6 +86,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
     match perm {
         "storage" => RiskLevel::Low,
         "notify" => RiskLevel::Low,
+        "clipboard:write" => RiskLevel::Medium,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -170,7 +174,6 @@ pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
     // L2 — what the user pointed at.
     ("files:read:picked", Layer::L2),
     ("files:write:picked", Layer::L2),
-    ("clipboard:write", Layer::L2),
     // L3 — a whole category.
     ("files:read:common", Layer::L3),
     ("files:write:common", Layer::L3),
@@ -178,6 +181,9 @@ pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
     ("read:messages:text", Layer::L3),
     ("read:messages:media", Layer::L3),
     ("read:messages:custom", Layer::L3),
+    // Writing is L3 while reading stays L4: putting text there is a nudge the
+    // host can take back, reading what the user copied is surveillance.
+    ("clipboard:write", Layer::L3),
     // L4 — anywhere, or outwards.
     ("files:read:any", Layer::L4),
     ("files:write:any", Layer::L4),
@@ -291,7 +297,10 @@ mod tests {
         // Card 21: `notify` joined it when the notice door opened.
         assert!(KNOWN_PERMISSIONS.contains(&"notify"));
         assert_eq!(risk_of("notify"), RiskLevel::Low);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 6);
+        // Card 22: `clipboard:write` joined it when the clipboard door opened.
+        assert!(KNOWN_PERMISSIONS.contains(&"clipboard:write"));
+        assert_eq!(risk_of("clipboard:write"), RiskLevel::Medium);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 7);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -396,7 +405,7 @@ mod tests {
             // `notify` left this list in card 21: ext::notify now raises one.
             "files:read:picked",
             "files:write:picked",
-            "clipboard:write",
+            // `clipboard:write` left it in card 22.
             "files:read:common",
             "files:write:common",
             "read:messages:text",

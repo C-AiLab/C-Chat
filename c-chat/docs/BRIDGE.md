@@ -182,6 +182,25 @@ parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*
 
 这条消息是**加法**，`bridge` 仍然是 `1`。
 
+### 4.9 剪贴板：`cc:clipboard.set`
+
+```js
+parent.postMessage({ type: 'cc:clipboard.set', rid: 2, text: '抄这段：abcdef' }, '*');
+```
+
+应答（`cc:clipboard.result`）：`{ ok: true, chars: 14 }` / `{ ok: false, error }`。
+
+剪贴板是这个平台上唯一"写出去的东西立刻被**所有别的程序**读到"的地方，所以这一条比通知严得多：
+
+- **只写不读。** 没有 `cc:clipboard.get`，`clipboard:read` 仍是 L4、仍关着。包永远不知道剪贴板里原来是什么。
+- **每次都会告诉用户。** 写成功时宿主在应用里弹一条提示：「扩展改写了剪贴板（N 字），60 秒后自动恢复」。不静默改写，是不让"复制地址、粘贴成另一个地址"这种把戏有藏身之处。
+- **会自己收回。** 60 秒后宿主再看一眼剪贴板：**只有内容仍然完全等于它写进去的那段**，才把原来的内容放回去。中间有人（用户、别的包、别的程序）写过任何东西，就不动——剪贴板不是包的。
+- ≤ **8000 字**（是粘贴，不是传文件）；控制字符被丢掉，换行和制表符保留；首尾空白被裁掉。
+- ≤ **1 秒一条**、≤ **10 条/分钟**。
+- 宿主记账只记**字数**，**不记正文**：写进剪贴板的话，别的程序能读，宿主自己没必要再存一份。
+
+这条消息也是**加法**，`bridge` 仍然是 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -195,7 +214,7 @@ parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：storage / realtime / chat / http / notify / clipboard
 
   // 容器上下文，视容器而定：
   container: 'canvas',
@@ -208,7 +227,7 @@ parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*
 
 ### 5.2 四种应答
 
-`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result` 同一个形状：
+`cc:storage.result`、`cc:net.result`、`cc:http.result`、`cc:chat.result`、`cc:notify.result`、`cc:clipboard.result` 同一个形状：
 
 ```js
 { type: 'cc:net.result', rid: 2, ok: false, error: 'rate limit: 60 requests per minute' }
@@ -241,6 +260,7 @@ parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*
 | 出口 | 8 host · 2048 字符 URL · 16 头 · 256 KiB 请求体 · 1 MiB 响应 · 10 s · 60 次/分 · 16 MiB/分 |
 | 聊天 | 500 字 · 20 条/分 |
 | 通知 | 200 字 · 3 秒间隔 · 5 条/分 |
+| 剪贴板 | 8000 字 · 1 秒间隔 · 10 次/分 · 60 秒后收回 |
 | 日志 | 500 字/行 · 120 行/包 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
@@ -253,6 +273,7 @@ parent.postMessage({ type: 'cc:notify', rid: 1, text: '榜单已经更新' }, '*
 | `send:messages` | `chat` | `cc:chat.send` 被拒 |
 | `http` + `http.hosts` | `http` | 连接都不开 |
 | `notify` | `services` 里有 `notify` | `cc:notify` 被拒，系统一条通知都不会弹 |
+| `clipboard:write` | `services` 里有 `clipboard` | `cc:clipboard.set` 被拒，剪贴板一个字节都不动 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 

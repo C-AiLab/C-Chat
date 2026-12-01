@@ -198,13 +198,15 @@
     "reloadView": "Reload",
     "permDefault": "default",
     "permDescGeneric": "No description for “{{name}}” yet",
+    "clipboardWritten": "The extension rewrote your clipboard ({{n}} chars); it reverts in 60 seconds",
     "permName": {
       "storage": "Its own storage",
       "readMessages": "New messages",
       "sendMessages": "Speaks as you",
       "accessNetwork": "Friend network",
       "http": "Named websites",
-      "notify": "A desktop notice"
+      "notify": "A desktop notice",
+      "clipboardWrite": "Rewrites your clipboard"
     },
     "layer": {
       "l1": "L1 · itself",
@@ -240,7 +242,8 @@
       "accessNetwork": "Small live packets through your friend list only, never the open internet",
       "sendMessages": "Sends messages for you, each tagged with its name, rate limited",
       "http": "Reaches only the hosts listed here, every request audited, the query string never logged",
-      "notify": "May raise one system notification; the title is always its own name, rate limited"
+      "notify": "May raise one system notification; the title is always its own name, rate limited",
+      "clipboardWrite": "May put text on the system clipboard, where every other program can read it; the host tells you each time and takes it back after 60 seconds"
     }
   },
   "files": {

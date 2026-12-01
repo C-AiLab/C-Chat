@@ -633,11 +633,11 @@ c-chat --validate-extension <包目录>
 | 档 | 一句话 | 默认 | 里面有什么（已定义） |
 |---|---|---|---|
 | L1 | 只碰自己 | allow | `storage`（128 KB 自有抽屉）· `notify`（只往外弹一条提示） |
-| L2 | 只碰你点名的 | ask | `files:read:picked` · `files:write:picked` · `clipboard:write` |
-| L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
+| L2 | 只碰你点名的 | ask | `files:read:picked` · `files:write:picked` |
+| L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 20 项，已活 4 项**：`storage`(L1)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)。其余 16 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 7 项**：`storage`(L1)、`notify`(L1)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 14 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1335,3 +1335,51 @@ error[E0583]: file not found for module `net`
 **没有验的**：通知真的弹出来。云主机没有桌面会话，`show()` 只会在有桌面的机器上才有意义——这条留给真机。
 
 踩到的一个坑也记下来：`generate_context!()` 要求 `../dist` 存在，云主机上没有前端产物时它会以 `proc macro panicked` 的形式报错，看起来像代码错。先 `npm run build` 再 `cargo test`。
+
+## 34. 卡 22：第二扇门 —— `clipboard:write`
+
+### 34.1 为什么它比 `notify` 危险得多
+
+通知是"看一眼就没了"的东西：不写盘、不读回、别的程序也查不到。剪贴板正相反——**写进去的东西会一直躺在那儿，直到有人粘贴**，而且这台上任何程序都能读。最经典的坏事不是"多了一段字"，而是**静默换词**：用户复制一个收款地址，剪贴板里悄悄变成另一个；用户以为复制的是自己刚写的那行命令，粘进终端跑起来的是别人的。
+
+所以这一扇门的重点不在"要不要允许"，而在**"允许之后怎么让它不能悄悄干坏事"**。
+
+### 34.2 五条锁
+
+1. **权限 + 开关，两样都要。** `clipboard:write` 进 `KNOWN_PERMISSIONS`（现 7 项），风险 `Medium`，梯子在 **L3**（"你的一整类"，默认 `ask`）。
+2. **不是 L2，也不是 L1。** 这一条改过一次，原因是测试撞出来的：梯子守卫要求 `Medium` 只能落在 L3。想清楚之后这次"被测试逼着改"是对的——L2 是"你**点名**的那一个文件"，而剪贴板是"你**碰巧复制过的任何东西**"，是一整类，不是一个点。顺带留下一个刻意的不对称：**写**在 L3，**读**（`clipboard:read`）仍在 L4 且仍然关着——写是能被收回的一推，读是把用户复制过的东西看一遍，那是监视。
+3. **每次都被看见。** 写成功时宿主在应用里弹一条提示：「扩展改写了剪贴板（N 字），60 秒后自动恢复」。静默换词之所以可怕，靠的就是没人知道它换过。
+4. **60 秒自己收回，而且只收回自己的。** 到点后宿主再看一眼剪贴板：**只有内容仍然完全等于它写进去的那段**，才把原来的内容放回去；中间任何人（用户、别的包、别的程序）写过什么，就一概不动。再加一个全局版本号 `generation`，后写的覆盖先写的收回任务——两次写入不会互相踩。
+5. **账本记字数，不记正文。** 审计行是 `"10 chars, taken back in 60s unless changed"`。写进剪贴板的话，别的程序能读，宿主自己没必要再存一份。
+
+限额：**8000 字**（是粘贴，不是传文件）、**1 秒一条**、**10 次/分钟**；控制字符丢掉，换行和制表符保留，首尾空白裁掉。顺手关掉的还有"读"：没有 `cc:clipboard.get`，包永远不知道剪贴板里原来是什么。
+
+### 34.3 落地的位置
+
+- `src-tauri/src/ext/clipboard.rs`（新文件，约 380 行）：`Board` trait（`get`/`set`/`clear`）+ `System` 实现（`arboard`）+ `clean_text()` + `take_slot()` + `write()` + `should_take_back()` + `schedule_take_back()`。拆 trait 是为了**规则能在没有桌面会话的机器上测**，也为了测试不去碰跑测试那台机器的真剪贴板。
+- `Cargo.toml`：`arboard = "3"`。纯 Rust，Linux 侧走 X11，不给构建再加一个系统库。
+- `permissions/mod.rs`：`KNOWN` 加 `clipboard:write`、`risk_of → Medium`、`DEFINED` 里从 L2 挪到 L3；守卫测试长度 6 → 7。
+- `ext/mod.rs`：`pub mod clipboard`；`services_for` 在授权允许时给出 `clipboard`；停用/卸载都调 `clipboard::forget`。`ext/runtime.rs` 的 `forget_all` 也带上它。
+- `commands/ext.rs` + `main.rs`：`ext_clipboard_write` 返回字数（让前端能说"改了 N 字"），注册进 `generate_handler!`。
+- 前端：`api.extClipboardWrite`、`ExtensionFrame` 的 `cc:clipboard.set` → `cc:clipboard.result`，成功后用全局 `showToast` 告诉用户；文案 `permName.clipboardWrite` =「改你的剪贴板」、`permDesc.clipboardWrite`、`extensions.clipboardWritten`。
+- 桥接契约：`docs/BRIDGE.md` §4.9、上限表、权限表、`services` 列表。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.clipboard`（一个文本框 + 一个按钮 + 没授权时的降级提示），`main --validate-extension examples/cc.sample.clipboard` 退出码 0。
+
+### 34.4 已知边界
+
+- **看不见"谁在什么时候粘贴"。** 收回只是把旧内容放回去，包收不到任何回调，也拿不到用户是否粘贴过。
+- **收回是"尽力而为"。** 平台剪贴板可能在宿主读它之前就已经被别的程序改过（比如剪贴板管理器）；那种情况下按设计**不收回**，宁可留一段包写的字，也不去覆盖别人的东西。
+- **无桌面会话时写入直接失败。** 云主机上 `arboard` 拿不到 X11/Wayland，`cc:clipboard.set` 会回 `ok:false` 并带上系统的理由；规则部分不依赖它，所以测试照跑。
+- **还没有"图片剪贴板"。** 只有文本。
+
+### 34.5 这一段的验证
+
+- `cargo test`：**228 passed / 0 failed**，**0 警告**（卡 22 新增 6 条：清洗、间隔、分钟上限、收回判据、替换/还原、以及一条真的走数据库的门禁测试）
+- `npx tsc --noEmit`：零错误
+- `npm run build`：通过（`index-eXaaSgfq.js` 425.98 kB）
+- `main --validate-extension examples/cc.sample.clipboard` → 退出码 0，`[ok] permissions: clipboard:write`
+
+**踩到的两个坑，都值得记**：
+
+1. 云主机的**根文件系统被重置过一次**（`/home/user` 还在，`/usr` 回到了基础镜像）：链接时突然报 `unable to find library -lgdk-3 / -lwebkit2gtk-4.1`，看起来像代码坏了，其实是开发版系统库没了。把同一串 `apt-get install` 再装一遍即恢复，`/home/user/cc-target` 的缓存仍然有效，只重链不重编。
+2. 门禁测试第一版写错了顺序：**启用**要求每个声明过的权限都已被回答（`allow` 或 `deny`），默认的 `ask` 不算回答，所以"先启用、再授权"会被 `answer these permission questions first` 挡下。正确顺序是**先答 `deny`、再启用、验拒绝、再改 `allow`、验写入**。这条规则本身是对的——没有运行时弹窗时，一个 `ask` 就是个谎。

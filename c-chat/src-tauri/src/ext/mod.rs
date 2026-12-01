@@ -34,6 +34,8 @@ pub mod net;
 pub mod check;
 /// One desktop notice, no payload back (card 21).
 pub mod notify;
+/// The system clipboard, taken back after a minute (card 22).
+pub mod clipboard;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -628,6 +630,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "notify").as_deref() == Some("allow") {
         out.push("notify".to_string());
     }
+    // Card 22: the clipboard door.
+    if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow") {
+        out.push("clipboard".to_string());
+    }
     // Card 18: the proxy is a service only when the package declared hosts *and*
     // the user let it out. A view that sees no `http` here should render a
     // degraded panel, not a "request failed" banner.
@@ -796,6 +802,8 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
         net::forget(id);
         // And the notice budget (card 21).
         notify::forget(id);
+        // And the clipboard budget (card 22).
+        clipboard::forget(id);
     }
     runtime::refresh(db, root);
     Ok(())
@@ -876,6 +884,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     dev::forget(id);
     net::forget(id);
     notify::forget(id);
+    clipboard::forget(id);
 
     // Then the rows. Grants and the storage drawer are the two things the user
     // would be surprised to find still there after "删掉".
