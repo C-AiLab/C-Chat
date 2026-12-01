@@ -246,6 +246,12 @@ export default function ExtensionFrame({
           const picked = await api.extFilePick(extensionId, purpose);
           if (!picked) replyBoard({ ok: false, cancelled: true, error: 'the user cancelled' });
           else replyBoard({ ok: true, ...picked });
+        } else if (data.type === 'cc:file.save') {
+          const text = typeof data.text === 'string' ? data.text : '';
+          const suggested = typeof data.suggestedName === 'string' ? data.suggestedName : undefined;
+          const saved = await api.extFileSave(extensionId, text, suggested);
+          if (!saved) replyBoard({ ok: false, cancelled: true, error: 'the user cancelled' });
+          else replyBoard({ ok: true, ...saved });
         } else if (data.type === 'cc:file.read') {
           const handle = typeof data.handle === 'string' ? data.handle : '';
           const out = await api.extFileRead(extensionId, handle);

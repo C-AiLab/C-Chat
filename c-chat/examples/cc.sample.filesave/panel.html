@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>存一张便签</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        margin: 0; padding: 14px;
+        font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: transparent;
+        display: flex; flex-direction: column; gap: 10px;
+      }
+      textarea {
+        width: 100%; min-height: 120px; resize: vertical; box-sizing: border-box;
+        font: inherit; padding: 8px; border-radius: 8px;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+      }
+      button {
+        font: inherit; padding: 7px 12px; border-radius: 8px; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.35); background: transparent; color: inherit;
+        align-self: flex-start;
+      }
+      button:disabled { opacity: .5; cursor: default; }
+      .ok { color: #1f8b4c; font-size: 11px; min-height: 14px; }
+      .err { color: #c0392b; font-size: 11px; min-height: 14px; }
+      .note { font-size: 11px; opacity: .65; }
+    </style>
+  </head>
+  <body>
+    <textarea id="text">今天要记住的三件事：
+1. 
+2. 
+3. </textarea>
+    <button id="go">另存为…</button>
+    <div class="err" id="err"></div>
+    <div class="ok" id="ok"></div>
+    <div class="note">
+      位置由你在系统对话框里选；同名文件存在时，系统会先问你要不要覆盖。
+      每次最多 2 MB，一分钟最多 10 次。
+    </div>
+
+    <script>
+      var rid = 0;
+      var pending = {};
+      var canWrite = false;
+      var err = document.getElementById('err');
+      var ok = document.getElementById('ok');
+
+      window.addEventListener('message', function (ev) {
+        var d = ev.data;
+        if (!d || typeof d.type !== 'string') return;
+        if (d.type === 'cc:init') {
+          canWrite = (d.services || []).indexOf('files') >= 0;
+          document.getElementById('go').disabled = !canWrite;
+          if (!canWrite) {
+            err.textContent = '宿主没有打开这个权限（设置 → 扩展 → 允许「往你选的位置写文件」）。';
+          }
+        } else if (d.type === 'cc:file.result') {
+          var done = pending[d.rid];
+          if (done) { done(d); delete pending[d.rid]; }
+        }
+      });
+
+      document.getElementById('go').addEventListener('click', function () {
+        err.textContent = '';
+        ok.textContent = '';
+        var id = ++rid;
+        pending[id] = function (r) {
+          if (r.ok) ok.textContent = '已写入 ' + r.name + '（' + r.size + ' 字节）';
+          else if (!r.cancelled) err.textContent = String(r.error || '写入失败');
+        };
+        parent.postMessage({
+          type: 'cc:file.save',
+          rid: id,
+          text: document.getElementById('text').value,
+          suggestedName: '便签.txt'
+        }, '*');
+      });
+
+      parent.postMessage({ type: 'cc:ready' }, '*');
+    </script>
+  </body>
+</html>

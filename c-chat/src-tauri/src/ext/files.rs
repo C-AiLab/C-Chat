@@ -1,4 +1,4 @@
-//! Card 23: the files door, first half — `files:read:picked`.
+//! Cards 23 and 24: the files door — `files:read:picked` and `files:write:picked`.
 //!
 //! "A folder on disk" is the largest thing a package can reach for, so the v2
 //! design never hands one over. What a package gets here is a **handle**: the
@@ -17,6 +17,13 @@
 //!
 //! Text only, ≤ 1 MiB per read. A package that wants images and archives can
 //! ask for that door later; it will need its own card and its own limits.
+//!
+//! Card 24 adds the other direction: `files:write:picked`. The user picks the
+//! **destination** in a save dialog (so the operating system itself asks before
+//! anything is overwritten), the host writes the text, and the package is told
+//! how many bytes landed. Writing is graded exactly like reading here — one
+//! file the user named — but the meters are separate: reading a page and
+//! overwriting a file are different favours to ask for twice.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +44,11 @@ pub const MAX_BYTES_PER_MIN: u64 = 8 * 1024 * 1024;
 /// A picked file's size is checked before the dialog closes, so a 4 GB video
 /// is refused with a sentence instead of a hang.
 pub const MAX_PICK_BYTES: u64 = 64 * 1024 * 1024;
+/// One save writes a page of text, not a database dump.
+pub const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
+/// Saves per minute per package. Lower than reads: a stray save can destroy a
+/// file, a stray read cannot.
+pub const MAX_WRITES_PER_MIN: usize = 10;
 
 #[derive(Debug, Clone)]
 pub struct Picked {
@@ -80,11 +92,13 @@ fn meters() -> MutexGuard<'static, HashMap<String, Meter>> {
 pub fn forget(ext_id: &str) {
     shelves().remove(ext_id);
     meters().remove(ext_id);
+    write_meters().remove(ext_id);
 }
 
 pub fn forget_all() {
     shelves().clear();
     meters().clear();
+    write_meters().clear();
 }
 
 pub fn check_door(db: &Database, ext_id: &str) -> Result<(), String> {
@@ -152,7 +166,7 @@ pub fn pick(db: &Database, ext_id: &str, path: &Path) -> Result<serde_json::Valu
     Ok(body)
 }
 
-fn mint(db: &Database, ext_id: &str, bytes: u64) -> Result<(), String> {
+fn mint_read(ext_id: &str, bytes: u64) -> Result<(), String> {
     let now = Instant::now();
     let mut meters = meters();
     let m = meters_guard(&mut meters, ext_id);
@@ -163,13 +177,37 @@ fn mint(db: &Database, ext_id: &str, bytes: u64) -> Result<(), String> {
     }
     let total: u64 = m.recent.iter().map(|(_, b)| *b).sum();
     if total + bytes > MAX_BYTES_PER_MIN {
-        return Err(format!(
-            "rate limit: {MAX_BYTES_PER_MIN} bytes per minute"
-        ));
+        return Err(format!("rate limit: {MAX_BYTES_PER_MIN} bytes per minute"));
     }
     m.recent.push((now, bytes));
-    let _ = db;
     Ok(())
+}
+
+fn mint_write(ext_id: &str, bytes: u64) -> Result<(), String> {
+    let now = Instant::now();
+    let mut meters = write_meters();
+    let m = write_meters_guard(&mut meters, ext_id);
+    m.recent
+        .retain(|(at, _)| now.duration_since(*at) < Duration::from_secs(60));
+    if m.recent.len() >= MAX_WRITES_PER_MIN {
+        return Err(format!("rate limit: {MAX_WRITES_PER_MIN} saves per minute"));
+    }
+    m.recent.push((now, bytes));
+    Ok(())
+}
+
+fn write_meters() -> MutexGuard<'static, HashMap<String, Meter>> {
+    static M: OnceLock<Mutex<HashMap<String, Meter>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_meters_guard<'a>(
+    meters: &'a mut HashMap<String, Meter>,
+    ext_id: &str,
+) -> &'a mut Meter {
+    meters.entry(ext_id.to_string()).or_insert_with(|| Meter { recent: Vec::new() })
 }
 
 fn meters_guard<'a>(
@@ -203,7 +241,7 @@ pub fn read(db: &Database, ext_id: &str, handle: &str) -> Result<ReadOut, String
             meta.len()
         ));
     }
-    mint(db, ext_id, meta.len())?;
+    mint_read(ext_id, meta.len())?;
 
     let bytes = std::fs::read(&picked.path).map_err(|e| format!("cannot read the file: {e}"))?;
     if bytes.len() as u64 > MAX_READ_BYTES {
@@ -226,6 +264,70 @@ pub fn read(db: &Database, ext_id: &str, handle: &str) -> Result<ReadOut, String
         size: text.len() as u64,
         text,
     })
+}
+
+/// Card 24: the write door. The destination comes from the host's **save**
+/// dialog, so overwriting an existing file is the operating system's question,
+/// not ours — the user has already said yes by the time we get here.
+pub fn check_write_door(db: &Database, ext_id: &str) -> Result<(), String> {
+    if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{ext_id}` is not enabled"));
+    }
+    if ext::grant_of(db, ext_id, "files:write:picked").as_deref() != Some("allow") {
+        return Err("permission `files:write:picked` is not allowed".into());
+    }
+    Ok(())
+}
+
+/// Write `text` to a path the user just chose in a save dialog.
+///
+/// The bytes go to a sibling temp file first and are then renamed over the
+/// destination: a crash mid-write leaves the old file intact rather than a
+/// half-written one. Returns what the view may know — name and size, never the
+/// path.
+pub fn save(db: &Database, ext_id: &str, path: &Path, text: &str) -> Result<serde_json::Value, String> {
+    check_write_door(db, ext_id)?;
+    let bytes = text.as_bytes();
+    if bytes.len() > MAX_WRITE_BYTES {
+        return Err(format!(
+            "too long: {} bytes, limit is {MAX_WRITE_BYTES}",
+            bytes.len()
+        ));
+    }
+    if path.is_dir() {
+        return Err("that is a directory".into());
+    }
+    let meta = std::fs::symlink_metadata(path);
+    if let Ok(m) = &meta {
+        if m.file_type().is_symlink() {
+            // A symlink would redirect the write somewhere the user did not pick.
+            return Err("refusing to write through a symbolic link".into());
+        }
+        if m.permissions().readonly() {
+            return Err("the file is read-only".into());
+        }
+    }
+    mint_write(ext_id, bytes.len() as u64)?;
+
+    let parent = path.parent().ok_or_else(|| "the path has no folder".to_string())?;
+    let name = file_name(path);
+    let tmp = parent.join(format!(".{}.cc-tmp-{}", name, std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write the file: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot replace the file: {e}"));
+    }
+
+    let _ = db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            ext_id,
+            "files:write:picked",
+            format!("{} bytes into `{}`", bytes.len(), name)
+        ],
+    );
+
+    Ok(serde_json::json!({ "name": name, "size": bytes.len() }))
 }
 
 #[cfg(test)]
@@ -268,7 +370,7 @@ mod tests {
             format!(
                 r#"{{"manifest_version":2,"id":"{id}","name":"Reader","version":"1.0.0",
                     "views":[{{"id":"panel","title":"P","container":"sidebar","entry":"panel.html"}}],
-                    "permissions":["files:read:picked"]}}"#
+                    "permissions":["files:read:picked","files:write:picked"]}}"#
             ),
         )
         .unwrap();
@@ -279,6 +381,7 @@ mod tests {
     fn enabled(fx: &Fx) {
         ext::scan_at(&fx.db, &fx.root);
         ext::set_permission(&fx.db, &fx.id, "files:read:picked", "allow").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "files:write:picked", "allow").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
     }
 
@@ -323,8 +426,12 @@ mod tests {
         assert!(err.contains("not enabled"), "{err}");
 
         ext::set_permission(&fx.db, &fx.id, "files:read:picked", "deny").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "files:write:picked", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
         assert!(pick(&fx.db, &fx.id, &p)
+            .unwrap_err()
+            .contains("not allowed"));
+        assert!(save(&fx.db, &fx.id, &p, "x")
             .unwrap_err()
             .contains("not allowed"));
     }
@@ -372,6 +479,67 @@ mod tests {
         let p = doc(&fx.root, "extra.txt", "x");
         let err = pick(&fx.db, &fx.id, &p).unwrap_err();
         assert!(err.starts_with("too many picked files"), "{err}");
+    }
+
+    #[test]
+    fn a_save_lands_and_leaves_no_temp_behind() {
+        let fx = fixture("save");
+        enabled(&fx);
+        let target = fx.root.join("out.txt");
+        let info = save(&fx.db, &fx.id, &target, "写了一行\n").unwrap();
+        assert_eq!(info["name"], "out.txt");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "写了一行\n");
+        // The rename must not leave the scratch file sitting next to it.
+        let leftovers: Vec<_> = std::fs::read_dir(&fx.root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("cc-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file left behind");
+        let detail: String = fx
+            .db
+            .query_row(
+                "SELECT detail FROM plugin_audit WHERE action = 'files:write:picked'",
+                rusqlite::params![],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(detail.ends_with("bytes into `out.txt`"), "{detail}");
+    }
+
+    #[test]
+    fn a_save_can_replace_an_existing_file() {
+        let fx = fixture("replace");
+        enabled(&fx);
+        let target = doc(&fx.root, "old.txt", "old contents");
+        save(&fx.db, &fx.id, &target, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    #[test]
+    fn a_save_refuses_directories_and_overlong_text() {
+        let fx = fixture("savegates");
+        enabled(&fx);
+        assert!(save(&fx.db, &fx.id, &fx.root, "x")
+            .unwrap_err()
+            .contains("directory"));
+        let huge = "a".repeat(MAX_WRITE_BYTES + 1);
+        assert!(save(&fx.db, &fx.id, &fx.root.join("big.txt"), &huge)
+            .unwrap_err()
+            .starts_with("too long"));
+        assert!(!fx.root.join("big.txt").exists(), "an overlong save must write nothing");
+    }
+
+    #[test]
+    fn saves_are_metered_more_tightly_than_reads() {
+        let fx = fixture("savemeter");
+        enabled(&fx);
+        let target = fx.root.join("m.txt");
+        for _ in 0..MAX_WRITES_PER_MIN {
+            save(&fx.db, &fx.id, &target, "x").unwrap();
+        }
+        let err = save(&fx.db, &fx.id, &target, "x").unwrap_err();
+        assert!(err.starts_with("rate limit"), "{err}");
     }
 
     #[test]

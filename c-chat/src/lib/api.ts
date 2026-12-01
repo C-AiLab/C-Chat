@@ -689,6 +689,13 @@ export const api = {
   /** Card 23: read one picked file as text (≤ 1 MiB, UTF-8 only). */
   extFileRead: (id: string, handle: string) =>
     invoke<{ name: string; size: number; text: string }>('ext_file_read', { id, handle }),
+  /** Card 24: write text to a destination the user names in a save dialog. */
+  extFileSave: (id: string, text: string, suggestedName?: string) =>
+    invoke<{ name: string; size: number } | null>('ext_file_save', {
+      id,
+      text,
+      suggestedName: suggestedName ?? null,
+    }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

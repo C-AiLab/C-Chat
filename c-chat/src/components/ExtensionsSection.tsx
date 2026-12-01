@@ -56,6 +56,7 @@ const PERM_KEY: Record<string, string> = {
   notify: 'notify',
   'clipboard:write': 'clipboardWrite',
   'files:read:picked': 'filesReadPicked',
+  'files:write:picked': 'filesWritePicked',
 };
 
 function permKey(name: string): string {

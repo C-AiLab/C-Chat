@@ -225,7 +225,24 @@ parent.postMessage({ type: 'cc:file.read', rid: 4, handle: 'f1' }, '*');
 - **取消不是错误**：`ok:false, cancelled:true`。视图该安静地什么都不做。
 - 宿主记账写 `` `2048 bytes from `名单.csv`` ``——**记字节数和文件名，不记内容**。
 
-这是**加法**，`bridge` 仍然是 `1`。
+### 4.11 存文件：`cc:file.save`
+
+```js
+parent.postMessage(
+  { type: 'cc:file.save', rid: 5, text: '……', suggestedName: '便签.txt' },
+  '*',
+);
+// → { type: 'cc:file.result', rid: 5, ok: true, name: '便签.txt', size: 42 }
+// → { type: 'cc:file.result', rid: 5, ok: false, cancelled: true, error: 'the user cancelled' }
+```
+
+- **位置由用户在「另存为」里选。** 视图只能给 `suggestedName`（去掉斜杠与控制字符，≤80 字），给不了路径。
+- **覆盖是系统问的。** 目标已存在时，原生对话框先问用户要不要替换；宿主拿到的已经是"用户同意过"的答案。
+- ≤ **2 MB** 文本；**10 次/分钟**。
+- **落盘是原子的**：先写同目录下的临时文件再改名，中途崩掉只会留下旧文件，不会留下半截新文件。拒绝写符号链接（防止把写入引到别处）、拒绝写只读文件、拒绝写目录。
+- 记账写 `` `42 bytes into `便签.txt`` ``，**不记内容**。
+
+这也是**加法**，`bridge` 仍然是 `1`。
 
 ## 5 宿主 → 视图
 
@@ -287,7 +304,8 @@ parent.postMessage({ type: 'cc:file.read', rid: 4, handle: 'f1' }, '*');
 | 聊天 | 500 字 · 20 条/分 |
 | 通知 | 200 字 · 3 秒间隔 · 5 条/分 |
 | 剪贴板 | 8000 字 · 1 秒间隔 · 10 次/分 · 60 秒后收回 |
-| 文件 | 16 个 handle/包 · 1 MiB/次读取 · 30 次/分 · 8 MiB/分 · 选时上限 64 MiB |
+| 文件读 | 16 个 handle/包 · 1 MiB/次读取 · 30 次/分 · 8 MiB/分 · 选时上限 64 MiB |
+| 文件写 | 2 MiB/次 · 10 次/分 · 只写用户当场指定的那一个文件 |
 | 日志 | 500 字/行 · 120 行/包 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
@@ -302,6 +320,7 @@ parent.postMessage({ type: 'cc:file.read', rid: 4, handle: 'f1' }, '*');
 | `notify` | `services` 里有 `notify` | `cc:notify` 被拒，系统一条通知都不会弹 |
 | `clipboard:write` | `services` 里有 `clipboard` | `cc:clipboard.set` 被拒，剪贴板一个字节都不动 |
 | `files:read:picked` | `services` 里有 `files` | 连文件对话框都不弹，`cc:file.*` 一律被拒 |
+| `files:write:picked` | 同上 | `cc:file.save` 被拒，一个字节都不落盘 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 

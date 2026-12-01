@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.filesave",
+  "name": "存一张便签",
+  "version": "1.0.0",
+  "description": "卡 24 的最小样例：写一段文字，在「另存为」里亲手选位置，宿主替你落盘。包拿不到路径。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "存一张便签",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "写点东西，选个位置存成文本文件"
+    }
+  ],
+  "permissions": ["files:write:picked"]
+}

@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 8 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 13 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 9 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 12 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1431,3 +1431,46 @@ error[E0583]: file not found for module `net`
 **踩到的坑**：测试第一版把六个用例都塞进同一个包 id，句柄表是进程级全局的，于是并行跑的时候互相把对方的 shelf 清空，`the_shelf_has_a_bottom` 单独跑过、一起跑就红。修法是每个用例用自己的包 id（`cc.files.<tag>`），`Drop` 里顺手 `forget`。教训很朴素：**全局状态 + 相同 key = 偶发红灯**，写第一版时就该分开。
 
 **没验的**：真的弹出系统对话框。云主机没有桌面会话，`blocking_pick_file` 只能返回错误；对话框本身还是要到有桌面的机器上点一次。
+
+## 36. 卡 24：第三扇门的另一半 —— `files:write:picked`
+
+### 36.1 写比读多一个"会不会毁东西"
+
+读错一个文件是麻烦，写错一个文件是损失。所以这一扇门在形状上和读完全对称（用户当场指定一个文件，包永远拿不到路径），但在每一处能收紧的地方都收紧了：
+
+1. **位置由用户在「另存为」里选**，`suggestedName` 只是默认文件名（去掉斜杠和控制字符，≤80 字）。
+2. **覆盖由系统问。** 目标已存在时，原生对话框先弹"要不要替换"——宿主动手时，用户已经答过一次了。宿主自己不偷偷覆盖任何东西，也不做"先备份再覆盖"这种自以为聪明的动作。
+3. **原子落盘。** 先写同目录下的 `.<名字>.cc-tmp-<pid>`，再 `rename` 盖过去。中途崩掉只会留下旧文件，不会留下半截新文件；测试里专门断言临时文件不残留。
+4. **拒绝三类目标**：目录、只读文件、**符号链接**（写穿软链接等于把内容写到用户没指的地方）。
+5. **2 MB / 10 次每分钟。** 比读更紧：读一页和反复覆盖一个文件，不是同一种请求。
+6. 记账 `"42 bytes into \`便签.txt\`"`，不记内容。
+
+### 36.2 落地的位置
+
+- `ext/files.rs` 扩写：`check_write_door()` + `save()` + 独立的写额度表（和读的额度分开记，互不挤占）。
+- `commands/ext.rs`：`ext_file_save`（先 `check_write_door`，再在 `spawn_blocking` 里跑 `blocking_save_file`）。
+- `permissions/mod.rs`：`files:write:picked` 进 `KNOWN`（现 9 项）、`Medium`、L2；"未实现"清单只剩 12 项，守卫长度 8 → 9。
+- 前端：`api.extFileSave`、`ExtensionFrame` 的 `cc:file.save`；文案 `permName.filesWritePicked` =「往你选的位置写文件」。
+- 桥接：`docs/BRIDGE.md` §4.11，上限表把"文件"拆成"文件读/文件写"两行。
+- 样例：`examples/cc.sample.filesave`（文本框 + 「另存为…」+ 默认文件名），`--validate-extension` 退出码 0。
+
+### 36.3 已知边界
+
+- **不建目录、不改权限、不做"追加".** 目标目录不存在直接失败——创建目录是文件系统的另一整套语义（还有"建在哪"的歧义），这扇门不掺。
+- **不做"覆盖前备份".** 备份文件名、备份放哪、留几份，都是产品决策；用户已经有系统级回收站/版本控制，宿主不替他决定。
+- **取消仍然不是错误**：`ok:false, cancelled:true`。
+- **磁盘满/只读盘** 只有系统给的错误原话，宿主不翻译。
+
+### 36.4 这一段的验证
+
+- `cargo test`：**239 passed / 0 failed**，**0 警告**（卡 24 新增 4 条：落盘且不残留临时文件、替换已有文件、拒绝目录与超长、写额度）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过（`index-BN-WStIA.js` 427.59 kB）
+- `main --validate-extension examples/cc.sample.filesave` → 退出码 0
+
+**没验的**：真的弹出「另存为」并覆盖成功。云主机没有桌面会话，这条和读那边的对话框一样，留到有桌面的机器上点一次。
+
+### 36.5 三扇门到这里的状态
+
+`notify`（卡 21）、`clipboard:write`（卡 22）、`files:read:picked`（卡 23）、`files:write:picked`（卡 24）——四扇都通了，`KNOWN_PERMISSIONS` 从 4 项长到 9 项。剩下 12 项仍只在阶梯表里：`files:*:common`（L3）、`read:messages:*` 子类型（L3）、`files:*:any` / `clipboard:read` / `send:messages:*` 子类型（L4）。
+
+这些不是"没来得及"，是**故意没开**：它们的共同点是"不看用户指哪、直接给一整类或任何地方"。开它们的正确顺序是先有配额与审计之外的东西——比如按目录的规则、按会话的可见性——那是另一层设计，不该被"把清单填满"的冲动推着走。

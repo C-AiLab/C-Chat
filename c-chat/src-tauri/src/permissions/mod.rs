@@ -75,6 +75,8 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 23: files the user picked in a native dialog, one at a time. The
     // package never learns the path — it gets a handle the host can drop.
     "files:read:picked",
+    // Card 24: writing to a destination the user names in a save dialog.
+    "files:write:picked",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -91,6 +93,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "notify" => RiskLevel::Low,
         "clipboard:write" => RiskLevel::Medium,
         "files:read:picked" => RiskLevel::Medium,
+        "files:write:picked" => RiskLevel::Medium,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -307,7 +310,10 @@ mod tests {
         // Card 23: so did `files:read:picked`.
         assert!(KNOWN_PERMISSIONS.contains(&"files:read:picked"));
         assert_eq!(risk_of("files:read:picked"), RiskLevel::Medium);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 8);
+        // Card 24: and the write side.
+        assert!(KNOWN_PERMISSIONS.contains(&"files:write:picked"));
+        assert_eq!(risk_of("files:write:picked"), RiskLevel::Medium);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 9);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -419,8 +425,7 @@ mod tests {
         // Defined ≠ declareable: a manifest may only name what the code backs.
         let unimplemented = [
             // `notify` left this list in card 21: ext::notify now raises one.
-            // `files:read:picked` left it in card 23.
-            "files:write:picked",
+            // `files:read:picked` left it in card 23, `files:write:picked` in 24.
             // `clipboard:write` left it in card 22.
             "files:read:common",
             "files:write:common",

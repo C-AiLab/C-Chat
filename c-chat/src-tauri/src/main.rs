@@ -905,6 +905,7 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_clipboard_write,
             commands::ext::ext_file_pick,
             commands::ext::ext_file_read,
+            commands::ext::ext_file_save,
             // card 8: the realtime band (rooms + frames + presence).
             commands::ext::ext_net_join,
             commands::ext::ext_net_leave,

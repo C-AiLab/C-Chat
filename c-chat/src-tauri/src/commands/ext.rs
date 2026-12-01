@@ -283,6 +283,50 @@ pub fn ext_file_read(
     ext::files::read(&mgr.current().db, &id, &handle)
 }
 
+/// Card 24: write text to a destination the user names in a native save dialog.
+///
+/// The save dialog is the overwrite question: if the file exists, the operating
+/// system asks before anything is replaced, and this command only runs after the
+/// user has answered. The view supplies a suggested name, never a path.
+#[tauri::command]
+pub async fn ext_file_save(
+    app: tauri::AppHandle,
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    text: String,
+    suggested_name: Option<String>,
+) -> Result<Option<serde_json::Value>, String> {
+    let state = mgr.current();
+    ext::files::check_write_door(&state.db, &id)?;
+
+    let suggested: String = suggested_name
+        .unwrap_or_else(|| "note.txt".to_string())
+        .chars()
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+        .take(80)
+        .collect();
+    let title = format!("Save a file for `{id}`");
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog()
+            .file()
+            .set_title(&title)
+            .set_file_name(&suggested)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| format!("the save dialog failed: {e}"))?;
+
+    let Some(path) = picked else {
+        return Ok(None); // cancelled
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("the save dialog returned no path: {e}"))?;
+    ext::files::save(&state.db, &id, &path, &text).map(Some)
+}
+
 #[tauri::command]
 pub fn ext_notify(
     mgr: State<'_, Arc<AccountManager>>,
