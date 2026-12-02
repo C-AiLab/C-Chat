@@ -385,6 +385,25 @@ pub fn ext_messages_read(
     )
 }
 
+/// Card 28: pictures and files already shown in this conversation, thumbnails
+/// only. The full bytes need `files:read:picked`.
+#[tauri::command]
+pub fn ext_messages_media(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    chat_id: String,
+    chat_type: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::ext::messages::ReadMedia>, String> {
+    crate::ext::messages::read_media(
+        &mgr.current().db,
+        &id,
+        &chat_id,
+        &chat_type,
+        limit.unwrap_or(20),
+    )
+}
+
 /// Card 26: upgrade a handed-over folder to writable (same alias, same row).
 #[tauri::command]
 pub async fn ext_folder_make_writable(

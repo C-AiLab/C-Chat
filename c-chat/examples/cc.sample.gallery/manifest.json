@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.gallery",
+  "name": "相片角",
+  "version": "1.0.0",
+  "description": "卡 28 的最小样例：把当前会话里出现过的图片缩略图排成一排。只有缩略图，没有原图。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "相片角",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "列出这个会话里的图片和文件"
+    }
+  ],
+  "permissions": ["read:messages:media"]
+}

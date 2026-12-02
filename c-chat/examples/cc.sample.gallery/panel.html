@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>相片角</title>
+<style>
+  body{font:13px/1.6 system-ui,sans-serif;margin:12px;color:#222}
+  button{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid #ccc;background:#fff}
+  .grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  figure{margin:0;width:96px}
+  img{width:96px;height:72px;object-fit:cover;border-radius:6px;background:#f2f2f2}
+  figcaption{font-size:11px;color:#666;word-break:break-all}
+  .file{width:96px;height:72px;display:flex;align-items:center;justify-content:center;
+        border-radius:6px;background:#f6f6f6;color:#999;font-size:11px}
+  p.note{color:#666;margin:0 0 6px}
+</style></head>
+<body>
+<p class="note">只有缩略图。想看原图，得你自己在对话框里选文件。</p>
+<button id="go">这个会话里有什么图</button>
+<div class="grid" id="grid"></div>
+<script>
+let rid = 0;
+const pending = new Map();
+window.addEventListener('message', (ev) => {
+  const d = ev.data || {};
+  if (d.type === 'cc:messages.result') {
+    const r = pending.get(d.rid);
+    if (r) { pending.delete(d.rid); r(d); }
+  }
+});
+document.getElementById('go').onclick = () => {
+  const id = ++rid;
+  const grid = document.getElementById('grid');
+  pending.set(id, (r) => {
+    grid.innerHTML = '';
+    if (!r.ok) { grid.textContent = '读不到：' + r.error; return; }
+    if (!r.media.length) { grid.textContent = '这个会话里还没有图片或文件。'; return; }
+    for (const m of r.media) {
+      const fig = document.createElement('figure');
+      if (m.thumb) {
+        const img = document.createElement('img');
+        img.src = m.thumb;
+        img.alt = m.name;
+        fig.appendChild(img);
+      } else {
+        const box = document.createElement('div');
+        box.className = 'file';
+        box.textContent = m.kind === 'image' ? '无缩略图' : '文件';
+        fig.appendChild(box);
+      }
+      const cap = document.createElement('figcaption');
+      cap.textContent = m.name;
+      fig.appendChild(cap);
+      grid.appendChild(fig);
+    }
+  });
+  parent.postMessage({ type: 'cc:messages.media', rid: id, limit: 20 }, '*');
+};
+</script>
+</body>
+</html>

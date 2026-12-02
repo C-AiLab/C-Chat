@@ -377,8 +377,13 @@ export default function ExtensionFrame({
           throw new Error(t('extensions.noChatTarget'));
         }
         const limit = typeof data.limit === 'number' ? data.limit : undefined;
-        const messages = await api.extMessagesRead(extensionId, chatId, chatType, limit);
-        replyMessages({ ok: true, messages });
+        if (data.type === 'cc:messages.media') {
+          const media = await api.extMessagesMedia(extensionId, chatId, chatType, limit);
+          replyMessages({ ok: true, media });
+        } else {
+          const messages = await api.extMessagesRead(extensionId, chatId, chatType, limit);
+          replyMessages({ ok: true, messages });
+        }
       } catch (e) {
         replyMessages({ ok: false, error: String(e) });
       }

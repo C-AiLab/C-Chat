@@ -1609,3 +1609,51 @@ error[E0583]: file not found for module `net`
 #### 39.6 门开到这里的样子
 
 12 项可声明、9 项仍只在阶梯表里。文件这条线收口了，消息这条线还剩两类：**媒体的细分**（`read:messages:media` 要接 `files:read:picked` 那套句柄，否则"读图"等于把图片路径交出去）和**发送的细分**（`send:messages:*`，要先回答"为什么让一个包发图片"）。这两类都不是加限额能答的，所以停在这里。
+
+### 40 卡 28：`read:messages:media`——看聊天里已经画出来的那几张图
+
+**一句话**：它能看见这个会话里出现过的图片缩略图，看不见原图，也读不到任何文件内容。
+
+#### 40.1 为什么是缩略图，不是文件
+
+"让扩展显示聊天里的图片"有两种做法：
+
+1. 把文件路径或文件句柄交给它，它自己读原图；
+2. 把聊天窗口**已经画出来的那张缩略图**交给它。
+
+第一种其实是把 `files:read:picked` 偷偷塞进 `read:messages:media`，用户没机会拒绝，而且路径一旦给出，包的权限就从"看这段聊天"变成"读这台机器上某些文件"。第二种的能力上限被聊天记录本身框死：缩略图是接收时就被限到 64 KiB base64 的东西，存进库的也就这么多。
+
+所以这里只给缩略图。原图的路仍然只有一条——用户自己用 `cc:file.pick` 选文件。
+
+#### 40.2 文件消息只给名字
+
+`kind = 'file'` 的条目 `thumb` 恒为 `null`。理由：对任意字节做预览是另一个承诺，而"这段时间里有人发了个 PDF，叫这个名字"已经够侧边栏用了。
+
+#### 40.3 窗口
+
+| 项 | 值 |
+|---|---|
+| 条数 | 最新 **20** 条媒体消息 |
+| 缩略图总量 | **256 KiB** base64 / 次 |
+| 单张 | 沿用库里的 **64 KiB** 上限 |
+| 频率 | 与文字读取共用 1 秒 / 10 次每分钟 |
+
+#### 40.4 落地的位置
+
+- `ext/messages.rs`：`ReadMedia`、`check_media_door`、`read_media`、`MAX_MEDIA` / `MAX_MEDIA_B64`。
+- `ext/mod.rs`：`services_for` 里 `read:messages:media` 也点亮 `messages`。
+- `permissions/mod.rs`：`KNOWN_PERMISSIONS` 12 → **13**，从"未实现"移出，风险 Medium。
+- `commands/ext.rs`：`ext_messages_media`；`main.rs` 注册。
+- 前端：`api.extMessagesMedia`；`cc:messages.media` → `cc:messages.result`（`media` 字段）；权限文案 `readMessagesMedia`。
+- 桥接：`docs/BRIDGE.md` §4.15。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.gallery`（一排缩略图 + 文件名）。
+
+#### 40.5 这一段的验证
+
+- `cargo test`：**252 passed / 0 failed / 0 警告**（卡 28 新增 1 条：文字权限不打开图片、文件不给缩略图、新到旧排序、无缩略图的图仍是条目）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+- `main --validate-extension examples/cc.sample.gallery` → 退出码 0
+
+#### 40.6 门开到这里的样子
+
+13 项可声明、8 项仍只在阶梯表里。剩下的是**发送的细分**（`send:messages:{text,media,custom}`）、**"任何地方"**（`files:*:any`、`clipboard:read`）和**自定义消息**（`read:messages:custom`）。发送的细分其实是"承认已经有的能力并给它一个更小的名字"，值得做；自定义消息要先有信封协议。下一张做 `send:messages:text`。

@@ -38,6 +38,24 @@ pub const MAX_TOTAL_CHARS: usize = 4000;
 pub const MAX_ONE_CHARS: usize = 1000;
 /// Reads a minute. Cheap rows, but still a person's conversation.
 pub const MAX_PER_MINUTE: usize = 10;
+/// Card 28: pictures and files already shown in the chat. Thumbnails only — the
+/// full-size bytes stay on disk, behind `files:read:picked`.
+pub const MAX_MEDIA: usize = 20;
+/// Total base64 per media read. The per-row cap is the store's own 64 KiB.
+pub const MAX_MEDIA_B64: usize = 256 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReadMedia {
+    /// `image` or `file`; never a path, never a transfer id.
+    pub kind: String,
+    pub name: String,
+    pub size: u64,
+    /// The thumbnail the chat itself already rendered, as a data URL. `None`
+    /// for files and for images that arrived without one.
+    pub thumb: Option<String>,
+    pub time: String,
+    pub mine: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReadMessage {
@@ -205,6 +223,89 @@ pub fn read(
     Ok(out)
 }
 
+fn check_media_door(db: &Database, ext_id: &str) -> Result<(), String> {
+    if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{ext_id}` is not enabled"));
+    }
+    if ext::grant_of(db, ext_id, "read:messages:media").as_deref() != Some("allow") {
+        return Err("permission `read:messages:media` is not allowed".into());
+    }
+    Ok(())
+}
+
+/// Pictures and files already shown in this conversation, newest first.
+///
+/// Thumbnails only: the host hands over what the chat already drew, never the
+/// file on disk. That keeps "show me the pictures in this chat" from becoming
+/// "read any file the chat ever touched" — the full bytes still need the user to
+/// pick the file themselves (`files:read:picked`).
+pub fn read_media(
+    db: &Database,
+    ext_id: &str,
+    chat_id: &str,
+    chat_type: &str,
+    limit: usize,
+) -> Result<Vec<ReadMedia>, String> {
+    check_media_door(db, ext_id)?;
+    check_conversation(db, chat_id, chat_type)?;
+    take_slot(ext_id, Instant::now())?;
+
+    let want = limit.clamp(1, MAX_MEDIA) as i64;
+    let rows: Vec<(String, Option<String>, Option<i64>, Option<String>, String, i64)> = db
+        .query_all(
+            "SELECT m.content_type, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent
+               FROM messages m
+              WHERE m.chat_id = ?1 AND m.chat_type = ?2
+                AND m.content_type IN ('image', 'file')
+                AND m.is_recalled = 0
+              ORDER BY m.id DESC LIMIT ?3",
+            &[&chat_id, &chat_type, &want],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+
+    let mut budget = MAX_MEDIA_B64;
+    let mut out = Vec::new();
+    for (kind, name, size, thumb, time, sent) in rows {
+        // Pictures may carry the thumbnail the chat already drew. A file gets
+        // its name and size and nothing else — a preview of arbitrary bytes is
+        // a different promise than "look at the photo".
+        let thumb = thumb
+            .filter(|_| kind == "image")
+            .filter(|t| !t.is_empty() && t.len() <= budget);
+        if let Some(t) = &thumb {
+            budget -= t.len();
+        }
+        out.push(ReadMedia {
+            kind,
+            name: name.unwrap_or_else(|| "(未命名)".to_string()),
+            size: size.unwrap_or(0).max(0) as u64,
+            thumb,
+            time,
+            mine: sent != 0,
+        });
+    }
+
+    let _ = db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            ext_id,
+            "messages:media",
+            format!("{} media entries of {} {}", out.len(), chat_type, chat_id)
+        ],
+    );
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -243,7 +344,7 @@ mod tests {
             format!(
                 r#"{{"manifest_version":2,"id":"{id}","name":"Reader","version":"1.0.0",
                     "views":[{{"id":"panel","title":"P","container":"sidebar","entry":"panel.html"}}],
-                    "permissions":["read:messages","read:messages:text"]}}"#
+                    "permissions":["read:messages","read:messages:text","read:messages:media"]}}"#
             ),
         )
         .unwrap();
@@ -272,6 +373,7 @@ mod tests {
         // Enabling needs an answer for every declared permission; the legacy
         // name is declared but never opened in these tests.
         ext::set_permission(&fx.db, &fx.id, "read:messages", "deny").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "read:messages:media", "deny").unwrap();
         ext::set_permission(&fx.db, &fx.id, "read:messages:text", "allow").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
     }
@@ -296,6 +398,47 @@ mod tests {
         // Another conversation is simply not this one.
         forget(&fx.id); // the rate limiter is not what this test is about
         assert!(read(&fx.db, &fx.id, "peer-2", "direct", 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn media_is_thumbnails_only_and_needs_its_own_yes() {
+        let fx = fixture("media");
+        seed(&fx, "text", 0);
+        let thumb = format!("data:image/png;base64,{}", "A".repeat(64));
+        for (i, t) in [(0, "image"), (1, "file"), (2, "image")] {
+            fx.db
+                .execute(
+                    "INSERT INTO messages (chat_id, chat_type, sender_peer_id, sender_username,
+                        content_type, content, file_name, file_size, thumbnail, timestamp, is_sent,
+                        msg_id, is_recalled)
+                     VALUES ('peer-1', 'direct', 'peer-1', '小林', ?1, '', ?2, 120, ?3, ?4, 0, ?5, 0)",
+                    rusqlite::params![
+                        t,
+                        format!("照片{i}.png"),
+                        if i == 2 { None::<String> } else { Some(thumb.clone()) },
+                        format!("2026-12-02T12:0{i}:00Z"),
+                        format!("fm{i}")
+                    ],
+                )
+                .unwrap();
+        }
+        // Text permission alone does not open pictures.
+        assert!(read_media(&fx.db, &fx.id, "peer-1", "direct", 5)
+            .unwrap_err()
+            .contains("read:messages:media"));
+
+        ext::set_permission(&fx.db, &fx.id, "read:messages:media", "allow").unwrap();
+        forget(&fx.id);
+        let rows = read_media(&fx.db, &fx.id, "peer-1", "direct", 99).unwrap();
+        // Newest first, and only the two kinds that carry files.
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].name, "照片2.png");
+        assert!(rows[0].thumb.is_none(), "this one arrived without a thumb");
+        assert_eq!(rows[1].kind, "file");
+        assert!(rows[1].thumb.is_none(), "files never carry a thumbnail");
+        assert!(rows[2].thumb.as_deref().unwrap().starts_with("data:image/png"));
+        // Text rows are not media.
+        assert!(rows.iter().all(|m| !m.name.starts_with("第")));
     }
 
     #[test]

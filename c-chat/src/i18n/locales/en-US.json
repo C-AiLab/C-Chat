@@ -256,7 +256,8 @@
       "filesWritePicked": "Writes pure text (at most 2 MB) to the one destination you choose in a save dialog; the system asks before anything is replaced",
       "filesReadCommon": "Reads only inside the folders you hand over here (at most 8), pure text only, at most 1 MB per read",
       "filesWriteCommon": "Can replace text files in folders you handed over as writable (up to 2 MB, ten a minute); every save lands atomically",
-      "readMessagesText": "Can read the newest 30 text messages of the conversation this view is in — no images, no files, no other chats"
+      "readMessagesText": "Can read the newest 30 text messages of the conversation this view is in — no images, no files, no other chats",
+      "readMessagesMedia": "Can see the thumbnails and names of pictures already shown in this conversation; never the full-size image or file contents"
     },
     "foldersModeRead": "read-only",
     "foldersModeWrite": "writable",

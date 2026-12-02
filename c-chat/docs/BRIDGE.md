@@ -298,6 +298,24 @@ parent.postMessage({ type: 'cc:messages.read', rid: 9, limit: 30 }, '*');
 
 加法，`bridge` 仍然是 `1`。
 
+### 4.15 这个会话里的图片：`cc:messages.media`
+
+```js
+parent.postMessage({ type: 'cc:messages.media', rid: 10, limit: 20 }, '*');
+// → { type: 'cc:messages.result', rid: 10, ok: true, media: [
+//      { kind: 'image', name: '照片.png', size: 12033, thumb: 'data:image/png;base64,…',
+//        time: '2026-12-02T12:00:00Z', mine: false },
+//      { kind: 'file',  name: '周报.pdf', size: 40211, thumb: null, time: '…', mine: true }
+//   ] }
+```
+
+- **同一个会话、同一套窗口**：还是视图所在的那个会话，最新 **20** 条，合计 **256 KiB** 的缩略图，频率与文字共用（1 秒一次 / 10 次每分钟）。
+- **只有缩略图。** `thumb` 是聊天记录里本来就存着的那张（≤ 64 KiB base64），图片消息才有；文件消息永远 `null`，只给名字和大小。
+- **不给路径、不给 transfer id、不给原图。** 想要原图，用 `cc:file.pick` 让用户自己选。
+- 权限是独立的一项 `read:messages:media`；文字那项不会顺带打开它。
+
+加法，`bridge` 仍然是 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`

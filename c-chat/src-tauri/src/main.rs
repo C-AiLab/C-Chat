@@ -919,6 +919,7 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_net_send,
             commands::ext::ext_chat_send,
             commands::ext::ext_messages_read,
+            commands::ext::ext_messages_media,
             // card 13: developer tools — the view's own log, and the package
             // fingerprint behind "save → see".
             commands::ext::ext_log,

@@ -712,6 +712,19 @@ export const api = {
     invoke<
       Array<{ from: string; text: string; time: string; mine: boolean }>
     >('ext_messages_read', { id, chatId, chatType, limit: limit ?? 30 }),
+  /** Card 28: pictures and files already shown in this conversation. Thumbnails
+   *  only — full-size bytes still need the user to pick the file. */
+  extMessagesMedia: (id: string, chatId: string, chatType: string, limit?: number) =>
+    invoke<
+      Array<{
+        kind: string;
+        name: string;
+        size: number;
+        thumb: string | null;
+        time: string;
+        mine: boolean;
+      }>
+    >('ext_messages_media', { id, chatId, chatType, limit: limit ?? 20 }),
   /** Card 25: folders this package may reach. Paths are for the settings UI;
    *  the view only ever sees the aliases. */
   extFolderList: (id: string) => invoke<ExtensionFolder[]>('ext_folder_list', { id }),

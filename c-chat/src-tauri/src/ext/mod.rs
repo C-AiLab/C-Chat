@@ -640,7 +640,9 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
         out.push("clipboard".to_string());
     }
     // Card 27: the history window. Same conversation the view was opened in.
-    if grant_of(db, &manifest.id, "read:messages:text").as_deref() == Some("allow") {
+    if grant_of(db, &manifest.id, "read:messages:text").as_deref() == Some("allow")
+        || grant_of(db, &manifest.id, "read:messages:media").as_deref() == Some("allow")
+    {
         out.push("messages".to_string());
     }
     // Cards 23 and 25: picked files, handed-over folders (same service).
