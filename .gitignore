@@ -11,3 +11,6 @@ build-cache/
 .env
 .env.local
 .env.*.local
+
+# build output must never be tracked (c3-verify smokes rebuild it)
+target/
