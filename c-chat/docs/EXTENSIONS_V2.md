@@ -1693,3 +1693,46 @@ error[E0583]: file not found for module `net`
 14 项可声明、7 项仍只在阶梯表里。剩下的是**媒体与自定义的发送**（`send:messages:media` / `:custom`，要先回答"为什么让一个包发图片"和"自定义信封长什么样"）、**自定义的读取**（`read:messages:custom`）、**"任何地方"**（`files:*:any`、`clipboard:read`）。
 
 到这里，平台里"能装、能读、能写、能发"的每一件事都有了一个说得出边界、且边界不宽于事实的名字。下一张要跨过的是"任何地方"，而它不是一个限额问题。
+
+### 42 卡 30：`clipboard:read`——一次一票，读完作废
+
+**一句话**：读剪贴板这件事，权限只让它"能问"，真正的许可是用户按的那一下，而且只管一次。
+
+#### 42.1 为什么不能做成常开
+
+剪贴板是一个人最容易泄密的地方：密码、验证码、地址、别人的手机号、刚复制的病历。常开的读权限等于"从此你复制的每一样东西都可能被它看见"，而用户在两年前点过一次"允许"。这样的权限即使写着默认 `ask`，实际也是不诚实的。
+
+所以这一扇门拆成了两半：
+
+- **权限 `clipboard:read`**：让包可以在清单里声明"我需要读剪贴板"，让设置在启用前问一次。它本身**不产生任何读取能力**。
+- **票**：用户在设置里按「允许读一次」，生成一张 **60 秒、只能用一次** 的票。`cc:clipboard.get` 花掉它，第二次没有票。
+
+#### 42.2 三个细节
+
+1. **拒绝不动票。** 顺序是"开关 → 权限 → 票 → 板"。权限没答 `allow` 时连票都不查，所以用户先前那一按不会因为一次被拒的调用而白白消耗。
+2. **票在读之前就花掉。** `read` 先把票删掉再碰剪贴板，这样即使读的过程中出事，也不会留下"还能再读一次"的窗口。
+3. **截断不报错。** 超过 8000 字取前 8000 字并置 `truncated`，账本记 `8000 chars`——不记内容，也不让一次长复制变成一次失败。
+
+#### 42.3 落地的位置
+
+- `ext/clipboard.rs`：`READ_TICKET`、`mint_read`、`ReadOut`、`read`、`forget` 里清票。
+- `ext/mod.rs`：`services_for` 里 `clipboard:read` 也点亮 `clipboard`。
+- `permissions/mod.rs`：`KNOWN_PERMISSIONS` 14 → **15**，`clipboard:read` 从"未实现"移出，风险 **High**。
+- `commands/ext.rs`：`ext_clipboard_allow_read`（mint，返回秒数）、`ext_clipboard_read`（花票）；`main.rs` 注册。
+- 前端：`ClipboardGrant.tsx`（只在权限为 `allow` 时出现：一个按钮 + 倒计时）；`api.extClipboardAllowRead` / `extClipboardRead`；`cc:clipboard.get` 走已有的 `cc:clipboard.result`。
+- 桥接：`docs/BRIDGE.md` §4.12.1。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.clipread`。
+
+#### 42.4 这一段的验证
+
+- `cargo test`：**253 passed / 0 failed / 0 警告**（卡 30 新增 1 条：拒绝不动票、没票不读、一票一读、过期票不算票、超长截断且账本只记字数）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+- `main --validate-extension examples/cc.sample.clipread` → 退出码 0
+
+**没验的**：真机上点「允许读一次」之后真的读到系统剪贴板——云主机没有桌面会话，`arboard` 只能报"不可用"。这条和前面四项欠账一起，回本地机时验。
+
+#### 42.5 门开到这里的样子
+
+15 项可声明、6 项仍只在阶梯表里：`read:messages:custom`、`send:messages:{media,custom}`、`files:read:any`、`files:write:any`。
+
+剩下的三类里，`files:*:any` 是唯一一类**没有边界可画**的：它要的不是限额，是"用户凭什么信任一个拒绝说清范围的包"。这一卡的答案是"不信"——文件这一侧到此为止，想碰具体文件就让人选、让人交文件夹。自定义消息则要先有信封协议（卡 22 之后一直记着的那件事），不是加一行权限能到的。

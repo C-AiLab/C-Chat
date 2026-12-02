@@ -91,6 +91,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 29: the honest name for what `send:messages` has always done — one
     // attributed text line into the conversation on screen.
     "send:messages:text",
+    // Card 30: reading the clipboard. The permission only makes the question
+    // possible; a ticket the user minted is what makes one read happen.
+    "clipboard:read",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -113,6 +116,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "read:messages:text" => RiskLevel::Medium,
         "read:messages:media" => RiskLevel::Medium,
         "send:messages:text" => RiskLevel::High,
+        "clipboard:read" => RiskLevel::High,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -347,7 +351,10 @@ mod tests {
         // Card 29: the narrow name for sending text.
         assert!(KNOWN_PERMISSIONS.contains(&"send:messages:text"));
         assert_eq!(risk_of("send:messages:text"), RiskLevel::High);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 14);
+        // Card 30: clipboard reads, one ticket at a time.
+        assert!(KNOWN_PERMISSIONS.contains(&"clipboard:read"));
+        assert_eq!(risk_of("clipboard:read"), RiskLevel::High);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 15);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -462,12 +469,11 @@ mod tests {
             // `files:read:picked` left in card 23, `files:write:picked` in 24,
             // `files:read:common` in 25, `files:write:common` in 26,
             // `read:messages:text` in 27, `read:messages:media` in 28,
-            // `send:messages:text` in 29.
+            // `send:messages:text` in 29, `clipboard:read` in 30.
             // `clipboard:write` left it in card 22.
             "read:messages:custom",
             "files:read:any",
             "files:write:any",
-            "clipboard:read",
             "send:messages:media",
             "send:messages:custom",
         ];

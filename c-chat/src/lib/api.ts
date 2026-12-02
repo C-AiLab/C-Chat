@@ -706,6 +706,15 @@ export const api = {
       text,
       suggestedName: suggestedName ?? null,
     }),
+  /** Card 30: the user allows exactly one clipboard read, valid for a minute.
+   *  Returns the ticket's lifetime in seconds. */
+  extClipboardAllowRead: (id: string) =>
+    invoke<number>('ext_clipboard_allow_read', { id }),
+  /** Card 30: spend that ticket on one read. Text only, 8000 chars. */
+  extClipboardRead: (id: string) =>
+    invoke<{ text: string; chars: number; truncated: boolean }>('ext_clipboard_read', {
+      id,
+    }),
   /** Card 27: the newest text messages of the conversation this view is in.
    *  Text only, newest thirty, one conversation — never a search. */
   extMessagesRead: (id: string, chatId: string, chatType: string, limit?: number) =>

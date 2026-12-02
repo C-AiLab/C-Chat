@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.clipread",
+  "name": "看一眼剪贴板",
+  "version": "1.0.0",
+  "description": "卡 30 的最小样例：在用户点过「允许读一次」之后，读一次剪贴板。读完就作废。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "看一眼剪贴板",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "读一次剪贴板里的文字"
+    }
+  ],
+  "permissions": ["clipboard:read"]
+}

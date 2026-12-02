@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>看一眼剪贴板</title>
+<style>
+  body{font:13px/1.6 system-ui,sans-serif;margin:12px;color:#222}
+  button{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid #ccc;background:#fff}
+  pre{background:#f6f6f6;padding:8px;border-radius:6px;white-space:pre-wrap;word-break:break-all;min-height:40px}
+  p.note{color:#666;margin:0 0 8px}
+</style></head>
+<body>
+<p class="note">先去设置里点「允许读一次」，再按下面这个按钮。一次机会只够读一次。</p>
+<button id="go">读一次剪贴板</button>
+<pre id="out">（还没读）</pre>
+<script>
+let rid = 0;
+const pending = new Map();
+window.addEventListener('message', (ev) => {
+  const d = ev.data || {};
+  if (d.type === 'cc:clipboard.result') {
+    const r = pending.get(d.rid);
+    if (r) { pending.delete(d.rid); r(d); }
+  }
+});
+document.getElementById('go').onclick = () => {
+  const id = ++rid;
+  const out = document.getElementById('out');
+  pending.set(id, (r) => {
+    if (!r.ok) { out.textContent = '读不到：' + r.error; return; }
+    out.textContent = r.text + (r.truncated ? '\n（太长，只取了前 8000 字）' : '');
+  });
+  parent.postMessage({ type: 'cc:clipboard.get', rid: id }, '*');
+};
+</script>
+</body>
+</html>

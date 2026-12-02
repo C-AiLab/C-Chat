@@ -637,8 +637,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "notify").as_deref() == Some("allow") {
         out.push("notify".to_string());
     }
-    // Card 22: the clipboard door.
-    if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow") {
+    // Cards 22 and 30: the clipboard door, either half.
+    if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow")
+        || grant_of(db, &manifest.id, "clipboard:read").as_deref() == Some("allow")
+    {
         out.push("clipboard".to_string());
     }
     // Card 27: the history window. Same conversation the view was opened in.

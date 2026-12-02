@@ -366,6 +366,38 @@ pub async fn ext_folder_add(
     ext::folders::add(&state.db, &id, &path, "read").map(Some)
 }
 
+/// Card 30: the user allows exactly one clipboard read, for the next minute.
+/// Returns the ticket's lifetime so the UI can count down.
+#[tauri::command]
+pub fn ext_clipboard_allow_read(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<u64, String> {
+    let db = &mgr.current().db;
+    if crate::ext::state_of(db, &id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{id}` is not enabled"));
+    }
+    if crate::ext::grant_of(db, &id, "clipboard:read").as_deref() != Some("allow") {
+        return Err("permission `clipboard:read` is not allowed".into());
+    }
+    Ok(crate::ext::clipboard::mint_read(&id))
+}
+
+/// Card 30: one clipboard read against an unspent ticket. Text only.
+#[tauri::command]
+pub fn ext_clipboard_read(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<crate::ext::clipboard::ReadOut, String> {
+    let mut board = crate::ext::clipboard::System;
+    crate::ext::clipboard::read(
+        &mgr.current().db,
+        &id,
+        &mut board,
+        std::time::Instant::now(),
+    )
+}
+
 /// Card 27: the newest text messages of the conversation this view was opened
 /// in. The target comes from the frame's context; the backend re-checks it.
 #[tauri::command]

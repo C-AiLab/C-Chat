@@ -303,7 +303,10 @@ export default function ExtensionFrame({
       };
       const text = typeof data.text === 'string' ? data.text : '';
       try {
-        if (data.type === 'cc:clipboard.set') {
+        if (data.type === 'cc:clipboard.get') {
+          const out = await api.extClipboardRead(extensionId);
+          replyBoard({ ok: true, ...out });
+        } else if (data.type === 'cc:clipboard.set') {
           const chars = await api.extClipboardWrite(extensionId, text);
           useAppStore.getState().showToast(t('extensions.clipboardWritten', { n: chars }), 'ok');
           replyBoard({ ok: true, chars });

@@ -260,6 +260,21 @@ parent.postMessage({ type: 'cc:dir.read', rid: 7, folder: 'd1', path: 'sub/a.txt
 - **读文件**：只读纯文本、≤ **1 MiB**，和"你选的文件"共用同一份额度（**30 次/分钟**、**8 MiB/分钟**）。
 - 用户收回文件夹的那一刻，这个代号就作废（`unknown folder …`）。
 
+### 4.12.1 读剪贴板：`cc:clipboard.get`
+
+```js
+parent.postMessage({ type: 'cc:clipboard.get', rid: 11 }, '*');
+// → { type: 'cc:clipboard.result', rid: 11, ok: true, text: '…', chars: 12, truncated: false }
+// → { type: 'cc:clipboard.result', rid: 11, ok: false, error: 'the user has not allowed a clipboard read just now' }
+```
+
+- **权限不够，人也没有点头的时候，什么都不会发生。** 需要 `clipboard:read` 是 `allow`，**并且**用户在设置里点过「允许读一次」——那一按生成一张票，**60 秒内有效、读一次就作废**。
+- **不是常开开关。** 允许之后，之后的每一次复制都不会自动被读；每次读都要重新点。
+- **只读文字**，最多 **8000 字**，超出截断并在 `truncated` 里说。账本只记字数，不记内容。
+- 失败信息是给视图转述给人的：`the user has not allowed a clipboard read just now` 的意思是"去设置里点一下"。
+
+加法，`bridge` 仍然是 `1`。
+
 ### 4.13 往文件夹里写：`cc:dir.write`
 
 ```js

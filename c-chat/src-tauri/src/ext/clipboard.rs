@@ -41,6 +41,10 @@ pub const MAX_PER_MINUTE: usize = 10;
 /// How long a package's text may stay on the clipboard before the host takes
 /// it back. Long enough to paste, short enough that forgetting is harmless.
 pub const HOLD: Duration = Duration::from_secs(60);
+/// Card 30: reading is a one-shot. The user presses a button, the ticket lives
+/// this long, and one read spends it. A standing read permission would mean
+/// every future copy is readable; this means exactly one.
+pub const READ_TICKET: Duration = Duration::from_secs(60);
 
 /// The platform clipboard, behind a trait so the rules are testable without a
 /// desktop session (and without touching the real clipboard of the machine
@@ -102,7 +106,84 @@ fn take_slot(ext_id: &str, now: Instant) -> Result<(), String> {
     Ok(())
 }
 
+// ---- reads (card 30) -------------------------------------------------------
+
+fn tickets() -> MutexGuard<'static, HashMap<String, Instant>> {
+    static T: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// The user said yes, once. Returns how many seconds the ticket is good for.
+pub fn mint_read(ext_id: &str) -> u64 {
+    let until = Instant::now() + READ_TICKET;
+    tickets().insert(ext_id.to_string(), until);
+    READ_TICKET.as_secs()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReadOut {
+    pub text: String,
+    pub chars: usize,
+    pub truncated: bool,
+}
+
+/// Read the clipboard once, against a ticket the user minted.
+///
+/// Nothing here is silent: the ledger gets the character count, the view gets
+/// the text, and a package with the permission but no ticket gets a plain
+/// refusal it can explain to the user ("ask the user to allow one read").
+pub fn read(
+    db: &Database,
+    ext_id: &str,
+    board: &mut dyn Board,
+    now: Instant,
+) -> Result<ReadOut, String> {
+    if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{ext_id}` is not enabled"));
+    }
+    if ext::grant_of(db, ext_id, "clipboard:read").as_deref() != Some("allow") {
+        return Err("permission `clipboard:read` is not allowed".into());
+    }
+    let live = {
+        let mut map = tickets();
+        match map.get(ext_id) {
+            Some(until) if *until > now => {
+                map.remove(ext_id); // one read per ticket, spent before we look
+                true
+            }
+            _ => {
+                map.remove(ext_id);
+                false
+            }
+        }
+    };
+    if !live {
+        return Err("the user has not allowed a clipboard read just now".into());
+    }
+
+    let text = board
+        .get()
+        .ok_or_else(|| "the clipboard is empty or holds something that is not text".to_string())?;
+    let chars = text.chars().count();
+    let truncated = chars > MAX_TEXT_CHARS;
+    let text: String = text.chars().take(MAX_TEXT_CHARS).collect();
+    let out = ReadOut {
+        text,
+        chars: chars.min(MAX_TEXT_CHARS),
+        truncated,
+    };
+
+    let _ = db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![ext_id, "clipboard:read", format!("{} chars", out.chars)],
+    );
+    Ok(out)
+}
+
 pub fn forget(ext_id: &str) {
+    tickets().remove(ext_id);
     buckets().remove(ext_id);
 }
 
@@ -318,7 +399,7 @@ mod tests {
             dir.join("manifest.json"),
             r#"{"manifest_version":2,"id":"cc.clip.probe","name":"Clipper","version":"1.0.0",
                 "views":[{"id":"panel","title":"P","container":"sidebar","entry":"panel.html"}],
-                "permissions":["clipboard:write"]}"#,
+                "permissions":["clipboard:write","clipboard:read"]}"#,
         )
         .unwrap();
         std::fs::write(dir.join("panel.html"), "<html></html>").unwrap();
@@ -332,6 +413,7 @@ mod tests {
         let mut board = Fake::default();
 
         // Switched off: nothing is written, whatever the grant would say.
+        ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:read", "deny").unwrap();
         let err = write(&fx.db, "cc.clip.probe", &mut board, "hi").unwrap_err();
         assert!(err.contains("not enabled"), "{err}");
         assert_eq!(board.get(), None);
@@ -360,6 +442,65 @@ mod tests {
             .unwrap();
         assert!(detail.starts_with("10 chars"), "{detail}");
         assert!(!detail.contains("Bitcoin"), "the ledger must not quote: {detail}");
+    }
+
+    #[test]
+    fn a_read_needs_a_ticket_the_user_minted_and_spends_it() {
+        let fx = fixture("read");
+        ext::scan_at(&fx.db, &fx.root);
+        ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:write", "deny").unwrap();
+        ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:read", "deny").unwrap();
+        ext::set_enabled_at(&fx.db, &fx.root, "cc.clip.probe", true).unwrap();
+        let mut board = Fake {
+            content: Some("密码是 hunter2".into()),
+            fail: false,
+        };
+        let now = Instant::now();
+
+        // Permission answered "no": no ticket in the world opens it.
+        assert!(read(&fx.db, "cc.clip.probe", &mut board, now)
+            .unwrap_err()
+            .contains("not allowed"));
+
+        // Allowed, but no ticket: nothing is read, and nothing is spent.
+        ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:read", "allow").unwrap();
+        assert!(read(&fx.db, "cc.clip.probe", &mut board, now)
+            .unwrap_err()
+            .contains("has not allowed a clipboard read"));
+
+        // A ticket is one read. The second call has to ask the user again.
+        mint_read("cc.clip.probe");
+        let out = read(&fx.db, "cc.clip.probe", &mut board, now).unwrap();
+        assert_eq!(out.text, "密码是 hunter2");
+        assert!(!out.truncated);
+        assert!(read(&fx.db, "cc.clip.probe", &mut board, now)
+            .unwrap_err()
+            .contains("has not allowed a clipboard read"));
+
+        // An old ticket is not a ticket.
+        mint_read("cc.clip.probe");
+        let later = now + READ_TICKET + Duration::from_secs(1);
+        assert!(read(&fx.db, "cc.clip.probe", &mut board, later)
+            .unwrap_err()
+            .contains("has not allowed a clipboard read"));
+
+        // Long text is cut, and the ledger keeps the count, never the text.
+        mint_read("cc.clip.probe");
+        board.content = Some("字".repeat(MAX_TEXT_CHARS + 5));
+        let out = read(&fx.db, "cc.clip.probe", &mut board, Instant::now()).unwrap();
+        assert!(out.truncated);
+        assert_eq!(out.chars, MAX_TEXT_CHARS);
+        assert_eq!(out.text.chars().count(), MAX_TEXT_CHARS);
+        let detail: String = fx
+            .db
+            .query_row(
+                "SELECT detail FROM plugin_audit WHERE plugin_id = 'cc.clip.probe'
+                   AND action = 'clipboard:read' ORDER BY id DESC LIMIT 1",
+                rusqlite::params![],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(detail, format!("{MAX_TEXT_CHARS} chars"));
     }
 
     #[test]

@@ -258,13 +258,19 @@
       "filesWriteCommon": "Can replace text files in folders you handed over as writable (up to 2 MB, ten a minute); every save lands atomically",
       "readMessagesText": "Can read the newest 30 text messages of the conversation this view is in — no images, no files, no other chats",
       "readMessagesMedia": "Can see the thumbnails and names of pictures already shown in this conversation; never the full-size image or file contents",
-      "sendMessagesText": "Can send a text message as you in the conversation on screen, attributed and rate-limited — the same ability as the older “send messages” permission, named precisely"
+      "sendMessagesText": "Can send a text message as you in the conversation on screen, attributed and rate-limited — the same ability as the older “send messages” permission, named precisely",
+      "clipboardRead": "Can read the clipboard once, only after you press “allow one read” (valid 60 s, spent by one read); text only, up to 8000 chars"
     },
     "foldersModeRead": "read-only",
     "foldersModeWrite": "writable",
     "foldersAllowWrite": "Allow writing",
     "foldersNowWritable": "“{{name}}” is writable now",
-    "foldersAddWrite": "Add a writable folder…"
+    "foldersAddWrite": "Add a writable folder…",
+    "clipboardTitle": "Clipboard reads",
+    "clipboardAllowOnce": "Allow one read",
+    "clipboardTicketLeft": "{{s}} s left",
+    "clipboardTicket": "Done — it has one clipboard read for the next {{s}} s",
+    "clipboardHint": "Not a standing switch: one press buys exactly one read."
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

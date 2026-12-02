@@ -4,6 +4,7 @@ import { confirm, open } from '@tauri-apps/plugin-dialog';
 import { openPath } from '@tauri-apps/plugin-opener';
 
 import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
+import ClipboardGrant from './ClipboardGrant';
 import FolderGrants from './FolderGrants';
 import { useAppStore } from '../stores/appStore';
 
@@ -747,6 +748,11 @@ export default function ExtensionsSection() {
                 )}
               />
             )}
+
+            {/* Card 30: reading the clipboard needs a fresh yes, every time. */}
+            {e.permissions.some(
+              (p) => p.name === 'clipboard:read' && p.state === 'allow',
+            ) && <ClipboardGrant extId={e.id} />}
 
             {/* Card 17: the way out. Quiet until asked for, two clicks wide,
                 and it says out loud what "uninstall" deletes. */}
