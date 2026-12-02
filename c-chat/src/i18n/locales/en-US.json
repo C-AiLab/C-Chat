@@ -255,7 +255,12 @@
       "filesReadPicked": "Reads pure text from one file you pick in the system dialog (at most 1 MB per read); it never learns the path",
       "filesWritePicked": "Writes pure text (at most 2 MB) to the one destination you choose in a save dialog; the system asks before anything is replaced",
       "filesReadCommon": "Reads only inside the folders you hand over here (at most 8), pure text only, at most 1 MB per read"
-    }
+    },
+    "foldersModeRead": "read-only",
+    "foldersModeWrite": "writable",
+    "foldersAllowWrite": "Allow writing",
+    "foldersNowWritable": "“{{name}}” is writable now",
+    "foldersAddWrite": "Add a writable folder…"
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

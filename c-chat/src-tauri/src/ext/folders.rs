@@ -23,9 +23,11 @@
 //!   - **Eight folders, reads metered, text only.** Same 1 MiB / 30 per minute
 //!     ceiling as a picked file, shared with it: reading is reading.
 //!
-//! Write access (`files:write:common`) is **not** part of this card: writing
-//! anywhere in a folder is a different promise ("I may replace any file in
-//! here") and deserves its own switch and its own words.
+//! Card 26 adds the write side: `files:write:common`. It reuses the same row,
+//! upgraded to `mode = 'write'` — one list, one alias per folder, and a row that
+//! says plainly whether the package may also replace files in it. Writing inside
+//! a folder is bounded the way a save is: sibling temp file, rename, text only,
+//! 2 MB, ten writes a minute.
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +38,9 @@ use crate::ext;
 pub const MAX_FOLDERS: usize = 8;
 /// One listing answers with at most this many entries.
 pub const MAX_ENTRIES: usize = 500;
+/// Writes inside a handed-over folder: text only and small. The rate limit is
+/// the shared one from `ext::files` — ten writes a minute, wherever they land.
+pub const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Folder {
@@ -73,6 +78,16 @@ fn check_read_door(db: &Database, ext_id: &str) -> Result<(), String> {
     }
     if ext::grant_of(db, ext_id, "files:read:common").as_deref() != Some("allow") {
         return Err("permission `files:read:common` is not allowed".into());
+    }
+    Ok(())
+}
+
+fn check_write_door(db: &Database, ext_id: &str) -> Result<(), String> {
+    if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{ext_id}` is not enabled"));
+    }
+    if ext::grant_of(db, ext_id, "files:write:common").as_deref() != Some("allow") {
+        return Err("permission `files:write:common` is not allowed".into());
     }
     Ok(())
 }
@@ -124,6 +139,43 @@ pub fn add(db: &Database, ext_id: &str, path: &Path, mode: &str) -> Result<Folde
         return Err(format!("at most {MAX_FOLDERS} folders per extension"));
     }
     let stored = real.to_string_lossy().to_string();
+    // One row per folder: asking for write on a folder the user already handed
+    // over upgrades that row instead of adding a second alias for the same
+    // place. A downgrade request (write → read) is refused, not silently
+    // applied: taking access back is what 「收回」 is for.
+    let existing: Option<(i64, String)> = db
+        .query_row(
+            "SELECT id, mode FROM extension_folders WHERE plugin_id = ?1 AND folder = ?2",
+            rusqlite::params![ext_id, stored],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok();
+    if let Some((id, current)) = existing {
+        if current == "write" && mode == "read" {
+            return Err("this folder is already writable; take it back first".into());
+        }
+        if current != mode {
+            db.execute(
+                "UPDATE extension_folders SET mode = ?2 WHERE id = ?1",
+                rusqlite::params![id, mode],
+            )
+            .map_err(|e| e.to_string())?;
+            let _ = db.execute(
+                "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+                rusqlite::params![
+                    ext_id,
+                    "files:read:common",
+                    format!("folder upgraded to `{mode}`: `{stored}`")
+                ],
+            );
+        }
+        return Ok(Folder {
+            alias: alias_of(id),
+            name: display_name(&real),
+            path: stored,
+            mode: mode.to_string(),
+        });
+    }
     db.execute(
         "INSERT OR IGNORE INTO extension_folders (plugin_id, folder, mode) VALUES (?1, ?2, ?3)",
         rusqlite::params![ext_id, stored, mode],
@@ -300,6 +352,91 @@ pub fn read_file(db: &Database, ext_id: &str, alias: &str, rel: &str) -> Result<
     Ok(serde_json::json!({ "name": name, "size": text.len(), "text": text }))
 }
 
+/// Write one text file inside a handed-over folder, atomically.
+///
+/// The target must resolve inside the folder (same fence as reading), must not
+/// be a directory or a symlink, and its row must say `write`. Bytes go to a
+/// sibling temp file and are renamed over the target, so a crash cannot leave a
+/// half-written file where a whole one used to be.
+pub fn write_file(
+    db: &Database,
+    ext_id: &str,
+    alias: &str,
+    rel: &str,
+    text: &str,
+) -> Result<serde_json::Value, String> {
+    check_write_door(db, ext_id)?;
+    let root = root_of(db, ext_id, alias)?;
+    let mode: String = db
+        .query_row(
+            "SELECT mode FROM extension_folders WHERE plugin_id = ?1 AND folder = ?2",
+            rusqlite::params![ext_id, root.to_string_lossy().to_string()],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if mode != "write" {
+        return Err("that folder was handed over read-only".into());
+    }
+
+    let bytes = text.as_bytes();
+    if bytes.len() > MAX_WRITE_BYTES {
+        return Err(format!(
+            "too long: {} bytes, limit is {MAX_WRITE_BYTES}",
+            bytes.len()
+        ));
+    }
+
+    let trimmed = rel.trim_start_matches('/');
+    if trimmed.is_empty() || trimmed.ends_with('/') {
+        return Err("a save needs a file name, not a folder".into());
+    }
+    // Resolve the *parent* so a new file is allowed, but every step of the
+    // existing path must still live inside the folder.
+    let parent_rel = match trimmed.rfind('/') {
+        Some(i) => &trimmed[..i],
+        None => "",
+    };
+    let parent = resolve_inside(&root, parent_rel)?;
+    if !parent.is_dir() {
+        return Err("that is not a folder".into());
+    }
+    let name = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    if name.is_empty() || name == "." || name == ".." || name.contains('\u{0}') {
+        return Err("that is not a file name".into());
+    }
+    let target = parent.join(name);
+    if let Ok(meta) = std::fs::symlink_metadata(&target) {
+        if meta.file_type().is_symlink() {
+            return Err("refusing to write through a symbolic link".into());
+        }
+        if meta.is_dir() {
+            return Err("that is a directory".into());
+        }
+        if meta.permissions().readonly() {
+            return Err("the file is read-only".into());
+        }
+    }
+
+    super::files::meter_write(ext_id, bytes.len() as u64)?;
+
+    let tmp = parent.join(format!(".{name}.cc-tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write the file: {e}"))?;
+    if let Err(e) = std::fs::rename(&tmp, &target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("cannot replace the file: {e}"));
+    }
+
+    let _ = db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            ext_id,
+            "files:write:common",
+            format!("{} bytes into `{}`", bytes.len(), name)
+        ],
+    );
+    Ok(serde_json::json!({ "name": name, "size": bytes.len() }))
+}
+
 /// Dropping the package drops the rows: a switched-off extension must not keep
 /// folders it can come back to.
 pub fn forget(db: &Database, ext_id: &str) {
@@ -346,7 +483,7 @@ mod tests {
             format!(
                 r#"{{"manifest_version":2,"id":"{id}","name":"Browser","version":"1.0.0",
                     "views":[{{"id":"panel","title":"P","container":"sidebar","entry":"panel.html"}}],
-                    "permissions":["files:read:common"]}}"#
+                    "permissions":["files:read:common","files:write:common"]}}"#
             ),
         )
         .unwrap();
@@ -357,6 +494,7 @@ mod tests {
     fn enabled(fx: &Fx) {
         ext::scan_at(&fx.db, &fx.root);
         ext::set_permission(&fx.db, &fx.id, "files:read:common", "allow").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "files:write:common", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
     }
 
@@ -443,6 +581,67 @@ mod tests {
     }
 
     #[test]
+    fn a_write_row_upgrades_the_same_alias() {
+        let fx = fixture("upgrade");
+        enabled(&fx);
+        let granted = workspace(&fx);
+        let read_row = add(&fx.db, &fx.id, &granted, "read").unwrap();
+        // Read-only row + write permission still off: writing is refused.
+        let err = write_file(&fx.db, &fx.id, &read_row.alias, "a.txt", "x").unwrap_err();
+        assert!(
+            err.contains("not allowed") || err.contains("read-only"),
+            "{err}"
+        );
+
+        ext::set_permission(&fx.db, &fx.id, "files:write:common", "allow").unwrap();
+        let write_row = add(&fx.db, &fx.id, &granted, "write").unwrap();
+        // Same folder, same alias: the row was upgraded, not duplicated.
+        assert_eq!(write_row.alias, read_row.alias);
+        let rows = list(&fx.db, &fx.id).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].mode, "write");
+
+        let info =
+            write_file(&fx.db, &fx.id, &write_row.alias, "./a.txt", " rewritten ").unwrap();
+        assert_eq!(info["name"], "a.txt");
+        assert_eq!(
+            std::fs::read_to_string(granted.join("a.txt")).unwrap(),
+            " rewritten "
+        );
+        let leftovers: Vec<_> = std::fs::read_dir(&granted)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains("cc-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp file left behind");
+    }
+
+    #[test]
+    fn writing_obeys_the_same_fence() {
+        let fx = fixture("writefence");
+        enabled(&fx);
+        let granted = workspace(&fx);
+        ext::set_permission(&fx.db, &fx.id, "files:write:common", "allow").unwrap();
+        let row = add(&fx.db, &fx.id, &granted, "write").unwrap();
+        for bad in ["../outside.txt", "sub/../../outside.txt"] {
+            let err = write_file(&fx.db, &fx.id, &row.alias, bad, "x").unwrap_err();
+            assert!(
+                err.contains("outside the folder") || err.contains("no such entry"),
+                "{bad}: {err}"
+            );
+        }
+        // A path with no file name is not a save.
+        assert!(write_file(&fx.db, &fx.id, &row.alias, "", "x").is_err());
+        assert!(write_file(&fx.db, &fx.id, &row.alias, "sub/", "x").is_err());
+        // And an overlong body writes nothing at all.
+        let huge = "a".repeat(MAX_WRITE_BYTES + 1);
+        assert!(write_file(&fx.db, &fx.id, &row.alias, "big.txt", &huge)
+            .unwrap_err()
+            .starts_with("too long"));
+        assert!(!granted.join("big.txt").exists());
+    }
+
+    #[test]
     fn a_package_cannot_borrow_another_packages_folder() {
         let fx = fixture("borrow");
         enabled(&fx);
@@ -486,6 +685,7 @@ mod tests {
             .contains("not enabled"));
 
         ext::set_permission(&fx.db, &fx.id, "files:read:common", "deny").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "files:write:common", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
         assert!(add(&fx.db, &fx.id, &granted, "read")
             .unwrap_err()

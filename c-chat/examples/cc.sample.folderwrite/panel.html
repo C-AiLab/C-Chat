@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>记一笔</title>
+<style>
+  body{font:13px/1.6 system-ui,sans-serif;margin:12px;color:#222}
+  input,button,textarea{font:inherit;padding:4px 6px;border-radius:6px;border:1px solid #ccc}
+  textarea{width:100%;box-sizing:border-box;height:90px}
+  pre{background:#f5f5f5;padding:8px;border-radius:6px;white-space:pre-wrap;word-break:break-all}
+  .row{display:flex;gap:6px;margin:6px 0}
+</style></head>
+<body>
+<h3 style="margin:0 0 8px">记一笔</h3>
+<p style="color:#666;margin:0 0 8px">先让用户在设置里把某个文件夹「允许写入」，再在这里写一行字。</p>
+<div class="row">
+  <input id="folder" value="d1" size="4" />
+  <input id="name" value="note.txt" />
+  <button id="write">写进去</button>
+</div>
+<textarea id="text">今天试了一下文件夹写入。</textarea>
+<div class="row"><button id="list">看看 d1 里有什么</button></div>
+<pre id="out"></pre>
+<script>
+const out = document.getElementById('out');
+let rid = 0;
+const pending = new Map();
+window.addEventListener('message', (ev) => {
+  const d = ev.data || {};
+  if (d.type === 'cc:dir.result') {
+    const r = pending.get(d.rid);
+    if (r) { pending.delete(d.rid); r(d); }
+  }
+});
+function call(type, body) {
+  return new Promise((resolve) => {
+    const id = ++rid;
+    pending.set(id, resolve);
+    parent.postMessage(Object.assign({ type, rid: id }, body), '*');
+  });
+}
+document.getElementById('write').onclick = async () => {
+  const folder = document.getElementById('folder').value.trim();
+  const path = document.getElementById('name').value.trim();
+  const text = document.getElementById('text').value;
+  const r = await call('cc:dir.write', { folder, path, text });
+  out.textContent = r.ok ? `写好 ${r.name}（${r.size} 字节）` : `失败：${r.error}`;
+  if (r.ok) {
+    const back = await call('cc:dir.read', { folder, path });
+    out.textContent += back.ok ? '\n读回来：\n' + back.text : '\n读不回来：' + back.error;
+  }
+};
+document.getElementById('list').onclick = async () => {
+  const folder = document.getElementById('folder').value.trim();
+  const r = await call('cc:dir.list', { folder, path: '' });
+  out.textContent = r.ok
+    ? r.entries.map((e) => (e.dir ? '[目录] ' : '        ') + e.name).join('\n') || '(空)'
+    : `失败：${r.error}`;
+};
+</script>
+</body>
+</html>

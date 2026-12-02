@@ -728,10 +728,20 @@ export default function ExtensionsSection() {
               </div>
             </div>
 
-            {/* Card 25: folders, but only when the door that needs them is on. */}
-            {e.permissions.some(
+            {/* Card 25/26: folders, but only when a door that needs them is on. */}
+            {(e.permissions.some(
               (p) => p.name === 'files:read:common' && p.state === 'allow',
-            ) && <FolderGrants extId={e.id} />}
+            ) ||
+              e.permissions.some(
+                (p) => p.name === 'files:write:common' && p.state === 'allow',
+              )) && (
+              <FolderGrants
+                extId={e.id}
+                canWrite={e.permissions.some(
+                  (p) => p.name === 'files:write:common' && p.state === 'allow',
+                )}
+              />
+            )}
 
             {/* Card 17: the way out. Quiet until asked for, two clicks wide,
                 and it says out loud what "uninstall" deletes. */}

@@ -10,8 +10,18 @@ import { useAppStore } from '../stores/appStore';
  * This is the only place a folder path is ever shown — to the user, in their own
  * settings. The extension itself only sees `d1`, `d2`, … so the list stays a
  * list of decisions rather than a list of addresses a package could remember.
+ *
+ * Card 26: when the write door is on, each row can be upgraded to writable by
+ * picking the same folder again — the dialog is the yes, the alias just tells us
+ * which row. Downgrading is 「收回」 + hand it over again; no silent narrowing.
  */
-export default function FolderGrants({ extId }: { extId: string }) {
+export default function FolderGrants({
+  extId,
+  canWrite = false,
+}: {
+  extId: string;
+  canWrite?: boolean;
+}) {
   const { t } = useTranslation();
   const showToast = useAppStore((s) => s.showToast);
   const [folders, setFolders] = useState<ExtensionFolder[]>([]);
@@ -37,6 +47,21 @@ export default function FolderGrants({ extId }: { extId: string }) {
     try {
       const folder = await api.extFolderAdd(extId);
       if (folder) setFolders((prev) => [...prev, folder]);
+    } catch (e) {
+      showToast(String(e), 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const upgrade = async (alias: string) => {
+    setBusy(true);
+    try {
+      const folder = await api.extFolderMakeWritable(extId, alias);
+      if (folder) {
+        setFolders((prev) => prev.map((f) => (f.alias === folder.alias ? folder : f)));
+        showToast(t('extensions.foldersNowWritable', { name: folder.name }), 'ok');
+      }
     } catch (e) {
       showToast(String(e), 'err');
     } finally {
@@ -82,6 +107,26 @@ export default function FolderGrants({ extId }: { extId: string }) {
               >
                 {f.path}
               </span>
+              <span
+                className={`text-[9px] px-1 py-0.5 rounded shrink-0 ${
+                  f.mode === 'write'
+                    ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
+                    : 'bg-black/5 dark:bg-white/10 text-text-secondary'
+                }`}
+              >
+                {f.mode === 'write'
+                  ? t('extensions.foldersModeWrite')
+                  : t('extensions.foldersModeRead')}
+              </span>
+              {canWrite && f.mode !== 'write' && (
+                <button
+                  className="text-[10px] text-amber-700 dark:text-amber-400 shrink-0"
+                  onClick={() => void upgrade(f.alias)}
+                  disabled={busy}
+                >
+                  {t('extensions.foldersAllowWrite')}
+                </button>
+              )}
               <button
                 className="text-[10px] text-text-secondary hover:text-red-600 dark:hover:text-red-400 shrink-0"
                 onClick={() => void remove(f.alias)}

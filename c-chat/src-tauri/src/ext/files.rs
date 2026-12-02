@@ -189,6 +189,12 @@ fn mint_read(ext_id: &str, bytes: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Shared write meter for `ext::folders`: a save is a save, wherever the
+/// destination came from.
+pub(crate) fn meter_write(ext_id: &str, bytes: u64) -> Result<(), String> {
+    mint_write(ext_id, bytes)
+}
+
 fn mint_write(ext_id: &str, bytes: u64) -> Result<(), String> {
     let now = Instant::now();
     let mut meters = write_meters();

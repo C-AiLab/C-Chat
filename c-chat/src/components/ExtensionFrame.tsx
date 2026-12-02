@@ -281,6 +281,10 @@ export default function ExtensionFrame({
         } else if (data.type === 'cc:dir.read') {
           const out = await api.extDirRead(extensionId, folder, path);
           replyBoard({ ok: true, ...out });
+        } else if (data.type === 'cc:dir.write') {
+          const text = typeof data.text === 'string' ? data.text : '';
+          const out = await api.extDirWrite(extensionId, folder, path, text);
+          replyBoard({ ok: true, ...out });
         }
       } catch (e) {
         replyBoard({ ok: false, error: String(e) });

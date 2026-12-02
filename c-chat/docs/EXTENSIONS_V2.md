@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 10 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 11 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 11 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`files:write:common`(L3)、`read:messages`(L3)、`send:messages`(L4)、`access:network`(L4)、`http`(L4)。其余 10 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1514,3 +1514,51 @@ error[E0583]: file not found for module `net`
 ### 37.6 门开到这里的样子
 
 10 项可声明、11 项仍只在阶梯表里。剩下的是两类：**"任何地方"**（`files:*:any`、`clipboard:read`）和**"消息的细分"**（`read:messages:*`、`send:messages:*`）。前者的问题是"没有边界可画"，后者的问题是"要先有按会话的可见性规则"。两张都不是靠再加几行限额能答的，所以停在这里是对的：**平台的可信度不取决于清单有多长，而取决于已开的每一扇门都能说清边界在哪。**
+
+### 38 卡 26：`files:write:common`——能改你交进来的文件夹
+
+**一句话**：文件夹的授权不是"能看"就顺带"能改"。写入是另一把钥匙，而且是一格一格给的。
+
+#### 38.1 为什么不是"读了就能写"
+
+读一个文件夹的风险是"它看到了什么"，写一个文件夹的风险是"它能不能替你毁掉什么"。同一个目录，这两件事的后果不对称：看见一份合同和覆盖一份合同，不是同一个量级。所以 `files:read:common` 和 `files:write:common` 是两个独立的问题，用户答了一次不等于答了另一次。
+
+#### 38.2 一行一个文件夹，`mode` 就地升级
+
+不做第二张表。`extension_folders` 那一行多了一个 `mode`（`read` / `write`）：
+
+- 用户先交 `~/文档` 只读，代号 `d1`；后来允许写入，**还是 `d1`**，只是那一行从 `read` 变成 `write`。
+- 包里不会出现"同一个文件夹两个代号"，用户也不会看到两行同一个路径。
+- **降级不做**：`write → read` 被拒绝（`this folder is already writable; take it back first`）。理由很直白——降级是"悄悄收窄"，用户会以为它还读得到。要收窄就「收回」，再交一次只读。**能一眼看懂的权限变化，比能精确表达的变化更值钱。**
+
+升级的动作本身要有"人说的那一句"：前端不直接改行，而是再弹一次原生目录选择器，让用户**把同一个文件夹再选一遍**；选的不是同一个就报 `that is a different folder`。这样"允许写入"永远是一次亲手确认，而不是一个开关。
+
+#### 38.3 `write_file` 的五道关
+
+1. **开关**：包已启用 + `files:write:common` 是 `allow`。
+2. **行**：那个代号对应的行必须是 `write`，否则 `that folder was handed over read-only`。
+3. **围栏**：解析**父目录**（允许新建文件），每一步都必须落在文件夹内；目标若是目录、软链接、只读文件，拒绝。
+4. **体量**：只写文本，≤ 2 MiB。
+5. **频率**：和"另存为"共用 10 次/分钟（`ext::files::mint_write`），写入字节也进同一份额度。
+
+落盘是**同目录临时文件 + rename**（`.<name>.cc-tmp-<pid>`）。中途崩，旧文件依然完整；失败时临时文件会被清掉。审计只记"多少字节写进了哪个文件名"，不记内容。
+
+#### 38.4 落地的位置
+
+- `ext/folders.rs`：`check_write_door`、`add` 的升级语义、`write_file`、`MAX_WRITE_BYTES`。
+- `ext/files.rs`：`meter_write`（对 `folders` 公开的额度入口）。
+- `permissions/mod.rs`：`KNOWN_PERMISSIONS` 10 → **11**，`files:write:common` 从"未实现"数组移出，风险仍是 Medium。
+- `commands/ext.rs`：`ext_dir_write`、`ext_folder_make_writable`（重选同一文件夹）；`main.rs` 注册。
+- 前端：`api.extDirWrite` / `api.extFolderMakeWritable`；`ExtensionFrame` 的 `cc:dir.write`；`FolderGrants` 每行加「只读 / 可写」标记与「允许写入」，写门关着时按钮不出现。
+- 桥接：`docs/BRIDGE.md` §4.13。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.folderwrite`（列出 → 在 `d1` 里写一个 `note-<时间>.txt` → 读回）。
+
+#### 38.5 这一段的验证
+
+- `cargo test`：**248 passed / 0 failed / 0 警告**（卡 26 新增 2 条：同一行升级且不重复、升级后能写且不留临时文件；写入遵守同一道围栏，空路径/目录路径/超长一律不落盘）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+- `main --validate-extension examples/cc.sample.folderwrite` → 退出码 0
+
+#### 38.6 门开到这里的样子
+
+11 项可声明、10 项仍只在阶梯表里。文件这一侧**到顶了**：再往外只剩 `files:*:any`（"任何地方"），那要的不是限额，而是一个"用户凭什么信任一个不需要边界的包"的答案。所以文件这条线在这里收口，下一张卡转去消息的细分。

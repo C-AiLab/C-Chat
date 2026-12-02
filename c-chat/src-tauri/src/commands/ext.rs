@@ -366,6 +366,61 @@ pub async fn ext_folder_add(
     ext::folders::add(&state.db, &id, &path, "read").map(Some)
 }
 
+/// Card 26: upgrade a handed-over folder to writable (same alias, same row).
+#[tauri::command]
+pub async fn ext_folder_make_writable(
+    app: tauri::AppHandle,
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    alias: String,
+) -> Result<Option<ext::folders::Folder>, String> {
+    let state = mgr.current();
+    if ext::grant_of(&state.db, &id, "files:write:common").as_deref() != Some("allow") {
+        return Err("permission `files:write:common` is not allowed".into());
+    }
+    // Re-picking the same folder in the dialog is what "the user said yes to
+    // writing here" means; the alias only tells us which row to compare with.
+    let rows = ext::folders::list(&state.db, &id)?;
+    let row = rows
+        .into_iter()
+        .find(|f| f.alias == alias)
+        .ok_or_else(|| format!("unknown folder `{alias}`"))?;
+    let title = format!("Choose `{}` again to allow writing", row.name);
+
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        app.dialog().file().set_title(&title).blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("the folder dialog failed: {e}"))?;
+
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path = path
+        .into_path()
+        .map_err(|e| format!("the folder dialog returned no path: {e}"))?;
+    let real = path
+        .canonicalize()
+        .map_err(|e| format!("cannot open that folder: {e}"))?;
+    if real.to_string_lossy() != row.path {
+        return Err("that is a different folder".into());
+    }
+    ext::folders::add(&state.db, &id, &real, "write").map(Some)
+}
+
+/// Card 26: write one text file inside a writable folder.
+#[tauri::command]
+pub fn ext_dir_write(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    folder: String,
+    path: String,
+    text: String,
+) -> Result<serde_json::Value, String> {
+    ext::folders::write_file(&mgr.current().db, &id, &folder, &path, &text)
+}
+
 /// Card 25: take a folder back.
 #[tauri::command]
 pub fn ext_folder_remove(

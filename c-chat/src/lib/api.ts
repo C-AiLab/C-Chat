@@ -721,6 +721,12 @@ export const api = {
     }),
   extDirRead: (id: string, folder: string, path: string) =>
     invoke<{ name: string; size: number; text: string }>('ext_dir_read', { id, folder, path }),
+  /** Card 26: write one text file inside a writable folder (atomic, 2 MB). */
+  extDirWrite: (id: string, folder: string, path: string, text: string) =>
+    invoke<{ name: string; size: number }>('ext_dir_write', { id, folder, path, text }),
+  /** Card 26: upgrade one handed-over folder to writable, by picking it again. */
+  extFolderMakeWritable: (id: string, alias: string) =>
+    invoke<ExtensionFolder | null>('ext_folder_make_writable', { id, alias }),
   /** Card 13: a view's own log, kept in a bounded in-memory ring per package.
    *  The bridge refuses lines from packages that are not enabled. */
   extLog: (id: string, level: string, text: string) =>

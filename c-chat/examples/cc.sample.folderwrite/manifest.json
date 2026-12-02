@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.folderwrite",
+  "name": "记一笔",
+  "version": "1.0.0",
+  "description": "卡 26 的最小样例：在你允许写入的文件夹里新建一个文本文件，再读回来。写入是原子落盘，只写文本，2 MB 以内。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "记一笔",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "在 d1 里写一个 note-*.txt，然后读回来"
+    }
+  ],
+  "permissions": ["files:read:common", "files:write:common"]
+}

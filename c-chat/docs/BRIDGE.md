@@ -260,6 +260,23 @@ parent.postMessage({ type: 'cc:dir.read', rid: 7, folder: 'd1', path: 'sub/a.txt
 - **读文件**：只读纯文本、≤ **1 MiB**，和"你选的文件"共用同一份额度（**30 次/分钟**、**8 MiB/分钟**）。
 - 用户收回文件夹的那一刻，这个代号就作废（`unknown folder …`）。
 
+### 4.13 往文件夹里写：`cc:dir.write`
+
+```js
+parent.postMessage(
+  { type: 'cc:dir.write', rid: 8, folder: 'd1', path: 'notes/今日.txt', text: '内容' },
+  '*',
+);
+// → { type: 'cc:dir.result', rid: 8, ok: true, name: '今日.txt', size: 6 }
+```
+
+- **同一个代号，多一个开关。** 文件夹行上记着 `read` 还是 `write`：用户在设置里把某个已交的文件夹"允许写入"，那一行就地升级，代号不变。所以 `cc:dir.write` 用的 `folder` 和 `cc:dir.list` / `cc:dir.read` 一模一样。
+- **门是两把锁**：权限 `files:write:common` 得是 `allow`，那个文件夹行也得是 `write`。少一把就回错，不会默默降级。
+- **围栏和读一样**：解析父目录再拼文件名，`..` / 绝对路径 / 指到外面的软链接都出不去。目标若是目录、软链接、只读文件，直接拒绝。
+- **原子落盘**：先在同目录写 `.<name>.cc-tmp-<pid>`，再 rename 盖过去。中途崩，旧文件还是完整的。
+- **限额**：只写文本，≤ **2 MiB**，和"另存为"共用 **10 次/分钟**。
+- 新建文件是允许的（父目录必须在文件夹内且存在）；但 `''`、`sub/` 这种没有文件名的路径不是一次保存。
+
 加法，`bridge` 仍然是 `1`。
 
 ## 5 宿主 → 视图

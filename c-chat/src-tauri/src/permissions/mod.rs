@@ -80,6 +80,8 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 25: folders the user hands over one by one. The permission opens the
     // question; the `extension_folders` row is the answer.
     "files:read:common",
+    // Card 26: the same rows, upgraded to writable one at a time.
+    "files:write:common",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -98,6 +100,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "files:read:picked" => RiskLevel::Medium,
         "files:write:picked" => RiskLevel::Medium,
         "files:read:common" => RiskLevel::Medium,
+        "files:write:common" => RiskLevel::Medium,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -320,7 +323,10 @@ mod tests {
         // Card 25: a whole folder, one the user handed over.
         assert!(KNOWN_PERMISSIONS.contains(&"files:read:common"));
         assert_eq!(risk_of("files:read:common"), RiskLevel::Medium);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 10);
+        // Card 26: and the writable half of the same rows.
+        assert!(KNOWN_PERMISSIONS.contains(&"files:write:common"));
+        assert_eq!(risk_of("files:write:common"), RiskLevel::Medium);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 11);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -432,9 +438,9 @@ mod tests {
         // Defined ≠ declareable: a manifest may only name what the code backs.
         let unimplemented = [
             // `notify` left this list in card 21: ext::notify now raises one.
-            // `files:read:picked` left it in card 23, `files:write:picked` in 24,
-            // `files:read:common` in 25. `clipboard:write` left it in card 22.
-            "files:write:common",
+            // `files:read:picked` left in card 23, `files:write:picked` in 24,
+            // `files:read:common` in 25, `files:write:common` in 26.
+            // `clipboard:write` left it in card 22.
             "read:messages:text",
             "read:messages:media",
             "read:messages:custom",

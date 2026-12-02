@@ -255,7 +255,12 @@
       "filesReadPicked": "只能在你亲手从系统对话框里选中一个文件之后读它，且只读纯文本（每次最多 1 MB），包拿不到文件路径",
       "filesWritePicked": "只能往你在「另存为」对话框里亲手指定的那一个文件写纯文本（每次最多 2 MB），覆盖前系统会先问你",
       "filesReadCommon": "只能读你在这里逐个交给它的文件夹（最多 8 个），只读纯文本，每次最多 1 MB"
-    }
+    },
+    "foldersModeRead": "只读",
+    "foldersModeWrite": "可写",
+    "foldersAllowWrite": "允许写入",
+    "foldersNowWritable": "“{{name}}”现在可以写了",
+    "foldersAddWrite": "添加可写文件夹…"
   },
   "files": {
     "badgeCancelled": "[已取消]",
