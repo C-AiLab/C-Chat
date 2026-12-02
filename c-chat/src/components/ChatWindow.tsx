@@ -18,6 +18,7 @@ import TelemetryPanel from './TelemetryPanel';
 import PluginMessageBody from './DirectiveRenderer';
 import ExtensionFrame from './ExtensionFrame';
 import SuggestPopover, { type SuggestItem } from './SuggestPopover';
+import ForwardPicker from './ForwardPicker';
 
 interface CtxMenu {
   x: number;
@@ -597,6 +598,8 @@ export default function ChatWindow() {
   const [lightbox, setLightbox] = useState<MessageRow | null>(null);
   // Dev telemetry sidebar target (dev mode only entry point).
   const [telemetryMsg, setTelemetryMsg] = useState<MessageRow | null>(null);
+  // Message being forwarded; non-null opens the target picker.
+  const [forwarding, setForwarding] = useState<MessageRow | null>(null);
 
   // --- Composer: @-mentions + /-commands ---------------------------------
   //
@@ -1271,6 +1274,10 @@ export default function ChatWindow() {
           void copyMsgText(m);
         },
       });
+      // Forwarding copies the text itself; a recalled row has none left.
+      if (!m.is_recalled) {
+        items.push({ label: t('chat.forward'), action: () => setForwarding(m) });
+      }
     }
     if (m.sender_peer_id === profile?.peer_id && m.transfer_id) {
       const inFlight =
@@ -1691,6 +1698,9 @@ export default function ChatWindow() {
 
       {/* Fullscreen image viewer (original via backend, Esc/click to close) */}
       {lightbox && <ImageLightbox msg={lightbox} onClose={() => setLightbox(null)} />}
+
+      {/* Forward target picker (friends + groups, click sends) */}
+      {forwarding && <ForwardPicker msg={forwarding} onClose={() => setForwarding(null)} />}
 
       {/* Dev-mode message telemetry sidebar (ℹ entry on the hover bar) */}
       {telemetryMsg && (

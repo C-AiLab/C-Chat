@@ -667,6 +667,19 @@ function notificationBody(msg: MessageRow, showContent: boolean): string {
     return `${i18n.t('notification.file')} ${msg.file_name ?? ''}`.trim();
   }
   if (msg.content_type.startsWith('plugin:')) return i18n.t('plugins.notificationText');
+  if (msg.content_type === 'card') {
+    // Cards are JSON. A notification must show the forwarded text, not a wall
+    // of braces, so pull the first text row out and fall back to the card
+    // title if the payload is not a card we understand.
+    try {
+      const card = (JSON.parse(msg.content) as { card?: { title?: string; rows?: { type?: string; text?: string }[] } }).card;
+      const first = card?.rows?.find((r) => r.type === 'text' && typeof r.text === 'string');
+      const raw = first?.text ?? card?.title ?? '';
+      return raw.length > 50 ? `${raw.slice(0, 50)}…` : raw;
+    } catch {
+      return i18n.t('notification.newMessage');
+    }
+  }
   const text = msg.content ?? '';
   return text.length > 50 ? `${text.slice(0, 50)}…` : text;
 }

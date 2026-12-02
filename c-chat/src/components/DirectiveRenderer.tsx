@@ -155,7 +155,7 @@ function DirectiveRenderer({
   own: boolean;
 }) {
   const { t } = useTranslation();
-  const { title, rows, squad } = directive.card;
+  const { title, rows, squad, style } = directive.card;
 
   // -- squad-invite: the tactical squad invitation card ---------------------
   if (squad) {
@@ -219,6 +219,29 @@ function DirectiveRenderer({
     );
   }
 
+  // -- forward: an excerpt someone passed along ------------------------------
+  // Deliberately plain: a name, a rule down the left edge, and the text. No
+  // avatar, no timestamp — the outer bubble already carries those for the
+  // person who pressed "forward", and the card must not pretend the original
+  // author is in this conversation.
+  if (style === 'forward') {
+    const body = rows.find((r) => r.type === 'text');
+    return (
+      <div
+        className={`min-w-[180px] rounded-xl border-l-2 pl-3 pr-2.5 py-1.5 ${
+          own ? 'border-white/40 bg-white/10' : 'border-primary/40 bg-black/[0.03]'
+        }`}
+      >
+        <div className={`text-[10px] tracking-wide ${own ? 'text-white/70' : 'text-text-secondary'}`}>
+          {title ? t('chat.forwardedFrom', { name: title }) : t('chat.forwardedMember')}
+        </div>
+        {body ? (
+          <div className="mt-0.5 whitespace-pre-wrap text-[13px] leading-relaxed">{body.text}</div>
+        ) : null}
+      </div>
+    );
+  }
+
   // -- generic card (P0-a layout, unchanged) ---------------------------------
   return (
     <div className="flex flex-col gap-1.5 min-w-[180px]">
@@ -264,7 +287,9 @@ export default function PluginMessageBody({ msg, own }: { msg: MessageRow; own: 
         {/* Native slash-command cards (content_type "card") carry no plugin
             id — they are produced by the Rust command dispatcher itself. */}
         {msg.content_type === 'card'
-          ? t('command.badge')
+          ? directive.card.style === 'forward'
+            ? t('chat.forwardBadge')
+            : t('command.badge')
           : `${t('plugins.badge')} · ${pluginId}`}
       </div>
     </div>

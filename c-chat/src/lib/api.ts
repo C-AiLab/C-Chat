@@ -557,6 +557,9 @@ export const api = {
 
   sendMessage: (chatId: string, chatType: string, content: string, mentions?: string[]) =>
     invoke<MessageRow>('send_message', { chatId, chatType, content, mentions }),
+  // Copy a text message into another conversation as a forward card.
+  forwardMessage: (messageId: number, chatId: string, chatType: string) =>
+    invoke<MessageRow>('forward_message', { messageId, chatId, chatType }),
   retryMessage: (messageId: number) =>
     invoke<MessageRow>('retry_message', { messageId }),
   getMessages: (chatId: string, limit = 100, offset = 0) =>

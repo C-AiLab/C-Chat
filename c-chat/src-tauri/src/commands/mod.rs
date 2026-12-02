@@ -621,6 +621,37 @@ pub async fn send_message(
     }
 }
 
+/// Forward one message into another conversation.
+///
+/// The copy is sent as a native card, so it renders as a small titled block on
+/// every client — including builds that predate forwarding. Only plain text can
+/// be forwarded: an image or file row points at a transfer that belongs to the
+/// original conversation, and re-pointing it would hand the recipient a dead
+/// handle. Recalled messages are refused for the obvious reason.
+#[tauri::command]
+pub async fn forward_message(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    message_id: i64,
+    chat_id: String,
+    chat_type: String,
+) -> Result<messaging::MessageRow, String> {
+    let state = mgr.current();
+    let src = messaging::get_message(&state.db, message_id).ok_or("message_not_found")?;
+    if src.is_recalled {
+        return Err("forward_recalled".into());
+    }
+    if src.content_type != "text" {
+        return Err("forward_text_only".into());
+    }
+    let card = messaging::forward_card(&src.sender_username, &src.content);
+    if chat_type == "group" {
+        messaging::send_group_typed(&state, &app, &chat_id, "card", &card, Vec::new()).await
+    } else {
+        messaging::send_direct_typed(&state, &app, &chat_id, "card", &card, Vec::new()).await
+    }
+}
+
 #[tauri::command]
 pub fn get_messages(
     mgr: State<'_, Arc<AccountManager>>,

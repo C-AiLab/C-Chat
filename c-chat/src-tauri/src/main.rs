@@ -878,6 +878,7 @@ fn run_app() -> Result<(), String> {
             commands::leave_group,
             commands::get_receipt_counts,
             commands::send_message,
+            commands::forward_message,
             commands::retry_message,
             commands::get_messages,
             commands::toggle_fold_messages,

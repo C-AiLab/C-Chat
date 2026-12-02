@@ -371,6 +371,32 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
     .ok()
 }
 
+/// Longest excerpt a forwarded card carries. The original may be up to the
+/// text-message ceiling; a forward is an excerpt with a name on it, not a
+/// second copy of the whole conversation.
+pub const FORWARD_MAX_CHARS: usize = 2000;
+
+/// Build the payload for a forwarded message.
+///
+/// It travels as `content_type = "card"` — the native directive type the slash
+/// commands already produce — with `style: "forward"`. That choice is the whole
+/// compatibility story: every build, including ones older than this feature,
+/// already knows how to parse a card, so a forwarded message shows up as a
+/// small titled block instead of raw JSON. `title` carries the original author;
+/// the UI supplies the words "forwarded from", so the backend stays language
+/// neutral.
+pub fn forward_card(sender: &str, body: &str) -> String {
+    let clipped: String = body.trim().chars().take(FORWARD_MAX_CHARS).collect();
+    serde_json::json!({
+        "card": {
+            "style": "forward",
+            "title": sender.trim(),
+            "rows": [{ "type": "text", "text": clipped }]
+        }
+    })
+    .to_string()
+}
+
 /// Update a message's delivery state in the database (no UI event).
 pub fn set_message_delivery(db: &Database, id: i64, state: &str) {
     let sent = if state == "sent" { 1 } else { 0 };
@@ -1999,5 +2025,21 @@ mod tests {
         let rows = get_messages(&db, "ALICE", 10, 0);
         assert!(rows[0].is_recalled);
         assert_eq!(rows[0].content, "");
+    }
+
+    #[test]
+    fn forward_card_is_a_parseable_card_with_author_and_clipped_text() {
+        let long = "x".repeat(FORWARD_MAX_CHARS + 50);
+        let raw = forward_card("  alice  ", &long);
+        let v: serde_json::Value = serde_json::from_str(&raw).expect("forward card is valid JSON");
+        assert_eq!(v["card"]["style"], "forward");
+        // Whitespace around the author name is dropped; the body is clipped to
+        // the excerpt ceiling rather than sent at full length.
+        assert_eq!(v["card"]["title"], "alice");
+        assert_eq!(v["card"]["rows"][0]["type"], "text");
+        assert_eq!(
+            v["card"]["rows"][0]["text"].as_str().unwrap().chars().count(),
+            FORWARD_MAX_CHARS
+        );
     }
 }
