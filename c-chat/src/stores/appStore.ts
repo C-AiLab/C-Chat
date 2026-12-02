@@ -856,7 +856,7 @@ function registerEventHandlers(
 
   listenEvent<FriendRow | null>(EVENTS.friendRequest, (req) => {
     get().refreshFriends();
-    get().showToast('📩 ' + 'New friend request', 'ok');
+    get().showToast('📩 ' + i18n.t('friends.newRequest'), 'ok');
     (async () => {
       if (!(await windowHidden())) return;
       const showContent = get().notifyContent;

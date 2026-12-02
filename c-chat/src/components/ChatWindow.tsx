@@ -249,6 +249,36 @@ function statusBadge(status?: string | null, own?: boolean, transferId?: string,
   return 'badgeWaiting';
 }
 
+/** Line icons for the meta row under a bubble. Inline SVG in `currentColor`
+ *  so they sit in the same gray as the timestamp instead of shipping a font. */
+function IconCopy() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5.2" y="5.2" width="8" height="8" rx="1.6" />
+      <path d="M3 10.2V3.9a1 1 0 0 1 1-1h6.3" />
+    </svg>
+  );
+}
+
+function IconForward() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.4 3.6 13.6 7.1l-4.2 3.5" />
+      <path d="M13.4 7.1H7.2a4 4 0 0 0-4 4v1.3" />
+    </svg>
+  );
+}
+
+function IconInfo() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 7.4v4" />
+      <path d="M8 4.9h.01" />
+    </svg>
+  );
+}
+
 function MessageBubble({
   msg,
   own,
@@ -258,6 +288,7 @@ function MessageBubble({
   onOpenFile,
     onOpenImage,
     onCopyText,
+    onForward,
     devMode,
     onOpenTelemetry,
     onRetryMessage,
@@ -273,6 +304,8 @@ function MessageBubble({
     onOpenImage: (m: MessageRow) => void;
     /** Shared copy handler (hover bar + right-click menu use the same one). */
     onCopyText: (m: MessageRow) => void;
+    /** Open the forward target picker for this message. */
+    onForward: (m: MessageRow) => void;
     devMode: boolean;
     onOpenTelemetry: (m: MessageRow) => void;
     /** Retry a failed text delivery (server-side pending->failed path). */
@@ -311,13 +344,9 @@ function MessageBubble({
       <div className={`group flex ${own ? 'justify-end' : 'justify-start'} mb-2`}>
         <div className={`flex flex-col gap-1 ${own ? 'items-end' : 'items-start'}`}>
           <span className="select-none text-xs italic text-text-secondary/70">{notice}</span>
-          {/* Recalled rows keep the hover bar (time only, still right-aligned)
-              but never the copy/info entries — there is no content left. */}
-          <div
-            className="flex select-none items-center gap-1 self-end pr-1 text-[11px]
-                       text-text-secondary opacity-0 transition-opacity duration-150
-                       group-hover:opacity-100"
-          >
+          {/* Recalled rows keep the meta row (time only) but never the
+              copy/forward/detail icons — there is no content left. */}
+          <div className="flex select-none items-center gap-1 self-start pl-1.5 text-[11px] leading-none text-text-secondary/70">
             {formatTime(msg.timestamp, t)}
           </div>
         </div>
@@ -417,16 +446,12 @@ function MessageBubble({
             </div>
           )}
         </div>
-        {/* Hover action bar — uniformly right-aligned under the bubble
-            (self-end) no matter which side the bubble sits on:
-            [time + status] [⧉ copy] [ℹ telemetry, dev mode only].
-            opacity keeps the row's space reserved so nothing shifts on hover. */}
-        <div
-          className="flex select-none items-center gap-1 self-end pr-1 text-[11px]
-                     text-text-secondary opacity-0 transition-opacity duration-150
-                     group-hover:opacity-100"
-        >
-          {formatTime(msg.timestamp, t)}
+        {/* Meta row under the bubble: the time stays visible in quiet gray,
+            the icon actions (copy / forward / details) appear on hover. The
+            row hugs the bubble's left edge and lives outside it, so nothing
+            competes with the text and nothing shifts when icons show up. */}
+        <div className="flex select-none items-center gap-1 self-start pl-1.5 text-[11px] leading-none text-text-secondary/70">
+          <span className="tabular-nums">{formatTime(msg.timestamp, t)}</span>
           {own && delivery === 'failed' && (
             <button
               className="text-red-500 font-bold leading-none px-0.5 hover:text-red-600"
@@ -448,33 +473,47 @@ function MessageBubble({
           {own && receiptCount !== undefined && receiptCount > 0 && (
             <span className="text-primary">✓✓ {receiptCount}</span>
           )}
-          {/* Trailing actions (⧉ copy on text rows, ℹ telemetry in dev mode) —
-              inlined back from the removed ui/defaults/MessageActionsExtra
-              (verbatim JSX, see docs/PLUGIN_EXCISION.md). */}
-          {msg.content_type === 'text' && (
-            <button
-              className="rounded px-1 py-0.5 transition-colors hover:bg-surface-alt"
-              title={t('common.copy')}
-              onClick={(e) => {
-                e.stopPropagation();
-                onCopyText(msg);
-              }}
-            >
-              ⧉
-            </button>
-          )}
-          {devMode && (
-            <button
-              className="rounded px-1 py-0.5 transition-colors hover:bg-surface-alt"
-              title={t('telemetry.open')}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTelemetry(msg);
-              }}
-            >
-              ℹ
-            </button>
-          )}
+          {/* Trailing actions: quiet gray line icons, revealed on hover.
+              Copy and forward only exist for text rows (there is no text
+              payload to copy elsewhere); details is dev-mode only. */}
+          <span className="ml-0.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+            {msg.content_type === 'text' && (
+              <button
+                className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
+                title={t('common.copy')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCopyText(msg);
+                }}
+              >
+                <IconCopy />
+              </button>
+            )}
+            {msg.content_type === 'text' && (
+              <button
+                className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
+                title={t('chat.forwardAction')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onForward(msg);
+                }}
+              >
+                <IconForward />
+              </button>
+            )}
+            {devMode && (
+              <button
+                className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
+                title={t('telemetry.open')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTelemetry(msg);
+                }}
+              >
+                <IconInfo />
+              </button>
+            )}
+          </span>
         </div>
       </div>
     </div>
@@ -1325,6 +1364,9 @@ export default function ChatWindow() {
       onOpenImage={opts?.noMenu ? () => {} : openImage}
       onCopyText={(x) => {
         void copyMsgText(x);
+      }}
+      onForward={(x) => {
+        if (!x.is_recalled) setForwarding(x);
       }}
       devMode={devMode}
       onOpenTelemetry={setTelemetryMsg}

@@ -33,6 +33,11 @@ export default function Main() {
   const dismissToast = useAppStore((s) => s.dismissToast);
   const netStatus = useAppStore((s) => s.netStatus);
   const unread = useAppStore((s) => s.unread);
+  // Incoming friend requests are only visible inside the friends tab; a badge
+  // on the tab itself is the only thing that tells someone to go look.
+  const friendRequests = useAppStore((s) =>
+    s.friends.reduce((n, f) => n + (!f.is_accepted && f.is_incoming ? 1 : 0), 0),
+  );
   const markAllRead = useAppStore((s) => s.markAllRead);
   const refreshNetStatus = useAppStore((s) => s.refreshNetStatus);
   const [tab, setTab] = useState<'friends' | 'groups' | 'ext'>('friends');
@@ -168,7 +173,14 @@ export default function Main() {
               }`}
               onClick={() => setTab('friends')}
             >
-              {t('friends.title')}
+              <span className="relative inline-block">
+                {t('friends.title')}
+                {friendRequests > 0 && (
+                  <span className="absolute -top-1.5 -right-3 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[10px] leading-4 text-center">
+                    {friendRequests}
+                  </span>
+                )}
+              </span>
             </button>
             <button
               className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
