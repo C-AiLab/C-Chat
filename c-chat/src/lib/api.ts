@@ -706,6 +706,10 @@ export const api = {
       text,
       suggestedName: suggestedName ?? null,
     }),
+  /** Card 31: send a picture the user picked into the conversation on screen.
+   *  The handle comes from `cc:file.pick`; the host reads the bytes. */
+  extChatSendMedia: (id: string, chatId: string, chatType: string, handle: string) =>
+    invoke<unknown>('ext_chat_send_media', { id, chatId, chatType, handle }),
   /** Card 30: the user allows exactly one clipboard read, valid for a minute.
    *  Returns the ticket's lifetime in seconds. */
   extClipboardAllowRead: (id: string) =>

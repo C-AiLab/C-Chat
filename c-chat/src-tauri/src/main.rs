@@ -919,6 +919,7 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_net_send,
             commands::ext::ext_chat_send,
             commands::ext::ext_messages_read,
+            commands::ext::ext_chat_send_media,
             commands::ext::ext_clipboard_allow_read,
             commands::ext::ext_clipboard_read,
             commands::ext::ext_messages_media,

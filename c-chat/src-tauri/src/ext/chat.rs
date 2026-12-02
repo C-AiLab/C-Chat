@@ -79,11 +79,13 @@ fn take_slot(ext_id: &str, now: Instant) -> Result<(), String> {
 /// Forget a package's counters (uninstall / disable).
 pub fn forget(ext_id: &str) {
     buckets().remove(ext_id);
+    media_buckets().remove(ext_id);
 }
 
 /// Forget every package's counters (account switch / profile teardown).
 pub fn forget_all() {
     buckets().clear();
+    media_buckets().clear();
 }
 
 /// Trim, reject empty, strip control characters (newlines survive), cap length
@@ -124,6 +126,129 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
         return Err("permission `send:messages:text` is not allowed".into());
     }
     Ok(())
+}
+
+// ---- pictures (card 31) ----------------------------------------------------
+
+/// One picture every few seconds, and six a minute. An image is kilobytes to
+/// megabytes and lands as a bubble on somebody else's screen.
+pub const MEDIA_MIN_GAP: Duration = Duration::from_secs(5);
+pub const MEDIA_MAX_PER_MINUTE: usize = 6;
+/// An image someone might actually send, not a disk image.
+pub const MAX_MEDIA_BYTES: u64 = 8 * 1024 * 1024;
+
+struct MediaBucket {
+    last: Instant,
+    recent: Vec<Instant>,
+}
+
+fn media_buckets() -> MutexGuard<'static, HashMap<String, MediaBucket>> {
+    static B: OnceLock<Mutex<HashMap<String, MediaBucket>>> = OnceLock::new();
+    B.get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn take_media_slot(ext_id: &str, now: Instant) -> Result<(), String> {
+    let mut map = media_buckets();
+    let b = map.entry(ext_id.to_string()).or_insert_with(|| MediaBucket {
+        last: now - MEDIA_MIN_GAP,
+        recent: Vec::new(),
+    });
+    if now.duration_since(b.last) < MEDIA_MIN_GAP {
+        return Err(format!(
+            "too soon: wait {}s between pictures",
+            MEDIA_MIN_GAP.as_secs()
+        ));
+    }
+    b.recent.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+    if b.recent.len() >= MEDIA_MAX_PER_MINUTE {
+        return Err(format!(
+            "rate limit: {MEDIA_MAX_PER_MINUTE} pictures per minute"
+        ));
+    }
+    b.last = now;
+    b.recent.push(now);
+    Ok(())
+}
+
+fn check_media_service(db: &Database, ext_id: &str) -> Result<(), String> {
+    if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
+        return Err(format!("extension `{ext_id}` is not enabled"));
+    }
+    if ext::grant_of(db, ext_id, "send:messages:media").as_deref() != Some("allow") {
+        return Err("permission `send:messages:media` is not allowed".into());
+    }
+    Ok(())
+}
+
+/// Everything that can be checked without a live account: the door, the handle,
+/// the kind, the size. Split out so the rules are testable without an AppState.
+fn vet_media(
+    db: &Database,
+    ext_id: &str,
+    handle: &str,
+) -> Result<(std::path::PathBuf, String, u64), String> {
+    check_media_service(db, ext_id)?;
+    let (path, name, size) = super::files::path_of(ext_id, handle)?;
+    if !crate::files::is_image_name(&name) {
+        return Err("only pictures can be sent this way".into());
+    }
+    if size > MAX_MEDIA_BYTES {
+        return Err(format!("too large: {size} bytes, limit is {MAX_MEDIA_BYTES}"));
+    }
+    Ok((path, name, size))
+}
+
+/// Send one picture the user picked, into the conversation on screen.
+///
+/// The bytes come from a picked handle, never from a path: a view cannot send a
+/// file it was not handed. Images only, up to 8 MB, five seconds apart. There is
+/// deliberately no caption parameter — a caption is a text message, and text
+/// messages already carry the package's name in front. Letting an image carry
+/// text would create a bubble whose provenance depends on a field the package
+/// controls.
+pub async fn send_media<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    ext_id: &str,
+    chat_id: &str,
+    chat_type: &str,
+    handle: &str,
+) -> Result<crate::files::TransferInfo, String> {
+    if chat_id.trim().is_empty() {
+        return Err("no conversation is open for this view".into());
+    }
+    let (path, _name, size) = vet_media(&state.db, ext_id, handle)?;
+    match chat_type {
+        "direct" => {}
+        "group" => {
+            let known = crate::groups::get_groups(&state.db)
+                .into_iter()
+                .any(|g| g.topic == chat_id && !g.disbanded);
+            if !known {
+                return Err("this account is not in that group".into());
+            }
+        }
+        other => return Err(format!("unsupported chat type `{other}`")),
+    }
+    take_media_slot(ext_id, Instant::now())?;
+
+    let row = if chat_type == "group" {
+        crate::files::send_group_file(state, app, chat_id, &path.to_string_lossy()).await?
+    } else {
+        crate::files::send_file(state, app, chat_id, &path.to_string_lossy()).await?
+    };
+
+    let _ = state.db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+        rusqlite::params![
+            ext_id,
+            "chat:send-media",
+            format!("{size} bytes into {chat_type} {chat_id}")
+        ],
+    );
+    Ok(row)
 }
 
 /// Called by a view, never by the wasm guest.
@@ -218,6 +343,80 @@ mod tests {
         assert!(early.starts_with("too soon"), "{early}");
         assert!(take_slot(id, t0 + MIN_GAP).is_ok());
         forget(id);
+    }
+
+    #[test]
+    fn a_picture_needs_its_own_grant_a_handle_and_an_image() {
+        use std::path::PathBuf;
+
+        struct Fx {
+            db: Database,
+            root: PathBuf,
+            id: String,
+        }
+        impl Drop for Fx {
+            fn drop(&mut self) {
+                forget(&self.id);
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+
+        let root = std::env::temp_dir().join(format!(
+            "cchat-sendmedia-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("ext")).unwrap();
+        let db = Database::new(&root.join("data.db")).unwrap();
+        let id = "cc.chat.media".to_string();
+        let dir = root.join("ext").join(&id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("manifest.json"),
+            r#"{"manifest_version":2,"id":"cc.chat.media","name":"Shots","version":"1.0.0",
+                "views":[{"id":"panel","title":"P","container":"sidebar","entry":"panel.html"}],
+                "permissions":["files:read:picked","send:messages:media"]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("panel.html"), "<html></html>").unwrap();
+        let fx = Fx { db, root: root.join("ext"), id };
+
+        ext::scan_at(&fx.db, &fx.root);
+        ext::set_permission(&fx.db, &fx.id, "send:messages:media", "deny").unwrap();
+        ext::set_permission(&fx.db, &fx.id, "files:read:picked", "allow").unwrap();
+        ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
+
+        // Two small files: one picture, one not.
+        let png = root.join("shot.png");
+        let txt = root.join("notes.txt");
+        std::fs::write(&png, [0x89u8, b'P', b'N', b'G']).unwrap();
+        std::fs::write(&txt, "hello").unwrap();
+        let shot = super::super::files::pick(&fx.db, &fx.id, &png).unwrap();
+        let notes = super::super::files::pick(&fx.db, &fx.id, &txt).unwrap();
+        let shot = shot["handle"].as_str().unwrap().to_string();
+        let notes = notes["handle"].as_str().unwrap().to_string();
+
+        // Permission "no": refused before the handle is even looked at.
+        assert!(vet_media(&fx.db, &fx.id, &shot)
+            .unwrap_err()
+            .contains("send:messages:media"));
+
+        ext::set_permission(&fx.db, &fx.id, "send:messages:media", "allow").unwrap();
+        // A handle that belongs to nobody is not a file.
+        assert!(vet_media(&fx.db, &fx.id, "f99").unwrap_err().contains("unknown handle"));
+        // A picked file that is not a picture is not a picture.
+        assert!(vet_media(&fx.db, &fx.id, &notes)
+            .unwrap_err()
+            .contains("only pictures"));
+        // The picture passes, and nothing but the path leaves.
+        let (path, name, size) = vet_media(&fx.db, &fx.id, &shot).unwrap();
+        assert_eq!(name, "shot.png");
+        assert_eq!(size, 4);
+        assert!(path.ends_with("shot.png"));
     }
 
     #[test]

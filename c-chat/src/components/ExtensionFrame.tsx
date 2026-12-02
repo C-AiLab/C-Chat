@@ -357,6 +357,10 @@ export default function ExtensionFrame({
         if (data.type === 'cc:chat.send') {
           const row = await api.extChatSend(extensionId, chatId, chatType, text);
           replyChat({ ok: true, id: row.id });
+        } else if (data.type === 'cc:chat.sendMedia') {
+          const handle = typeof data.handle === 'string' ? data.handle : '';
+          await api.extChatSendMedia(extensionId, chatId, chatType, handle);
+          replyChat({ ok: true });
         }
       } catch (e) {
         replyChat({ ok: false, error: String(e) });

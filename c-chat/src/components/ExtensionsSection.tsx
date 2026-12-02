@@ -64,6 +64,7 @@ const PERM_KEY: Record<string, string> = {
   'read:messages:text': 'readMessagesText',
   'read:messages:media': 'readMessagesMedia',
   'send:messages:text': 'sendMessagesText',
+  'send:messages:media': 'sendMessagesMedia',
 };
 
 function permKey(name: string): string {

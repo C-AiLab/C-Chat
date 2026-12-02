@@ -166,6 +166,26 @@ pub fn pick(db: &Database, ext_id: &str, path: &Path) -> Result<serde_json::Valu
     Ok(body)
 }
 
+/// The file behind a handle, for the one caller that may use it as bytes rather
+/// than text: sending it as a picture. The path never leaves the host.
+pub(crate) fn path_of(
+    ext_id: &str,
+    handle: &str,
+) -> Result<(PathBuf, String, u64), String> {
+    let shelves = shelves();
+    let shelf = shelves.get(ext_id).ok_or("no files were picked")?;
+    let picked = shelf
+        .by_handle
+        .get(handle)
+        .ok_or_else(|| format!("unknown handle `{handle}`"))?;
+    let meta = std::fs::metadata(&picked.path)
+        .map_err(|_| "that file is no longer there; pick it again".to_string())?;
+    if !meta.is_file() {
+        return Err("that file is no longer there; pick it again".into());
+    }
+    Ok((picked.path.clone(), picked.name.clone(), meta.len()))
+}
+
 /// Shared read meter. `ext::folders` spends from the same minute as a picked
 /// file: reading is reading, wherever the bytes came from.
 pub(crate) fn meter_read(ext_id: &str, bytes: u64) -> Result<(), String> {

@@ -94,6 +94,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 30: reading the clipboard. The permission only makes the question
     // possible; a ticket the user minted is what makes one read happen.
     "clipboard:read",
+    // Card 31: putting a picture the user picked into the conversation. The
+    // bytes come from a handle, never from a path the package chose.
+    "send:messages:media",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -117,6 +120,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "read:messages:media" => RiskLevel::Medium,
         "send:messages:text" => RiskLevel::High,
         "clipboard:read" => RiskLevel::High,
+        "send:messages:media" => RiskLevel::High,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -354,7 +358,10 @@ mod tests {
         // Card 30: clipboard reads, one ticket at a time.
         assert!(KNOWN_PERMISSIONS.contains(&"clipboard:read"));
         assert_eq!(risk_of("clipboard:read"), RiskLevel::High);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 15);
+        // Card 31: pictures into the chat, from a picked handle only.
+        assert!(KNOWN_PERMISSIONS.contains(&"send:messages:media"));
+        assert_eq!(risk_of("send:messages:media"), RiskLevel::High);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 16);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -469,12 +476,12 @@ mod tests {
             // `files:read:picked` left in card 23, `files:write:picked` in 24,
             // `files:read:common` in 25, `files:write:common` in 26,
             // `read:messages:text` in 27, `read:messages:media` in 28,
-            // `send:messages:text` in 29, `clipboard:read` in 30.
+            // `send:messages:text` in 29, `clipboard:read` in 30,
+            // `send:messages:media` in 31.
             // `clipboard:write` left it in card 22.
             "read:messages:custom",
             "files:read:any",
             "files:write:any",
-            "send:messages:media",
             "send:messages:custom",
         ];
         for perm in unimplemented {

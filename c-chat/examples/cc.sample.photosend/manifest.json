@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.photosend",
+  "name": "发一张",
+  "version": "1.0.0",
+  "description": "卡 31 的最小样例：你先在系统对话框里选一张图，再由扩展把它发到当前会话。扩展拿不到路径。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "发一张",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "选一张图，发到当前会话"
+    }
+  ],
+  "permissions": ["files:read:picked", "send:messages:media"]
+}

@@ -260,6 +260,21 @@ parent.postMessage({ type: 'cc:dir.read', rid: 7, folder: 'd1', path: 'sub/a.txt
 - **读文件**：只读纯文本、≤ **1 MiB**，和"你选的文件"共用同一份额度（**30 次/分钟**、**8 MiB/分钟**）。
 - 用户收回文件夹的那一刻，这个代号就作废（`unknown folder …`）。
 
+### 4.15.1 发一张图：`cc:chat.sendMedia`
+
+```js
+// 先让用户自己选一张（cc:file.pick，需要 files:read:picked），拿到 handle
+parent.postMessage({ type: 'cc:chat.sendMedia', rid: 12, handle: 'f1' }, '*');
+// → { type: 'cc:chat.result', rid: 12, ok: true }
+```
+
+- **图必须是用户选的。** `handle` 只能来自 `cc:file.pick`；不是本包选出来的句柄一律 `unknown handle`。扩展始终拿不到路径，宿主自己读字节。
+- **只发图片**（png / jpg / jpeg / webp / gif / bmp），最多 **8 MB**，**5 秒一张、每分钟 6 张**。文本走 `cc:chat.send`，这里不接受文字参数。
+- **会话还是视图所在的那个**，`direct` 要是好友、`group` 要是你在的群，与发文字同一套判断。
+- 气泡由宿主生成（含缩略图），账本记一条 `chat:send-media`，只写字节数和会话，不写文件名。
+
+加法，`bridge` 仍然是 `1`。
+
 ### 4.12.1 读剪贴板：`cc:clipboard.get`
 
 ```js

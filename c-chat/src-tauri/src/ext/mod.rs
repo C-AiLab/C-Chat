@@ -630,6 +630,7 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     }
     if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow")
         || grant_of(db, &manifest.id, "send:messages:text").as_deref() == Some("allow")
+        || grant_of(db, &manifest.id, "send:messages:media").as_deref() == Some("allow")
     {
         out.push("chat".to_string());
     }

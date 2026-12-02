@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>发一张</title>
+<style>
+  body{font:13px/1.6 system-ui,sans-serif;margin:12px;color:#222}
+  button{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid #ccc;background:#fff;margin-right:6px}
+  #out{color:#555;margin-top:8px;white-space:pre-wrap}
+  p.note{color:#666;margin:0 0 8px}
+</style></head>
+<body>
+<p class="note">先选图（系统对话框），再发出去。选中的文件只有宿主持有路径。</p>
+<button id="pick">选一张图片</button>
+<button id="send" disabled>发到当前会话</button>
+<div id="out">还没有选图。</div>
+<script>
+let rid = 0;
+const pending = new Map();
+window.addEventListener('message', (ev) => {
+  const d = ev.data || {};
+  const map = { 'cc:file.result': 'pick', 'cc:chat.result': 'chat' };
+  const kind = map[d.type];
+  if (!kind) return;
+  const r = pending.get(kind + ':' + d.rid);
+  if (r) { pending.delete(kind + ':' + d.rid); r(d); }
+});
+let handle = '';
+function ask(kind, type, body) {
+  return new Promise((resolve) => {
+    const id = ++rid;
+    pending.set(kind + ':' + id, resolve);
+    parent.postMessage(Object.assign({ type, rid: id }, body), '*');
+  });
+}
+const out = document.getElementById('out');
+const sendBtn = document.getElementById('send');
+document.getElementById('pick').onclick = async () => {
+  const r = await ask('pick', 'cc:file.pick', {});
+  if (!r.ok || r.cancelled) { out.textContent = '没有选图。'; return; }
+  handle = r.handle;
+  out.textContent = `选好了：${r.name}（${r.size} 字节）`;
+  sendBtn.disabled = false;
+};
+sendBtn.onclick = async () => {
+  if (!handle) return;
+  const r = await ask('chat', 'cc:chat.sendMedia', { handle });
+  out.textContent = r.ok ? '发出去了。' : '发不出去：' + r.error;
+  if (r.ok) { sendBtn.disabled = true; handle = ''; }
+};
+</script>
+</body>
+</html>

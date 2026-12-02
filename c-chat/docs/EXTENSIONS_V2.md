@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 15 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`files:write:common`(L3)、`read:messages`(L3)、`read:messages:text`(L3)、`read:messages:media`(L3)、`send:messages`(L4)、`send:messages:text`(L4)、`access:network`(L4)、`http`(L4)、`clipboard:read`(L4)。其余 6 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 21 项，已活 16 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`files:write:common`(L3)、`read:messages`(L3)、`read:messages:text`(L3)、`read:messages:media`(L3)、`send:messages`(L4)、`send:messages:text`(L4)、`send:messages:media`(L4)、`access:network`(L4)、`http`(L4)、`clipboard:read`(L4)。其余 5 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1736,3 +1736,56 @@ error[E0583]: file not found for module `net`
 15 项可声明、6 项仍只在阶梯表里：`read:messages:custom`、`send:messages:{media,custom}`、`files:read:any`、`files:write:any`。
 
 剩下的三类里，`files:*:any` 是唯一一类**没有边界可画**的：它要的不是限额，是"用户凭什么信任一个拒绝说清范围的包"。这一卡的答案是"不信"——文件这一侧到此为止，想碰具体文件就让人选、让人交文件夹。自定义消息则要先有信封协议（卡 22 之后一直记着的那件事），不是加一行权限能到的。
+
+### 43 卡 31：`send:messages:media`——把用户选的那张图发出去
+
+**一句话**：扩展能往会话里发图片了，但图片来源只能是用户在系统对话框里亲手选中的那一张。
+
+#### 43.1 为什么必须从"选中的文件"起步
+
+如果允许包自己带路径，发图就等于把 `files:read:any` 混进来了——包可以说"我只是想发图"，然后把任意文件发出去。所以这条路的入口是**已有的句柄**：`cc:file.pick` 让用户选，句柄只在宿主手里，`cc:chat.sendMedia` 只收句柄。包从头到尾不知道路径。
+
+这样带来两个自然的好处：
+
+1. 用户每一次发图，都亲手选过一次文件——没有"悄悄发出去"。
+2. 句柄的 16 个上限、64 MB 选取上限、关包即失效，全部自动继承。
+
+#### 43.2 没有文字参数
+
+图片气泡不带 caption。看起来少了个功能，实际是省掉一个诚实性漏洞：文字消息的气泡会把包名放在最前面（`〔Notes〕…`），图片气泡没有地方放这行字。如果给图片加一个包自己控制的 caption，就会出现"看起来像人发的图 + 包自己写的字"这种归属模糊的泡泡。要说话，就说一条文字消息；要让图说话，就只发图。
+
+#### 43.3 限额
+
+| 项 | 值 |
+|---|---|
+| 类型 | png / jpg / jpeg / webp / gif / bmp |
+| 单张 | **8 MB** |
+| 间隔 | **5 秒** |
+| 每分钟 | **6 张** |
+| 句柄 | 沿用卡 23 的 16 个 |
+
+账本记 `chat:send-media`：字节数 + 会话类型 + 会话 id，**不记文件名**。
+
+#### 43.4 落地的位置
+
+- `ext/files.rs`：`path_of`（宿主自用，返回路径/名字/大小，永不外传）。
+- `files/mod.rs`：`is_image_name` 提为 `pub(crate)`。
+- `ext/chat.rs`：`MEDIA_*` 常量、`vet_media`（可测的判定）、`send_media`（走 `files::send_file` / `send_group_file`，气泡与缩略图由已有链路生成）。
+- `permissions/mod.rs`：`KNOWN_PERMISSIONS` 15 → **16**，`send:messages:media` 从"未实现"移出，风险 **High**。
+- `ext/mod.rs`：`services_for` 里媒体发送也点亮 `chat`。
+- `commands/ext.rs`：`ext_chat_send_media`；`main.rs` 注册。
+- 前端：`api.extChatSendMedia`；`cc:chat.sendMedia` 复用 `cc:chat.result`；权限文案 `sendMessagesMedia`。
+- 桥接：`docs/BRIDGE.md` §4.15.1。**加法**，`bridge` 仍然是 `1`。
+- 样例：`examples/cc.sample.photosend`（选图 → 发图）。
+
+#### 43.5 这一段的验证
+
+- `cargo test`：**254 passed / 0 failed / 0 警告**（卡 31 新增 1 条：权限未开时不看句柄、别人的句柄不认、非图片拒收、图片通过且路径不出宿主）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+- `main --validate-extension examples/cc.sample.photosend` → 退出码 0
+
+#### 43.6 门开到这里的样子
+
+16 项可声明、5 项仍只在阶梯表里：`read:messages:custom`、`send:messages:custom`、`files:read:any`、`files:write:any`。
+
+三件事没做，而且都不是加限额能到的：自定义消息要信封协议（双方都装才渲染、没装显示占位、禁止伪装内置类型）；`files:*:any` 要回答"凭什么信任一个拒绝说清范围的包"。这一卡之后，**"一个扩展能对聊天做的事"已经是完整的**：读文字、读图、发文字、发图，每一件都有边界、有账本、有样例。

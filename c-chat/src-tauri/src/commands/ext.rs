@@ -366,6 +366,20 @@ pub async fn ext_folder_add(
     ext::folders::add(&state.db, &id, &path, "read").map(Some)
 }
 
+/// Card 31: send one picture the user picked into the conversation on screen.
+#[tauri::command]
+pub async fn ext_chat_send_media(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    id: String,
+    chat_id: String,
+    chat_type: String,
+    handle: String,
+) -> Result<crate::files::TransferInfo, String> {
+    let state = mgr.current();
+    crate::ext::chat::send_media(&state, &app, &id, &chat_id, &chat_type, &handle).await
+}
+
 /// Card 30: the user allows exactly one clipboard read, for the next minute.
 /// Returns the ticket's lifetime so the UI can count down.
 #[tauri::command]
