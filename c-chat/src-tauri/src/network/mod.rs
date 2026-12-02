@@ -571,15 +571,26 @@ impl<R: Runtime> Hub<R> {
                     return Err(ConnectFailure::PrivacyRejected);
                 }
                 debug!(peer, error = %e, "connect failed");
+                self.note_connect_failure(peer);
                 return Err(ConnectFailure::Unreachable);
             }
             Err(_) => {
                 debug!(peer, "connect timed out");
+                self.note_connect_failure(peer);
                 return Err(ConnectFailure::Unreachable);
             }
         };
         self.attach_connection(peer, conn.clone()).await;
         Ok(conn)
+    }
+
+    /// A dial failed. Only a peer that was reachable earlier in this session is
+    /// marked red: a friend who simply has the app closed was never "failed",
+    /// they are offline, and painting them red would blame them for it.
+    fn note_connect_failure(&self, peer: &str) {
+        if self.state.was_live(peer) && self.state.set_link(peer.to_string(), Some(LinkKind::Failed)) {
+            events::emit_event(&self.app, events::PEER_LINK, &peer.to_string());
+        }
     }
 
     /// Surface a privacy refusal to the GUI once per explicit send attempt.
@@ -606,7 +617,29 @@ impl<R: Runtime> Hub<R> {
         // run on every cchat connection we hold.
         self.spawn_accept_loop(peer.to_string(), conn.clone());
         self.state.set_online(peer.to_string(), true);
+        self.state.mark_live(peer);
+        self.state.set_link(peer.to_string(), Some(link_kind(&conn)));
         events::emit_event(&self.app, events::PEER_ONLINE, &peer.to_string());
+        events::emit_event(&self.app, events::PEER_LINK, &peer.to_string());
+        // Hole punching finishes after the handshake: keep re-reading the path
+        // set and tell the GUI when the verdict changes (relay → direct).
+        {
+            let hub = self.clone();
+            let peer = peer.to_string();
+            let conn = conn.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                        _ = conn.closed() => break,
+                    }
+                    let kind = link_kind(&conn);
+                    if hub.state.set_link(peer.clone(), Some(kind)) {
+                        events::emit_event(&hub.app, events::PEER_LINK, &peer);
+                    }
+                }
+            });
+        }
         // Introduce ourselves.
         if let Some(profile) = self.state.own_profile() {
             self.spawn_send(peer.to_string(), WireRequest::Hello(profile));
@@ -651,7 +684,9 @@ impl<R: Runtime> Hub<R> {
             let _ = conn.closed().await;
             if hub.conns.lock().expect("conns mutex").remove(&peer_k).is_some() {
                 hub.state.set_online(peer_k.clone(), false);
+                hub.state.set_link(peer_k.clone(), None);
                 events::emit_event(&hub.app, events::PEER_OFFLINE, &peer_k);
+                events::emit_event(&hub.app, events::PEER_LINK, &peer_k);
             }
         });
     }
@@ -1248,6 +1283,59 @@ impl PrivacyGuard {
             _ => None,
         }
     }
+}
+
+/// How a peer is reachable, as the friend list shows it.
+///
+/// Three states, because that is all the transport can honestly tell us: a
+/// connection either has a direct path (hole punch worked), only a relayed one
+/// (punch failed, traffic goes through the relay), or it does not exist and the
+/// last attempt failed while we know the peer used to be reachable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    Direct,
+    Relay,
+    Failed,
+}
+
+impl LinkKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LinkKind::Direct => "direct",
+            LinkKind::Relay => "relay",
+            LinkKind::Failed => "failed",
+        }
+    }
+}
+
+/// Path type → verdict. Pure, so the rule is testable without a network.
+///
+/// Only one question is asked: is there a direct (IP) path right now? A
+/// connection that has a direct path is punching through — iroh keeps the relay
+/// as a fallback, but calling that "through the relay" would paint amber on a
+/// link that is mostly direct.
+///
+/// No direct path means the relay carries the traffic. That includes a
+/// connection whose paths have not been selected yet: it is relayed until
+/// proven otherwise, and claiming direct before a path exists would be the one
+/// lie this indicator must not tell.
+pub fn classify_paths(has_ip_path: bool) -> LinkKind {
+    if has_ip_path {
+        LinkKind::Direct
+    } else {
+        LinkKind::Relay
+    }
+}
+
+/// Which kind of path this live connection is using, right now. Recomputed on a
+/// timer by `attach_connection` because hole punching can land after the
+/// handshake: the same connection starts relayed and turns direct.
+pub fn link_kind(conn: &Connection) -> LinkKind {
+    classify_paths(
+        conn.paths()
+            .iter()
+            .any(|path| matches!(path.remote_addr(), TransportAddr::Ip(_))),
+    )
 }
 
 /// Parse the user-configured private relay from persisted settings. Invalid or
@@ -2715,6 +2803,17 @@ mod tests {
             enabled,
             allowed_relay: allowed.map(|u| u.parse::<RelayUrl>().expect("relay url")),
         }
+    }
+
+    #[test]
+    fn a_link_is_direct_only_when_a_direct_path_exists() {
+        // The dot in the friend list is only allowed to be green on evidence.
+        assert_eq!(classify_paths(true), LinkKind::Direct);
+        // Relay-only and "no path chosen yet" both read the same: not direct.
+        assert_eq!(classify_paths(false), LinkKind::Relay);
+        assert_eq!(LinkKind::Direct.as_str(), "direct");
+        assert_eq!(LinkKind::Relay.as_str(), "relay");
+        assert_eq!(LinkKind::Failed.as_str(), "failed");
     }
 
     #[test]

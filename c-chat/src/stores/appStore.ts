@@ -872,12 +872,24 @@ function registerEventHandlers(
     set((s) => ({
       friends: s.friends.map((f) => (f.peer_id === peerId ? { ...f, online: true } : f)),
     }));
+    // The verdict (direct/relay) lands a moment later; read it once now and
+    // again when `peer-link` says the path changed.
+    void get().refreshFriends();
   });
 
   listenEvent<string>(EVENTS.peerOffline, (peerId) => {
     set((s) => ({
-      friends: s.friends.map((f) => (f.peer_id === peerId ? { ...f, online: false } : f)),
+      friends: s.friends.map((f) =>
+        f.peer_id === peerId ? { ...f, online: false, link: 'offline' as const } : f,
+      ),
     }));
+  });
+
+  // Path verdicts are recomputed by the backend while a connection lives
+  // (hole punching finishes after the handshake), so the dot follows the link
+  // from amber to green without the user doing anything.
+  listenEvent<string>(EVENTS.peerLink, () => {
+    void get().refreshFriends();
   });
 
   listenEvent<DiscoveredPeer>(EVENTS.peerDiscovered, (peer) => {

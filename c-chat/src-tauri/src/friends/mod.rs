@@ -22,6 +22,17 @@ pub struct FriendRow {
     /// Filled in at read time from live connection state
     #[serde(default)]
     pub online: bool,
+    /// How the peer is reachable, filled in at read time:
+    /// `direct` (hole punch worked) · `relay` (punched through failed, traffic
+    /// goes via a relay) · `failed` (was reachable, the last dial failed) ·
+    /// `offline` (no connection right now). Never persisted — a stale "direct"
+    /// in the database would be a lie the moment the app starts.
+    #[serde(default = "default_link")]
+    pub link: String,
+}
+
+fn default_link() -> String {
+    "offline".to_string()
 }
 
 fn row_from_db(db: &Database, peer_id: String) -> Option<FriendRow> {
@@ -37,6 +48,7 @@ fn row_from_db(db: &Database, peer_id: String) -> Option<FriendRow> {
             is_accepted: r.get::<_, i64>(4)? != 0,
             is_incoming: r.get::<_, i64>(5)? != 0,
             online: false,
+            link: default_link(),
         }),
     )
     .ok()
@@ -141,6 +153,7 @@ pub fn get_friends(db: &Database) -> Vec<FriendRow> {
             is_accepted: r.get::<_, i64>(4)? != 0,
             is_incoming: r.get::<_, i64>(5)? != 0,
             online: false,
+            link: default_link(),
         }),
     )
     .unwrap_or_default()
@@ -244,5 +257,29 @@ mod tests {
         let row = friend_row(&db, peer.clone()).expect("row exists");
         assert!(row.is_accepted);
         assert_eq!(row.username, "bob2", "profile still refreshes");
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn a_friend_starts_offline_in_the_link_field() {
+        // Never persisted, so the default must be the honest one: nothing is
+        // known about a friend until the transport says something.
+        assert_eq!(default_link(), "offline");
+        let row = FriendRow {
+            peer_id: "p".into(),
+            username: "n".into(),
+            avatar_type: "pixel".into(),
+            avatar_data: String::new(),
+            is_accepted: true,
+            is_incoming: false,
+            online: false,
+            link: default_link(),
+        };
+        let json = serde_json::to_string(&row).unwrap();
+        assert!(json.contains("\"link\":\"offline\""), "{json}");
     }
 }

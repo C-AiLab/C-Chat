@@ -29,6 +29,12 @@ export interface FriendRow {
   is_accepted: boolean;
   is_incoming: boolean;
   online: boolean;
+  /**
+   * How the peer is reachable right now: `direct` (hole punch worked),
+   * `relay` (traffic goes through a relay), `failed` (they were reachable and
+   * the last dial failed) or `offline`. Read from the transport, never stored.
+   */
+  link: 'direct' | 'relay' | 'failed' | 'offline';
 }
 
 export interface GroupRow {
@@ -796,6 +802,8 @@ export const EVENTS = {
   friendRemoved: 'friend-removed',
   peerOnline: 'peer-online',
   peerOffline: 'peer-offline',
+  /** The path verdict for a peer changed (relay → direct, or → failed). */
+  peerLink: 'peer-link',
   peerDiscovered: 'peer-discovered',
   connectFailed: 'connect-failed',
   privacyRejected: 'privacy-rejected',

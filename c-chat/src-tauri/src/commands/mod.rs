@@ -224,6 +224,15 @@ pub fn get_friends(mgr: State<'_, Arc<AccountManager>>) -> Vec<friends::FriendRo
     let online = state.online.lock().expect("online mutex");
     for f in list.iter_mut() {
         f.online = online.contains(&f.peer_id);
+        let kind = state.link_of(&f.peer_id);
+        f.link = match (f.online, kind) {
+            (true, Some(k)) => k.as_str().to_string(),
+            // Connected but no verdict recorded yet: a fresh connection is
+            // relayed until a direct path shows up.
+            (true, None) => "relay".to_string(),
+            (false, Some(crate::network::LinkKind::Failed)) => "failed".to_string(),
+            _ => "offline".to_string(),
+        };
     }
     list
 }

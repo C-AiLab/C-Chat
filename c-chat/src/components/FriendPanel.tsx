@@ -7,6 +7,30 @@ import { api } from '../lib/api';
 import { useAppStore } from '../stores/appStore';
 import Avatar from './Avatar';
 
+/**
+ * One dot per friend, its colour is the transport's own verdict — the same
+ * shape the extension permission rows use, for the same reason: the list is
+ * read at a glance, not operated.
+ *
+ *   green  hole punch worked, traffic is peer to peer
+ *   amber  punch failed, traffic goes through a relay
+ *   red    they were reachable, the last dial failed
+ *   grey   no connection right now
+ */
+const LINK_DOT: Record<string, string> = {
+  direct: 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.16)]',
+  relay: 'bg-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.16)]',
+  failed: 'bg-red-500 shadow-[0_0_0_3px_rgba(239,68,68,0.16)]',
+  offline: 'bg-slate-400/80',
+};
+
+const LINK_KEY: Record<string, string> = {
+  direct: 'friends.linkDirect',
+  relay: 'friends.linkRelay',
+  failed: 'friends.linkFailed',
+  offline: 'friends.linkOffline',
+};
+
 export default function FriendPanel() {
   const { t } = useTranslation();
   const friends = useAppStore((s) => s.friends);
@@ -204,20 +228,20 @@ export default function FriendPanel() {
                 openChat({ id: f.peer_id, type: 'direct', name: f.username })
               }
             >
-              <div className="relative">
-                <Avatar type={f.avatar_type} data={f.avatar_data} name={f.username} size={36} />
-                <span
-                  className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-surface ${
-                    f.online ? 'bg-green-500' : 'bg-slate-400'
-                  }`}
-                />
-              </div>
+              <Avatar type={f.avatar_type} data={f.avatar_data} name={f.username} size={36} />
               <span className="text-sm flex-1 truncate">{f.username}</span>
               {(unread[f.peer_id] ?? 0) > 0 && (
                 <span className="min-w-5 h-5 px-1 rounded-full bg-primary text-white text-[11px] flex items-center justify-center">
                   {unread[f.peer_id]}
                 </span>
               )}
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 transition-colors ${
+                  LINK_DOT[f.link] ?? LINK_DOT.offline
+                }`}
+                title={t(LINK_KEY[f.link] ?? LINK_KEY.offline)}
+                aria-label={t(LINK_KEY[f.link] ?? LINK_KEY.offline)}
+              />
               <button
                 className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md hover:bg-red-500/10 text-text-secondary hover:text-red-500 text-xs transition-all"
                 title={t('friends.removeFriend')}

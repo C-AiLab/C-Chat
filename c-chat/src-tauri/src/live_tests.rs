@@ -152,6 +152,8 @@ async fn launch_peer(
         sessions: Mutex::new(HashMap::new()),
         discovered: Mutex::new(HashMap::new()),
         online: Mutex::new(HashSet::new()),
+        links: Mutex::new(HashMap::new()),
+        live_ever: Mutex::new(HashSet::new()),
         transfers: files::TransferRegistry::new(),
         pending_joins: Mutex::new(HashMap::new()),
         logged_in: AtomicBool::new(false),

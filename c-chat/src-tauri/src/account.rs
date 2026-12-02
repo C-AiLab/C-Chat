@@ -115,6 +115,8 @@ pub fn build_account_state(dir: &Path) -> anyhow::Result<(Arc<AppState>, mpsc::U
         sessions: std::sync::Mutex::new(std::collections::HashMap::new()),
         discovered: std::sync::Mutex::new(std::collections::HashMap::new()),
         online: std::sync::Mutex::new(std::collections::HashSet::new()),
+        links: std::sync::Mutex::new(std::collections::HashMap::new()),
+        live_ever: std::sync::Mutex::new(std::collections::HashSet::new()),
         transfers: crate::files::TransferRegistry::new(),
         pending_joins: std::sync::Mutex::new(std::collections::HashMap::new()),
         logged_in: std::sync::atomic::AtomicBool::new(false),

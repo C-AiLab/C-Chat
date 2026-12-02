@@ -13,6 +13,9 @@ pub const FRIEND_REJECTED: &str = "friend-rejected";
 pub const FRIEND_REMOVED: &str = "friend-removed";
 pub const PEER_ONLINE: &str = "peer-online";
 pub const PEER_OFFLINE: &str = "peer-offline";
+/// How the peer is reachable right now (direct / relay / failed) — see
+/// `network::LinkKind`. Payload is the peer id; the list re-reads the field.
+pub const PEER_LINK: &str = "peer-link";
 pub const PEER_DISCOVERED: &str = "peer-discovered";
 pub const CONNECT_FAILED: &str = "connect-failed";
 /// A peer refused our connection because its privacy mode forbids relayed

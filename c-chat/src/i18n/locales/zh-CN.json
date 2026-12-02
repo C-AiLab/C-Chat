@@ -333,7 +333,11 @@
     "requestRejected": "好友请求已拒绝",
     "requestSent": "好友请求已发送",
     "sendRequest": "发送请求",
-    "title": "好友"
+    "title": "好友",
+    "linkDirect": "直连（打洞成功）",
+    "linkRelay": "经中继（打洞失败，走第三方或自定义中继）",
+    "linkFailed": "连接失败（之前能连上，这次没连上）",
+    "linkOffline": "对方不在线"
   },
   "groups": {
     "alreadyJoined": "你已经在这个群里了",

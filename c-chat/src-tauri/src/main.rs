@@ -69,6 +69,11 @@ pub struct AppState {
     pub discovered: Mutex<HashMap<String, events::DiscoveredPeer>>,
     /// Currently connected peer ids
     pub online: Mutex<HashSet<String>>,
+    /// Per-peer link quality while connected (and the last failure after one).
+    pub links: Mutex<HashMap<String, network::LinkKind>>,
+    /// Peers that had a live connection in this session. A dial that fails for
+    /// one of them is a real failure; for anyone else it just means "offline".
+    pub live_ever: Mutex<HashSet<String>>,
     /// In-progress file receives
     pub transfers: files::TransferRegistry,
     /// Pending group join handshakes keyed by invite code
@@ -151,6 +156,32 @@ impl AppState {
         } else {
             set.remove(&peer);
         }
+    }
+
+    /// Record (or clear) how the peer is reachable. Returns whether the
+    /// verdict changed, so callers only emit an event on a real transition.
+    pub fn set_link(&self, peer: String, kind: Option<network::LinkKind>) -> bool {
+        let mut links = self.links.lock().expect("links mutex");
+        match kind {
+            Some(kind) => links.insert(peer, kind) != Some(kind),
+            None => links.remove(&peer).is_some(),
+        }
+    }
+
+    pub fn link_of(&self, peer: &str) -> Option<network::LinkKind> {
+        self.links.lock().expect("links mutex").get(peer).copied()
+    }
+
+    pub fn mark_live(&self, peer: &str) {
+        self.live_ever
+            .lock()
+            .expect("live_ever mutex")
+            .insert(peer.to_string());
+    }
+
+    /// Had a live connection at some point in this session.
+    pub fn was_live(&self, peer: &str) -> bool {
+        self.live_ever.lock().expect("live_ever mutex").contains(peer)
     }
 
     pub fn is_online(&self, peer: &str) -> bool {
