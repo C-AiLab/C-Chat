@@ -639,6 +639,12 @@ impl Manifest {
         let mut perms = std::collections::HashSet::new();
         for p in &self.permissions {
             if !crate::permissions::KNOWN_PERMISSIONS.contains(&p.as_str()) {
+                // A closed name gets the reason, not the same "unknown" a typo
+                // gets: the author asked for something real, and the answer is
+                // what to ask for instead.
+                if let Some(why) = crate::permissions::closed_reason(p) {
+                    return Err(format!("permission `{p}` is not available: {why}"));
+                }
                 return Err(format!(
                     "unknown permission `{p}` (known: {})",
                     crate::permissions::KNOWN_PERMISSIONS.join(", ")
@@ -1016,6 +1022,12 @@ mod tests {
 
         let json = base("cc.notes").replace("\"storage\"", "\"ui:override\"");
         assert!(Manifest::parse(json.as_bytes()).unwrap_err().contains("unknown permission"));
+
+        // A closed name is answered with what to ask for instead; a typo is not.
+        let closed = base("cc.notes").replace("\"storage\"", "\"files:read:any\"");
+        let err = Manifest::parse(closed.as_bytes()).unwrap_err();
+        assert!(err.contains("is not available"), "{err}");
+        assert!(err.contains("files:read:picked"), "{err}");
 
         let json = base("cc.notes").replace("[\"storage\"]", "[\"storage\",\"storage\"]");
         assert!(Manifest::parse(json.as_bytes()).unwrap_err().contains("listed twice"));

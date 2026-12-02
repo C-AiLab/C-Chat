@@ -637,7 +637,7 @@ c-chat --validate-extension <包目录>
 | L3 | 你的一整类 | ask | `files:read:common` · `files:write:common` · `clipboard:write`（卡 22 从 L2 挪上来）· `read:messages`（= `:text`）· `read:messages:text` · `read:messages:media` · `read:messages:custom` |
 | L4 | 任何地方、对外 | deny | `files:read:any` · `files:write:any` · `clipboard:read` · `send:messages`（= `:text`）· `send:messages:text` · `send:messages:media` · `send:messages:custom` · `access:network` · `http` |
 
-**已定义 21 项，已活 16 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`files:write:common`(L3)、`read:messages`(L3)、`read:messages:text`(L3)、`read:messages:media`(L3)、`send:messages`(L4)、`send:messages:text`(L4)、`send:messages:media`(L4)、`access:network`(L4)、`http`(L4)、`clipboard:read`(L4)。其余 5 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
+**已定义 20 项，已活 16 项**：`storage`(L1)、`notify`(L1)、`files:read:picked`(L2)、`files:write:picked`(L2)、`clipboard:write`(L3)、`files:read:common`(L3)、`files:write:common`(L3)、`read:messages`(L3)、`read:messages:text`(L3)、`read:messages:media`(L3)、`send:messages`(L4)、`send:messages:text`(L4)、`send:messages:media`(L4)、`access:network`(L4)、`http`(L4)、`clipboard:read`(L4)。其余 4 项只在阶梯表里（`permissions::DEFINED_PERMISSIONS`），不在可声明清单（`KNOWN_PERMISSIONS`）——**定义了但门没开的名字仍然会被清单校验拒掉**，这是卡 7 立下的规矩：清单只能写代码真兜得住的东西。阶梯比代码走得远一点，是为了门开时不用回头改策略。
 
 `Layer` 枚举就叫 `L1..L4`，序列化成 `"l1".."l4"`；`layer_of()` 只认表里的名字，表外一律 `None`（fail closed）。
 
@@ -1789,3 +1789,44 @@ error[E0583]: file not found for module `net`
 16 项可声明、5 项仍只在阶梯表里：`read:messages:custom`、`send:messages:custom`、`files:read:any`、`files:write:any`。
 
 三件事没做，而且都不是加限额能到的：自定义消息要信封协议（双方都装才渲染、没装显示占位、禁止伪装内置类型）；`files:*:any` 要回答"凭什么信任一个拒绝说清范围的包"。这一卡之后，**"一个扩展能对聊天做的事"已经是完整的**：读文字、读图、发文字、发图，每一件都有边界、有账本、有样例。
+
+### 44 卡 32：四个名字不会开——把"没有"说成一句能听懂的拒绝
+
+**一句话**：梯子上还剩四个名字没有门。它们不是还没排上，是**不打算开**。这一卡做的是把这件事写进代码和报错里，而不是留在文档的句子里。
+
+#### 44.1 从"未知"里分出来
+
+在这之前，作者写 `files:read:any` 得到的回答是 `unknown permission`（后面跟一长串合法名字）。这条回答对拼错一个字母的人是对的，对真正想要"任意路径"的人是**错的**：他写的是一个宿主认真设计过、认真决定不开的名字。把两者混在一句话里，等于假装这个决定不存在。
+
+现在：
+
+```
+[FAIL] permission `files:read:any` is not available: any file on the disk is not
+       a boundary this host can draw — ask for files:read:picked (the user picks)
+       or files:read:common (the user hands over a folder)
+```
+
+拒绝里带着下一步该写什么。拼错的名字仍然是 `unknown permission`。
+
+#### 44.2 四个名字，四种"画不出边界"
+
+| 名字 | 为什么不开 |
+|---|---|
+| `files:read:any` | "磁盘上的任何文件"不是一条能画的线。要么用户手点（`picked`），要么用户交一个文件夹（`common`）。允许"任意"就等于允许读密钥、读别人的聊天库 |
+| `files:write:any` | 同上，写比读更狠：一个包可以在启动目录里放一个自启动项 |
+| `read:messages:custom` | 宿主没定义过的消息类型，只有双方都装了这个包才画得出来。现在读它，读到的东西在别人的界面上是一句占位符 |
+| `send:messages:custom` | 发出去同样：没装的对方会看到一个渲染不出来的气泡。先用内置类型把话说完，比让别人的聊天里出现"未知内容"更诚实 |
+
+后两个不是永久拒绝，是**要等信封协议**：一个类型 id、一个双方都认的版本、一段"装了就画、没装就显示一行说明"的退路。在那之前放行，只是把不兼容丢给收消息的人。
+
+#### 44.3 代码里怎么防它自己回头
+
+- `permissions::CLOSED_PERMISSIONS`：四个名字 + 一句给人看的原因；`closed_reason()` 是唯一入口。
+- `manifest.rs`：可声明清单不认的名字，先问 `closed_reason`，有原因就报原因，没有才是 `unknown`。
+- 一条守卫测试把这件事钉死：**每个已定义的名字，要么"开着"、要么"关着且有原因"，不能两头不占、也不能两头都占**。以后有人往梯子上加名字却忘了开门或忘了写原因，测试直接红。
+
+#### 44.4 验证
+
+- `cargo test`：**255 passed / 0 failed / 0 警告**（新增 1 条守卫 + 1 条"关闭的名字给原因、拼错的名字不给"）
+- `main --validate-extension` 造一个声明 `files:read:any` 的包：`[FAIL]` 一行，内容如上，退出码非 0
+- 全 12 个样例包复验仍全 0

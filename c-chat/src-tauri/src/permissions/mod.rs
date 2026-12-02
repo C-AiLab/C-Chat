@@ -105,6 +105,40 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "http",
 ];
 
+/// Names the ladder defines but no code behind them exists, each with the
+/// sentence an author gets instead of "unknown permission". These four are not
+/// forgotten work with a date on it; three are refusals (see
+/// `docs/EXTENSIONS_V2.md` §44). A name lands here rather than in
+/// `KNOWN_PERMISSIONS` for one reason: no boundary can be drawn behind it, and
+/// a permission without a boundary is a promise the host would be lying about.
+pub const CLOSED_PERMISSIONS: &[(&str, &str)] = &[
+    (
+        "files:read:any",
+        "any file on the disk is not a boundary this host can draw — ask for files:read:picked (the user picks) or files:read:common (the user hands over a folder)",
+    ),
+    (
+        "files:write:any",
+        "writing anywhere is not a boundary this host can draw — ask for files:write:picked (the user names the destination) or files:write:common (a folder handed over as writable)",
+    ),
+    (
+        "read:messages:custom",
+        "message types this host did not define can only be read once there is an envelope both sides understand; until then a package sees text and pictures",
+    ),
+    (
+        "send:messages:custom",
+        "sending a type only some peers can draw would put a half-rendered bubble in other people's chats — text and pictures are what the host can deliver to everyone",
+    ),
+];
+
+/// Why a defined-but-closed permission stays closed, or `None` if the name is
+/// open or unknown to the ladder at all.
+pub fn closed_reason(perm: &str) -> Option<&'static str> {
+    CLOSED_PERMISSIONS
+        .iter()
+        .find(|(name, _)| *name == perm)
+        .map(|(_, why)| *why)
+}
+
 /// Static permission → risk grading. THE single source of truth (unknown
 /// permission → worst case, fail closed).
 pub fn risk_of(perm: &str) -> RiskLevel {
@@ -305,6 +339,25 @@ mod tests {
         // it: unknown strings never grade lower than their history.
         assert_eq!(risk_of("native:fs"), RiskLevel::Critical);
         assert_eq!(risk_of("totally-unknown"), RiskLevel::Critical);
+    }
+
+    #[test]
+    fn every_defined_name_is_either_open_or_explained() {
+        // A name may not quietly vanish from the ladder: it is open, or it is
+        // closed with a sentence an author can act on. Nothing in between.
+        for (name, _) in DEFINED_PERMISSIONS {
+            let open = KNOWN_PERMISSIONS.contains(name);
+            let explained = closed_reason(name).is_some();
+            assert!(
+                open ^ explained,
+                "`{name}` is either open and explained, or closed and explained — not both, not neither"
+            );
+        }
+        for (name, why) in CLOSED_PERMISSIONS {
+            assert!(layer_of(name).is_some(), "`{name}` is closed but not on the ladder");
+            assert!(!KNOWN_PERMISSIONS.contains(name), "`{name}` cannot be closed and declarable");
+            assert!(!why.trim().is_empty(), "`{name}` is closed without a reason");
+        }
     }
 
     #[test]
