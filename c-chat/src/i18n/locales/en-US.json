@@ -271,7 +271,8 @@
     "clipboardAllowOnce": "Allow one read",
     "clipboardTicketLeft": "{{s}} s left",
     "clipboardTicket": "Done — it has one clipboard read for the next {{s}} s",
-    "clipboardHint": "Not a standing switch: one press buys exactly one read."
+    "clipboardHint": "Not a standing switch: one press buys exactly one read.",
+    "askNeedsOff": "Disable the extension first: a running extension cannot go back to “ask”, because the host never prompts at runtime."
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

@@ -271,7 +271,8 @@
     "clipboardAllowOnce": "允许读一次",
     "clipboardTicketLeft": "{{s}} 秒内有效",
     "clipboardTicket": "好，{{s}} 秒内它有一次读剪贴板的机会",
-    "clipboardHint": "不是常开开关：点一下只给一次机会，读完就没了。"
+    "clipboardHint": "不是常开开关：点一下只给一次机会，读完就没了。",
+    "askNeedsOff": "先关掉这个扩展，才能把某项权限改回“询问”——运行中的扩展不会中途停下来问。"
   },
   "files": {
     "badgeCancelled": "[已取消]",

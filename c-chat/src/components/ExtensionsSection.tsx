@@ -176,7 +176,14 @@ export default function ExtensionsSection() {
     const gate = /^answer these permission questions first \(allow or deny\): (.+)$/.exec(
       message.trim(),
     );
-    if (!gate) return message;
+    if (!gate) {
+      // A running package cannot be sent back to `ask`: there are no runtime
+      // prompts, so the switch would promise something the host does not do.
+      if (/^disable the extension before setting a permission back to/i.test(message.trim())) {
+        return t('extensions.askNeedsOff');
+      }
+      return message;
+    }
     const names = gate[1]
       .split(',')
       .map((n) => n.trim())
@@ -749,12 +756,28 @@ export default function ExtensionsSection() {
                                       data-tone={p.state === s ? s : undefined}
                                       className={`btn-chip text-[11px] px-2 py-1 ${
                                         p.state === s ? STATE_TONE[s] : 'text-text-secondary'
+                                      } ${
+                                        s === 'ask' && e.state === 'enabled'
+                                          ? 'opacity-50'
+                                          : ''
                                       }`}
                                       onClick={() => {
+                                        // `ask` is an answer to give before switching
+                                        // on, not a question asked at runtime. Saying so
+                                        // here beats letting the backend refuse it.
+                                        if (s === 'ask' && e.state === 'enabled') {
+                                          showToast(t('extensions.askNeedsOff'), 'ok');
+                                          return;
+                                        }
                                         setPerm(e, p.name, s);
                                         setTuneOpen((m) => ({ ...m, [rowKey]: false }));
                                       }}
                                       disabled={busy === e.id || p.state === s}
+                                      title={
+                                        s === 'ask' && e.state === 'enabled'
+                                          ? t('extensions.askNeedsOff')
+                                          : undefined
+                                      }
                                     >
                                       {t(`extensions.perm_${s}`)}
                                     </button>
