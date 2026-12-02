@@ -20,13 +20,15 @@
 
 ```
 manifest.json       一个视图（canvas）、一个房间（chess）、三项权限
-dist/index.html     视图骨架
+dist/index.html     交付物：样式与脚本全部内联的自包含页面（由下面三个文件生成）
+dist/index.template.html  内联前的骨架
 dist/style.css      浅色/深色两套，跟随系统
 dist/engine.js      规则引擎：走法、王车易位、吃过路兵、升变、将杀/逼和、SAN/PGN
 dist/bridge.js      宿主桥：storage / realtime / chat（只实现用到的三条）
 dist/app.js         交互与同步
 test/engine.test.mjs  引擎单测（含 perft：深度 2 = 400、深度 3 = 8902）
 test/ui.test.mjs      jsdom 冒烟测试：落座、三步落子、收帧、遮罩、认输结算
+test/bundle.test.mjs  直接跑打包后的 index.html，证明交付物本身能起来
 ```
 
 ## 同步模型
@@ -48,8 +50,12 @@ SAN 与 PGN 都在本地由走法表重算，所以两台机器显示的棋谱�
 
 ## 验证
 
+视图为什么是单文件：iframe 是 `sandbox="allow-scripts"`，文档落在 opaque origin 上，
+CSP 里的 `'self'` 在这种文档上不可靠，宿主明确允许 inline——所以 CSS/JS 内联，
+`scripts/bundle-chess-view.mjs` 负责把 `dist/*.js` 拼进去（只做去 `export`、去 `import` 的机械拼接）。
+
 ```bash
 cd plugins/cc.chess
-node --test            # 引擎 10 项 + 视图 5 项
+node --test            # 引擎 10 项 + 视图 5 项 + 交付物 1 项
 bash ../../scripts/package-chess-plugin.sh   # 产出 download/cc.chess-0.1.0.ccext
 ```

@@ -823,11 +823,20 @@ function hint(text, warn = false) {
 }
 
 function checkFinishNotice() {
-  if (!isOver()) return;
+  if (!isOver() || S.me.side === null) return;
+  // 一局只播一条，而且只由「知道这盘已经结束」的那一方播：认输的人是输家，
+  // 将死是赢家，和棋由白方播。旁观者不播。
+  const draw = ['stalemate', 'draw-material', 'draw-fifty'].includes(S.status);
+  const announcer =
+    (S.resigned !== null && S.resigned === S.me.side) ||
+    (S.status === 'checkmate' && S.me.side !== turnSide()) ||
+    (draw && S.me.side === 'w');
+  if (!announcer) return;
+
   const key = `${S.status}:${S.resigned ?? ''}:${S.moves.length}`;
   if (S.notifiedResult === key) return;
   S.notifiedResult = key;
-  // 一局只在结束时播一条，不刷屏
+  if (!bridge.has('chat')) return;
   const text = `${nameOf('w')} vs ${nameOf('b')}：${resultText()}`;
   void bridge.chat.send(text).then((r) => {
     if (r && r.ok === false) note(r.error || '');
