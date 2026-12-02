@@ -14,3 +14,7 @@ build-cache/
 
 # build output must never be tracked (c3-verify smokes rebuild it)
 target/
+
+# verification artifacts — rebuilt by c3-verify/*.sh
+c3-verify/**/*.wasm
+c3-verify/**/*.ccplugin
