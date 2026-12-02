@@ -38,6 +38,17 @@ const STATE_TONE: Record<'allow' | 'ask' | 'deny', string> = {
     'border-red-600/45 bg-red-500/15 text-red-700 dark:text-red-300 dark:border-red-400/45',
 };
 
+/**
+ * The same three colours as a single dot, macOS style: the row states its
+ * verdict on the right edge and nothing else moves. The dot is the control —
+ * clicking it opens the three choices; picking one closes them again.
+ */
+const STATE_DOT: Record<'allow' | 'ask' | 'deny', string> = {
+  allow: 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.16)]',
+  ask: 'bg-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.16)]',
+  deny: 'bg-red-500 shadow-[0_0_0_3px_rgba(239,68,68,0.16)]',
+};
+
 /** Rungs of the permission ladder, innermost first. */
 const LAYER_ORDER = ['l1', 'l2', 'l3', 'l4'] as const;
 
@@ -112,6 +123,8 @@ export default function ExtensionsSection() {
    * blocked by a switch they cannot see), closed once everything is settled.
    */
   const [detailOpen, setDetailOpen] = useState<Record<string, boolean>>({});
+  /** `extId:permission` → the row is showing its three choices. */
+  const [tuneOpen, setTuneOpen] = useState<Record<string, boolean>>({});
   /**
    * Card 13: the package's own log, open per card. `undefined` = closed; an
    * empty array = opened and genuinely nothing written yet (which is a fact,
@@ -688,47 +701,75 @@ export default function ExtensionsSection() {
                         )}
                       </div>
                       {open &&
-                        rows.map((p) => (
-                          <div key={p.name}>
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="min-w-0 text-[11px]">
-                                <span className="truncate">
-                                  {t(`extensions.permName.${permKey(p.name)}`, { defaultValue: p.name })}
-                                </span>
-                                <span className={`ml-1.5 ${RISK_STYLE[p.risk] ?? ''}`}>
-                                  {t(`extensions.risk_${p.risk}`)}
-                                </span>
-                                {p.state === p.default_state && (
-                                  <span className="ml-1.5 text-[10px] text-text-secondary opacity-70">
-                                    {t('extensions.permDefault')}
+                        rows.map((p) => {
+                          const rowKey = `${e.id}:${p.name}`;
+                          const tuning = tuneOpen[rowKey] ?? false;
+                          const label = t(`extensions.permName.${permKey(p.name)}`, {
+                            defaultValue: p.name,
+                          });
+                          return (
+                            <div
+                              key={p.name}
+                              className="-mx-1.5 rounded-lg px-1.5 py-1 transition-colors hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 text-[11px]">
+                                  <span className="truncate">{label}</span>
+                                  <span className={`ml-1.5 ${RISK_STYLE[p.risk] ?? ''}`}>
+                                    {t(`extensions.risk_${p.risk}`)}
                                   </span>
-                                )}
+                                  {p.state === p.default_state && (
+                                    <span className="ml-1.5 text-[10px] text-text-secondary opacity-70">
+                                      {t('extensions.permDefault')}
+                                    </span>
+                                  )}
+                                </div>
+                                {/* One dot, its colour is the answer. */}
+                                <button
+                                  type="button"
+                                  data-tone={p.state}
+                                  title={`${label} — ${t(`extensions.perm_${p.state}`)}`}
+                                  aria-label={`${label}: ${t(`extensions.perm_${p.state}`)}`}
+                                  aria-expanded={tuning}
+                                  className={`shrink-0 w-2.5 h-2.5 rounded-full transition-transform hover:scale-125 ${
+                                    STATE_DOT[p.state] ?? STATE_DOT.deny
+                                  }`}
+                                  onClick={() =>
+                                    setTuneOpen((m) => ({ ...m, [rowKey]: !tuning }))
+                                  }
+                                  disabled={busy === e.id}
+                                />
                               </div>
-                              <div className="flex gap-1 shrink-0">
-                                {STATES.map((s) => (
-                                  <button
-                                    key={s}
-                                    data-selected={p.state === s}
-                                    data-tone={p.state === s ? s : undefined}
-                                    className={`btn-chip text-[11px] px-2 py-1 ${
-                                      p.state === s ? STATE_TONE[s] : 'text-text-secondary'
-                                    }`}
-                                    onClick={() => setPerm(e, p.name, s)}
-                                    disabled={busy === e.id || p.state === s}
-                                  >
-                                    {t(`extensions.perm_${s}`)}
-                                  </button>
-                                ))}
+                              {tuning && (
+                                <div className="flex gap-1 mt-1.5">
+                                  {STATES.map((s) => (
+                                    <button
+                                      key={s}
+                                      data-selected={p.state === s}
+                                      data-tone={p.state === s ? s : undefined}
+                                      className={`btn-chip text-[11px] px-2 py-1 ${
+                                        p.state === s ? STATE_TONE[s] : 'text-text-secondary'
+                                      }`}
+                                      onClick={() => {
+                                        setPerm(e, p.name, s);
+                                        setTuneOpen((m) => ({ ...m, [rowKey]: false }));
+                                      }}
+                                      disabled={busy === e.id || p.state === s}
+                                    >
+                                      {t(`extensions.perm_${s}`)}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {/* What the switch actually does, in one line. */}
+                              <div className="text-[10px] text-text-secondary">
+                                {t(`extensions.permDesc.${permKey(p.name)}`, {
+                                  defaultValue: t(`extensions.permDescGeneric`, { name: p.name }),
+                                })}
                               </div>
                             </div>
-                            {/* What the switch actually does, in one line. */}
-                            <div className="text-[10px] text-text-secondary">
-                              {t(`extensions.permDesc.${permKey(p.name)}`, {
-                                defaultValue: t(`extensions.permDescGeneric`, { name: p.name }),
-                              })}
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                     </div>
                   );
                 })}
