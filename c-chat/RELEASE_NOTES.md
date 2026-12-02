@@ -70,7 +70,6 @@ Rust 测试 **96 / 96 通过**、前端 `tsc + vite build` 干净。
 - **可复现构建配方 v1**：官方 Windows 产物可从源码逐字节重建——工具链钉死（rustc 1.100.0 / cargo-xwin 0.23.1 / clang-cl 19.1.7 / Windows SDK 10.0.26100 / Node 24.22.3）、路径 remap、PE 时间戳与 stub GUID 规范化；同机跨路径双构建与 fresh clone 复现已实测通过。入口：`scripts/setup_build_env.sh` → `scripts/build_windows.sh`，验证：`scripts/repro_verify.sh`（详见 [docs/REPRODUCIBLE_BUILD.md](./docs/REPRODUCIBLE_BUILD.md)）。
 - **配置迁移 `.ccconfig`**：导出/导入应用环境（设置、UI 偏好、插件清单与三态授权）；信封严格、载荷宽容，可选口令加密（Argon2id + AES-256-GCM），原子应用（详见 [docs/CONFIG_PORTABILITY.md](./docs/CONFIG_PORTABILITY.md)）。
 - **插件开发文档与示例**：[docs/plugin-dev/](./docs/plugin-dev/)（8 章 + 3 附录，tier 1 / tier 4 全覆盖，行号引用可循）；最小可编译 tier 1 插件 [examples/hello/](./examples/hello/)；经无上下文读者视角验证修订。
-- **「示例射击扩展」示例扩展打包**：`scripts/build-game-ext.sh` 将 `plugins/cc-game-demo/` 打包为 `.ccext`。
 
 ### 交付构建记录（2026-11-21，配方 v1）
 
@@ -80,5 +79,4 @@ Rust 测试 **96 / 96 通过**、前端 `tsc + vite build` 干净。
 - 工具链：rustc 1.100.0 / cargo-xwin 0.23.1 / clang-cl 19.1.7 (22+b1) / Windows SDK 10.0.26100 / Node 24.22.3（preflight E01-E07 全过）
 - Registry：rsproxy.cn sparse（可用性开关，内容同源，Cargo.lock 校验不受影响；构建机对 crates.io 直连的 HTTP/2 路由退化至 23.3s/请求，实测记录在案）
 - 路径断言：机器本地路径 `0` 命中；虚拟根 `/cargo/registry` 377 处、`/cchat/tgt` 5 处（remap 生效）
-- 同批交付：`cc.game.demo-0.3.0.ccext`（示例射击扩展，SHA-256 `4e6fcfbf747ed77014ba0ad949277308ed0248d48a3650237fdb8e3078bee4b6`）
 - 复现口径：checkout `19b908a` → `scripts/setup_build_env.sh` → `scripts/build_windows.sh`；registry 需同源 rsproxy（跨源名差异属"已知限制"第 1 条的阶段 2 范畴）

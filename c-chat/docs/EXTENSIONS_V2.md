@@ -690,7 +690,7 @@ c-chat --validate-extension <包目录>
 ## 24 卡 12：普通网页兼容层（`localStorage` 垫片）
 
 评测标准只有一句话：**一个按浏览器习惯写死的网页，粘进扩展文件夹，能不能原样跑起来。**
-拿「示例射击扩展」这种现成游戏量了一下：纯 HTML5 + Canvas，存档、账号、令牌全在 `localStorage` 里，第一行就开始读。沙箱里的扩展是 opaque origin（`sandbox="allow-scripts"`，没有 `allow-same-origin`），`localStorage` 直接抛异常——于是每次启动都是新号。
+拿一个现成的 HTML5 小游戏量了一下：纯 HTML5 + Canvas，存档、账号、令牌全在 `localStorage` 里，第一行就开始读。沙箱里的扩展是 opaque origin（`sandbox="allow-scripts"`，没有 `allow-same-origin`），`localStorage` 直接抛异常——于是每次启动都是新号。
 
 这一卡只补这一块，不碰联机。
 
@@ -1287,7 +1287,7 @@ error[E0583]: file not found for module `net`
 ### 32.7 已知边界
 
 - **只校验文件夹，不校验 `.ccext` 压缩包。** zip 那条路有自己的安全检查（成员名、符号链接、体积），要复用得先把"读 zip 里的清单"从安装流程里拆出来，留到分发那一卡。
-- **没有 mock 主机。** 仓库里没有 `mock-cc-host.js` 这类东西（曾以为有），契约的自检靠"debug 版应用 + 最小包 + 存盘即见"。
+- **没有 mock 主机。** 仓库里没有模拟宿主这类东西（曾以为有），契约的自检靠"debug 版应用 + 最小包 + 存盘即见"。
 - **契约只覆盖页面桥，不覆盖 wasm。** guest 是零 host import，`cc:*` 它一条也用不了。
 - `--json` 的形状冻结了，但**没有版本号字段**。要改它，请同时给一个新字段而不是改旧的。
 

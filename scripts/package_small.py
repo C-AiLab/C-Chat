@@ -7,7 +7,7 @@
 import hashlib, io, lzma, os, shutil, tarfile, zipfile, sys
 
 SRC = "/home/z/my-project/download"
-FILES = ["main.exe", "cc.game.demo-0.3.0.ccext", "SHA256SUMS.txt"]
+FILES = ["main.exe", "SHA256SUMS.txt"]
 EXE_SHA = "2f3c9b587e394731733cc465f04e7d5fa4476feb5c96464837d2b8e38097ae47"
 OUT = SRC
 
@@ -68,7 +68,6 @@ readme = (
     "3. 校验（可选）：certutil -hashfile main.exe SHA256\r\n"
     "   应为 2f3c9b587e394731733cc465f04e7d5fa4476feb5c96464837d2b8e38097ae47\r\n"
     "\r\n"
-    "射击游戏扩展 cc.game.demo-0.3.0.ccext 单独提供，无需合并。\r\n"
 ).encode("utf-8")
 sums_txt = open(os.path.join(SRC, "SHA256SUMS.txt"), "rb").read()
 

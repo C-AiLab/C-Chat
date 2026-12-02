@@ -150,7 +150,7 @@ int32_t cc_ext_shutdown(void);
 | `permissions` | ❌ | 闭集 6 项：`read:messages, send:messages, storage, access:network, read:friends, write:friends`（`:60-67`） |
 | `shell` / `pipelines{outbound,inbound}` / `ui_slots` | ❌ | 类型强制；**声明后今天零消费者**（v1.0 面） |
 
-红线：`keys`/`crypto`/`secret`/`memory` 等任何未知字段 = parse 错误（`:19-26`）；权限串走私同样被词表拒绝。hyper.json 可选但 **present-invalid 即瘫痪**（tier1 拒载、tier4 拒装拒激活、桥全 403）。与 plugin.json 只交叉校验 id（version 可不同步——demo 包 0.3.0/0.2.0 共存即例证）。
+红线：`keys`/`crypto`/`secret`/`memory` 等任何未知字段 = parse 错误（`:19-26`）；权限串走私同样被词表拒绝。hyper.json 可选但 **present-invalid 即瘫痪**（tier1 拒载、tier4 拒装拒激活、桥全 403）。与 plugin.json 只交叉校验 id（version 可不同步——同一个包的两个版本共存即例证）。
 
 ### D2 现役角色与已知缺口（vuln corpus 86 案，`tests/vuln/hyper/README.md`）
 
@@ -171,7 +171,7 @@ int32_t cc_ext_shutdown(void);
 10. 首次接受好友的 safety_code 由桥响应返回（主 UI 未挂载时游戏页渲染）。
 11. 授权按账户、包目录全局：切账户后需重新 enable_from_db。
 12. `_staging` 内任何东西永不执行。
-13. echo 的 wasm 构建无脚本（手动 cargo + wasm-tools 组件化）；neon/demo 有脚本（`scripts/build-sample-ext.sh`、`build-game-ext.sh`）。
+13. echo 的 wasm 构建无脚本（手动 cargo + wasm-tools 组件化）；部分示例包有脚本（`scripts/build-sample-ext.sh`）。
 14. neon 库 stderr 被子进程 `Stdio::null()` 丢弃（示例文案与行为不一致，待确认）。
 15. 前端 CSP=null（`tauri.conf.json:22`）——插件安全完全靠后端门，非 CSP 纵深。
 
@@ -190,7 +190,7 @@ int32_t cc_ext_shutdown(void);
 
 ## H. C2 示例与 C3 验收计划
 
-- **C2**：把 `plugins/cc-sample-echo` 升格为官方最小示例：补 `examples/` 构建脚本（cargo build --target wasm32-unknown-unknown + wasm-tools component embed，脚本进仓库，消除"手动构建"隐式约定），文档直接引用仓库内代码（保证可编译非伪代码——fixture `cc.sample.echo.wasm` 75,904B 已有，测试 `mod.rs:2448` 走真闭环）。Hyper 示例：demo 包的 hyper.json 即现成教学样本（标 experimental）。
+- **C2**：把 `plugins/cc-sample-echo` 升格为官方最小示例：补 `examples/` 构建脚本（cargo build --target wasm32-unknown-unknown + wasm-tools component embed，脚本进仓库，消除"手动构建"隐式约定），文档直接引用仓库内代码（保证可编译非伪代码——fixture `cc.sample.echo.wasm` 75,904B 已有，测试 `mod.rs:2448` 走真闭环）。Hyper 示例：tier-4 扩展的 hyper.json 本身就是最小的教学样本（标 experimental）。
 - **C3**：无上下文 Agent 仅凭 docs/plugin-dev/ 完成"写一个 echo 插件并加载成功"，记录卡点回修文档；全部代码块与实际接口一致性跑一遍（manifest 字段表 vs `manifest.rs` 校验、WIT vs wit/plugin.wit、桥形状 vs bridge.rs 逐一核对）。
 
 ## I. 待确认项（不编造，C1 前需拍板或标注）
@@ -198,7 +198,7 @@ int32_t cc_ext_shutdown(void);
 1. L2/L3 是废弃旧设计还是未来分级（影响等级说明的措辞）。
 2. `render:custom_message` 是否计划成为前端渲染门（现前端对一切 `plugin:` content_type 无条件渲染）。
 3. `native:fs` 是否永远只是风险告知标记。
-4. demo 包 plugin.json(0.3.0)/hyper.json(0.2.0) 版本不同步是否有意（独立演进）。
+4. 某些包 plugin.json 与 hyper.json 版本不同步是否有意（独立演进）。
 5. H-3/H-4 的 UI 层过滤是否已实现（HyperPermissionCard 未见过滤逻辑）。
 6. neon 示例 stderr 文案与 `Stdio::null()` 行为不一致，改文案还是改 Stdio。
 

@@ -74,7 +74,7 @@
 | N11 | ~~P2~~ → **已消除（A1 实测）** | PE `TimeDateStamp`（rust-lld 对 PE 头时间戳的处理） | **实测证据（2026-11-19）**：双构建 A/B 的 PE TimeDateStamp 均为 `1795094832 (0x6afef930)`——两次链接相隔约 9 分钟仍同值，证明 rust-lld 遵循 `SOURCE_DATE_EPOCH`（repro_diff.sh 全程 export git commit time） | exe 头部字节已钉住 | ✅ 消除（归 §7 已消除栏） |
 | N12 | P2 → **同机跨路径已证无差异（A2 实测 2026-11-20）**：双构建 PASS 间接证明 tauri-codegen 资产嵌入与 `-C metadata` 在同机跨路径场景不构成差异；跨机归因仍待验 | A2 双构建 PASS（§4）；跨机待 A2 阶段 2 / A3 | exe 内嵌资产布局 | 跨机双构建后用归因报告定位 |
 | N13 | P2 | 构建期联网：crates/npm 均有锁+校验和（安全）；xwin SDK 下载版本浮动（归 N3）；rsproxy 为镜像（内容同源，仅可用性风险） | `Cargo.lock` 800 checksums；`package-lock` integrity；`env-rebuild-r5.sh:36-44` | 依赖内容（crates/npm 已可控） | A2：SDK 本地化；可选 vendor 离线化 |
-| N14 | P3 | 插件包（.ccplugin/.ccext）用系统 zip 打包，内嵌文件 mtime | `scripts/build-game-ext.sh`、`build-sample-ext.sh` | 插件包产物（**不在主 exe 承诺范围内**） | 已知限制，公示文档注明 |
+| N14 | P3 | 插件包（.ccplugin/.ccext）用系统 zip 打包，内嵌文件 mtime | `scripts/build-sample-ext.sh` | 插件包产物（**不在主 exe 承诺范围内**） | 已知限制，公示文档注明 |
 | N15 | P3 | `src-tauri/gen/schemas/windows-schema.json` 每次交叉构建重生成 | `.gitignore`（已忽略，不入库不入 exe） | 无 | 无需处理，记录在案 |
 | N16 | ~~P2~~ → **已规范化（链接后处理，A2 实测 + 修复，2026-11-20）** | **rust-lld 无 /DEBUG 链接仍写入 stub CodeView debug 条目**：`RSDS` + GUID（前 8 字节每次链接随机、后 8 字节固定 ASCII `LLD PDB.`）+ age=1 + `main.pdb`——随机 GUID 是路径 remap 后双构建的**最后一处差异**（8 字节，A2 基线归因实测） | A2 基线双构建归因（0x016f7ed4 处 8B 差异，`RSDS` 后 GUID 前半） | exe 字节级一致性 | **修复**：`scripts/canon_pe_guid.py`（入库）按 stub 指纹（GUID 尾 == `LLD PDB.`）定位并以 sha256 常数替换 GUID；`build_windows.sh` 链接后、`repro_diff.sh` 捕获后各调用一次且 fail-loud（任一非零退出即构建失败）；**注意：N16 不是消除随机源，而是对 rust-lld stub GUID 的规范化后处理**（链接器行为未变，仍在写随机 GUID，patch 在链接后固定之）；若指纹不匹配工具 exit 非零（A3 fail-loud），防链接器行为漂移后静默失效 | ✅ stub GUID 已规范化（后处理；归 §7）——**patch 后产物功能验证待 Windows 实机，沙箱只做静态验证** |
 

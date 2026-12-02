@@ -31,7 +31,6 @@ C-Chat 是一款完全去中心化的点对点（P2P）即时通讯桌面应用�
 - **数据备份 / 恢复**：一键导出加密备份（`.ccdata`，AES-256-GCM + Argon2id），可跨设备恢复全部数据。
 - **配置迁移（`.ccconfig`）**：一键导出/导入应用环境——设置、UI 偏好、插件清单与三态授权；可选口令加密（Argon2id + AES-256-GCM），导入原子应用、失败零写入。迁的是“环境”，身份与聊天数据仍走 `.ccdata`，两者绝不混装。见 [docs/CONFIG_PORTABILITY.md](./docs/CONFIG_PORTABILITY.md)。
 - **插件与扩展**：tier-1 WASM 沙箱插件（`.ccplugin`，无 WASI、fuel/epoch 双限流）与 tier-4 特权扩展（`.ccext`，原生库子进程 + UI 接管 + 密码票据仪式）。开发指南见 [docs/plugin-dev/](./docs/plugin-dev/)，最小可编译示例在 [examples/hello/](./examples/hello/)。
-- **示例扩展「示例射击扩展」（Sample Shooter）**：2D 搜打撤战术射击（联机），tier 4 扩展——UI 接管由 `hyper.json` 白名单约束，组网完全复用 C-Chat 端到端通道（小队邀请卡片、实时帧同步均走聊天消息），无自建服务器。源码在 `plugins/cc-game-demo/`，`scripts/build-game-ext.sh` 一键打包为 `.ccext`。
 - **隐私本地化**：所有数据保存在本机隐藏目录，绝不联网上传。
 
 ### 技术栈
@@ -127,7 +126,6 @@ C-Chat is a fully decentralized peer-to-peer (P2P) instant messaging desktop app
 - **Backup / Restore**: export an encrypted backup (`.ccdata`, AES-256-GCM + Argon2id) and restore across devices.
 - **Config Portability (`.ccconfig`)**: one-click export/import of your environment — settings, UI preferences, the plugin list with three-state grants; optional passphrase encryption (Argon2id + AES-256-GCM), atomic apply, zero writes on failure. It carries the *environment* only — identity and chat history still travel via the `.ccdata` backup, never mixed. See [docs/CONFIG_PORTABILITY.md](./docs/CONFIG_PORTABILITY.md) (Chinese).
 - **Plugins & Extensions**: tier-1 WASM-sandboxed plugins (`.ccplugin`, no WASI, fuel/epoch caps) and tier-4 privileged extensions (`.ccext`, native libs in a subprocess + UI takeover + password-ticket ceremony). See the dev guide at [docs/plugin-dev/](./docs/plugin-dev/) (Chinese) and the minimal compilable example in [examples/hello/](./examples/hello/).
-- **Sample extension "Sample Shooter" (示例射击扩展)**: a 2D tactical extraction shooter (online) as a tier-4 extension — UI takeover bounded by the `hyper.json` whitelist, all networking riding the C-Chat E2E channel (squad-invite cards and realtime frame sync as chat messages), no bundled server. Source at `plugins/cc-game-demo/`; `scripts/build-game-ext.sh` packages it into a `.ccext`.
 - **Local Privacy**: all data stays in a hidden local folder — never uploaded.
 
 ### Tech Stack

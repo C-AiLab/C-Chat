@@ -16,7 +16,7 @@ $ wc -l src-tauri/src/plugins/manifest.rs src-tauri/src/plugins/bridge.rs src-ta
 
 $ test -d docs/plugin-dev && echo True
 True
-$ test -d plugins/cc-game-demo && echo True
+$ test -d plugins/cc-sample-echo && echo True
 True
 
 $ git status --short
@@ -31,7 +31,7 @@ $ git status --short
 
 **前端 TS（2 908 行）：** `PluginsSettings.tsx`（992）、`ExtInstallFlow.tsx`（462）、`CriticalConfirmModal.tsx`（195）、`PermissionRequestModal.tsx`（264）、`src/permissions/`（6 文件 546 行）、`src/extensions/manifest.ts`（269）、`src/ui/`（4 文件 237 行——Slot 注册表；默认组件 JSX 已先内联回 Main/ChatWindow 原位）。
 
-**文档与样例：** `docs/plugin-dev/`（12 文件 977 行）、`docs/UI_OVERRIDE_REMOVAL.md`（112，吞并条款）、`docs/MANIFEST_DIFF.md`（279，吞并条款）、`plugins/cc-game-demo|cc-sample-echo|cc-sample-neon`（23 文件）、`/home/z/my-project/vuln-lab/`（整删：gen_corpus/corpus 均仅经 `#[path]` 引入 hyper 清单链，**无"其余"可保留**）。
+**文档与样例：** `docs/plugin-dev/`（12 文件 977 行）、`docs/UI_OVERRIDE_REMOVAL.md`（112，吞并条款）、`docs/MANIFEST_DIFF.md`（279，吞并条款）、三个样例扩展目录（23 文件）、`/home/z/my-project/vuln-lab/`（整删：gen_corpus/corpus 均仅经 `#[path]` 引入 hyper 清单链，**无"其余"可保留**）。
 
 **保留不动（卡内点名）：** `docs/CONFIG_PORTABILITY.md`、`docs/REPRODUCIBLE_BUILD.md`、搜索 FTS5 设计文档、migrations 007/008/009 建表语句、`tauri.conf.json`（CSP=null 原样）、`.ccdata/.ccconfig` 格式、`src-tauri/wit/plugin.wit`（卡内未列，另记见第 6 节）。
 
@@ -146,7 +146,7 @@ $ git diff --stat（对照基线 8735b0e → 提交 652d422 的合计）
 
 1. **cargo test 未验证**（最大项）：Linux 沙箱无 Rust 工具链，全部 Rust 改动只有静态核对。需在 Windows 目标机跑 `cargo test --config %TEMP%\cchat-cargo-mirror.toml` 与 `cargo build` 后本卡才算闭环。
 2. **messaging 的两个无调用函数**：`send_plugin_message`/`send_plugin_frame` 依"messaging 逻辑一行不动"保留，现为 dead code（bin 目标会产生 dead_code 警告，不报错）；wire 上旧对端仍可发 plugin: 内容类型，函数未删不算纯死码。是否回收待下一卡定夺。
-3. **卡内未列的插件周边，按规则 1 另记不动**：`src-tauri/wit/plugin.wit`（契约文件）、`examples/hello/`（教学插件 crate）、`scripts/build-game-ext.sh`/`build-sample-ext.sh`（引用已删的 plugins/cc-*，现为断链脚本）、README.md/SECURITY.md/RELEASE_NOTES.md/PLUGIN_DEV_RECON.md 中指向已删 docs/plugin-dev 与样例的链接、Cargo.toml 的 wasmtime 依赖（规则 5 不改依赖）。
+3. **卡内未列的插件周边，按规则 1 另记不动**：`src-tauri/wit/plugin.wit`（契约文件）、`examples/hello/`（教学插件 crate）、`scripts/build-sample-ext.sh`（引用已删的 plugins/cc-*，现为断链脚本）、README.md/SECURITY.md/RELEASE_NOTES.md/PLUGIN_DEV_RECON.md 中指向已删 docs/plugin-dev 与样例的链接、Cargo.toml 的 wasmtime 依赖（规则 5 不改依赖）。
 4. **`.ccconfig` 语义残留**：portability 文案 `restartDetail` 仍提"plugin runtime load on the next launch"（运行时已不存在，纯文案陈旧，不影响行为）；import 侧插件行深校验降级（第 4 节）。
 5. **DirectiveRenderer 按钮行**：`button` 行不再渲染（动作路径已删）；旧库中带按钮的历史卡片将只显示文本行。native 卡片从不含按钮，无核心 UX 受损。
 6. **托盘/快捷键瘦身**：全局快捷键 Ctrl+Alt+Shift+Esc 注册与托盘紧急项随反砖设施删除（对应能力本就无 capabilities 条目）；`tauri.conf.json` CSP 与 capabilities 零改动。
