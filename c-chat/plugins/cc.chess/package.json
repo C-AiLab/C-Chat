@@ -1,0 +1,6 @@
+{
+  "name": "cc-chess-plugin",
+  "private": true,
+  "type": "module",
+  "description": "群聊国际象棋扩展：视图脚本按 ES module 加载，测试直接 import dist/engine.js"
+}

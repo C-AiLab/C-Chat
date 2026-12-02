@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>棋盘</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <!-- 视图里的一切都由 app.js 渲染：页面只是容器，逻辑只有一份。 -->
+    <div id="boot" class="boot">正在连上这一局…</div>
+    <main id="app" class="shell" hidden>
+      <header class="head">
+        <div class="head-main">
+          <span id="phase" class="phase">准备开局</span>
+          <span id="turn" class="turn"></span>
+        </div>
+        <div class="head-side">
+          <label class="name-field">
+            <span>我</span>
+            <input id="myname" class="name-input" maxlength="16" placeholder="你的名字" />
+          </label>
+          <span id="spectators" class="spectators">旁观 0</span>
+        </div>
+      </header>
+
+      <section class="body">
+        <div class="board-wrap">
+          <div class="board-frame">
+            <div id="board" class="board" role="grid" aria-label="棋盘"></div>
+            <div id="promo" class="promo" hidden>
+              <div class="promo-card">
+                <div class="promo-title">升变成什么？</div>
+                <div id="promo-choices" class="promo-choices"></div>
+              </div>
+            </div>
+          </div>
+          <div id="hintline" class="hintline" aria-live="polite"></div>
+          <div class="seat-row">
+            <button id="claim-w" class="seat" type="button">我要执白</button>
+            <button id="claim-b" class="seat" type="button">我要执黑</button>
+            <button id="resign" class="act" type="button">认输</button>
+            <button id="newgame" class="act" type="button">新开一局</button>
+          </div>
+        </div>
+
+        <aside class="side">
+          <div class="panel">
+            <div class="panel-title">对局</div>
+            <div id="players" class="players"></div>
+            <div id="result" class="result" hidden></div>
+          </div>
+
+          <div class="panel grow">
+            <div class="panel-title">
+              <span>棋谱</span>
+              <button id="copy-pgn" class="mini" type="button">复制 PGN</button>
+            </div>
+            <ol id="moves" class="moves"></ol>
+            <div id="lastmove" class="lastmove"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-title">给一方递句话</div>
+            <div class="hint-form">
+              <select id="hint-to" class="select">
+                <option value="w">白方</option>
+                <option value="b">黑方</option>
+              </select>
+              <input id="hint-text" class="hint-input" maxlength="120" placeholder="只对那一方可见" />
+              <button id="hint-send" class="act" type="button">递话</button>
+            </div>
+            <div class="hint-tools">
+              <button id="hint-mark" class="mini" type="button">标注落点</button>
+              <span id="hint-mark-state" class="hint-mark-state"></span>
+            </div>
+            <ul id="hints" class="hints"></ul>
+          </div>
+        </aside>
+      </section>
+
+      <footer id="note" class="note"></footer>
+    </main>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

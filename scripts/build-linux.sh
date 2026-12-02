@@ -13,7 +13,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$ROOT/c-chat"
+# Works both from the repository root (app in ./c-chat) and from a standalone
+# copy of the app directory (script in ./scripts, sources right beside it).
+if [ -d "$ROOT/c-chat/src-tauri" ]; then
+  APP="$ROOT/c-chat"
+elif [ -d "$ROOT/src-tauri" ]; then
+  APP="$ROOT"
+else
+  echo "cannot locate the c-chat app directory under $ROOT" >&2
+  exit 2
+fi
 TAURI="$APP/src-tauri"
 PROFILE_DIR="debug"
 CARGO_FLAGS=()
