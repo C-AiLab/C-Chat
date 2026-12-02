@@ -40,6 +40,7 @@ pub mod clipboard;
 pub mod files;
 /// Folders the user handed over, by alias (card 25).
 pub mod folders;
+pub mod messages;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -638,6 +639,10 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow") {
         out.push("clipboard".to_string());
     }
+    // Card 27: the history window. Same conversation the view was opened in.
+    if grant_of(db, &manifest.id, "read:messages:text").as_deref() == Some("allow") {
+        out.push("messages".to_string());
+    }
     // Cards 23 and 25: picked files, handed-over folders (same service).
     if grant_of(db, &manifest.id, "files:read:picked").as_deref() == Some("allow")
         || grant_of(db, &manifest.id, "files:read:common").as_deref() == Some("allow")
@@ -808,6 +813,8 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
         channel::close_all(id);
         // Same for the chat budget: switching back on starts from zero.
         chat::forget(id);
+        // Card 27: the read window, same rule.
+        messages::forget(id);
         // And for the outbound budget (card 18).
         net::forget(id);
         // And the notice budget (card 21).
@@ -893,6 +900,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     runtime::forget_at(&root.join(id));
     channel::close_all(id);
     chat::forget(id);
+    messages::forget(id);
     dev::forget(id);
     net::forget(id);
     notify::forget(id);

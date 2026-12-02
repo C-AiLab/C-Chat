@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8" /><title>顺一眼</title>
+<style>
+  body{font:13px/1.6 system-ui,sans-serif;margin:12px;color:#222}
+  button{font:inherit;padding:4px 8px;border-radius:6px;border:1px solid #ccc;background:#fff}
+  ul{list-style:none;padding:0;margin:8px 0 0}
+  li{padding:4px 0;border-bottom:1px solid #f0f0f0}
+  .who{color:#888;font-size:11px;margin-right:6px}
+  .me .who{color:#3a7}
+  p.note{color:#666;margin:0 0 6px}
+</style></head>
+<body>
+<p class="note">只读当前会话的文字消息，最多 30 条。</p>
+<button id="go">看看最近聊了什么</button>
+<ul id="list"></ul>
+<script>
+let rid = 0;
+const pending = new Map();
+window.addEventListener('message', (ev) => {
+  const d = ev.data || {};
+  if (d.type === 'cc:messages.result') {
+    const r = pending.get(d.rid);
+    if (r) { pending.delete(d.rid); r(d); }
+  }
+});
+document.getElementById('go').onclick = () => {
+  const id = ++rid;
+  const list = document.getElementById('list');
+  pending.set(id, (r) => {
+    if (!r.ok) { list.innerHTML = '<li>读不到：' + r.error + '</li>'; return; }
+    list.innerHTML = r.messages.length
+      ? r.messages.map((m) => {
+          const li = document.createElement('li');
+          if (m.mine) li.className = 'me';
+          const who = document.createElement('span');
+          who.className = 'who';
+          who.textContent = m.from;
+          li.appendChild(who);
+          li.appendChild(document.createTextNode(m.text));
+          return li.outerHTML;
+        }).join('')
+      : '<li>这个会话还没有文字消息。</li>';
+  });
+  parent.postMessage({ type: 'cc:messages.read', rid: id, limit: 30 }, '*');
+};
+</script>
+</body>
+</html>

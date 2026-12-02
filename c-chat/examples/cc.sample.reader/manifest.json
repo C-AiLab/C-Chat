@@ -1,0 +1,18 @@
+{
+  "manifest_version": 2,
+  "id": "cc.sample.reader",
+  "name": "顺一眼",
+  "version": "1.0.0",
+  "description": "卡 27 的最小样例：读当前这个会话最近的 30 条文字消息。只能读文字，只能读这一个会话。",
+  "author": "cc",
+  "views": [
+    {
+      "id": "panel",
+      "title": "顺一眼",
+      "container": "sidebar",
+      "entry": "panel.html",
+      "description": "把当前会话最近的几条文字列出来"
+    }
+  ],
+  "permissions": ["read:messages:text"]
+}

@@ -706,6 +706,12 @@ export const api = {
       text,
       suggestedName: suggestedName ?? null,
     }),
+  /** Card 27: the newest text messages of the conversation this view is in.
+   *  Text only, newest thirty, one conversation — never a search. */
+  extMessagesRead: (id: string, chatId: string, chatType: string, limit?: number) =>
+    invoke<
+      Array<{ from: string; text: string; time: string; mine: boolean }>
+    >('ext_messages_read', { id, chatId, chatType, limit: limit ?? 30 }),
   /** Card 25: folders this package may reach. Paths are for the settings UI;
    *  the view only ever sees the aliases. */
   extFolderList: (id: string) => invoke<ExtensionFolder[]>('ext_folder_list', { id }),

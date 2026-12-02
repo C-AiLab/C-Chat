@@ -82,6 +82,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "files:read:common",
     // Card 26: the same rows, upgraded to writable one at a time.
     "files:write:common",
+    // Card 27: one conversation's text, newest thirty. The old `read:messages`
+    // stays what it always said: new-message events, no history.
+    "read:messages:text",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -101,6 +104,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "files:write:picked" => RiskLevel::Medium,
         "files:read:common" => RiskLevel::Medium,
         "files:write:common" => RiskLevel::Medium,
+        "read:messages:text" => RiskLevel::Medium,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -326,7 +330,10 @@ mod tests {
         // Card 26: and the writable half of the same rows.
         assert!(KNOWN_PERMISSIONS.contains(&"files:write:common"));
         assert_eq!(risk_of("files:write:common"), RiskLevel::Medium);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 11);
+        // Card 27: history reads, one conversation at a time.
+        assert!(KNOWN_PERMISSIONS.contains(&"read:messages:text"));
+        assert_eq!(risk_of("read:messages:text"), RiskLevel::Medium);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 12);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -439,9 +446,9 @@ mod tests {
         let unimplemented = [
             // `notify` left this list in card 21: ext::notify now raises one.
             // `files:read:picked` left in card 23, `files:write:picked` in 24,
-            // `files:read:common` in 25, `files:write:common` in 26.
+            // `files:read:common` in 25, `files:write:common` in 26,
+            // `read:messages:text` in 27.
             // `clipboard:write` left it in card 22.
-            "read:messages:text",
             "read:messages:media",
             "read:messages:custom",
             "files:read:any",

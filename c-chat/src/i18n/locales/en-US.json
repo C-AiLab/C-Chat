@@ -254,7 +254,9 @@
       "clipboardWrite": "May put text on the system clipboard, where every other program can read it; the host tells you each time and takes it back after 60 seconds",
       "filesReadPicked": "Reads pure text from one file you pick in the system dialog (at most 1 MB per read); it never learns the path",
       "filesWritePicked": "Writes pure text (at most 2 MB) to the one destination you choose in a save dialog; the system asks before anything is replaced",
-      "filesReadCommon": "Reads only inside the folders you hand over here (at most 8), pure text only, at most 1 MB per read"
+      "filesReadCommon": "Reads only inside the folders you hand over here (at most 8), pure text only, at most 1 MB per read",
+      "filesWriteCommon": "Can replace text files in folders you handed over as writable (up to 2 MB, ten a minute); every save lands atomically",
+      "readMessagesText": "Can read the newest 30 text messages of the conversation this view is in — no images, no files, no other chats"
     },
     "foldersModeRead": "read-only",
     "foldersModeWrite": "writable",

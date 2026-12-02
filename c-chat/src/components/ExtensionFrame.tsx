@@ -360,6 +360,30 @@ export default function ExtensionFrame({
       }
     };
 
+    // Card 27: reading back the conversation on screen. Same target rule as
+    // sending; the view never names a chat, so it cannot look elsewhere.
+    const handleMessages = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyMessages = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:messages.result', rid, ...body },
+          '*',
+        );
+      };
+      const chatId = context?.chatId;
+      const chatType = context?.chatType;
+      try {
+        if (!chatId || !chatType) {
+          throw new Error(t('extensions.noChatTarget'));
+        }
+        const limit = typeof data.limit === 'number' ? data.limit : undefined;
+        const messages = await api.extMessagesRead(extensionId, chatId, chatType, limit);
+        replyMessages({ ok: true, messages });
+      } catch (e) {
+        replyMessages({ ok: false, error: String(e) });
+      }
+    };
+
     const onMessage = (ev: MessageEvent) => {
       // Only this frame may talk to us.
       if (!frameRef.current || ev.source !== frameRef.current.contentWindow) return;
@@ -378,6 +402,8 @@ export default function ExtensionFrame({
         void handleHttp(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:chat.')) {
         void handleChat(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:messages.')) {
+        void handleMessages(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:dir.')) {
         void handleDir(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:file.')) {

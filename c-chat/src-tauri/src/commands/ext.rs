@@ -366,6 +366,25 @@ pub async fn ext_folder_add(
     ext::folders::add(&state.db, &id, &path, "read").map(Some)
 }
 
+/// Card 27: the newest text messages of the conversation this view was opened
+/// in. The target comes from the frame's context; the backend re-checks it.
+#[tauri::command]
+pub fn ext_messages_read(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    chat_id: String,
+    chat_type: String,
+    limit: Option<usize>,
+) -> Result<Vec<crate::ext::messages::ReadMessage>, String> {
+    crate::ext::messages::read(
+        &mgr.current().db,
+        &id,
+        &chat_id,
+        &chat_type,
+        limit.unwrap_or(30),
+    )
+}
+
 /// Card 26: upgrade a handed-over folder to writable (same alias, same row).
 #[tauri::command]
 pub async fn ext_folder_make_writable(
