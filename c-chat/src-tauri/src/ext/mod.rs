@@ -628,7 +628,9 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
     {
         out.push("realtime".to_string());
     }
-    if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow") {
+    if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow")
+        || grant_of(db, &manifest.id, "send:messages:text").as_deref() == Some("allow")
+    {
         out.push("chat".to_string());
     }
     // Card 21: raising a notice needs nothing from the package but the grant.
@@ -1214,6 +1216,31 @@ mod tests {
             .find(|e| e.id == "cc.lobby")
             .unwrap();
         assert_eq!(e.services, vec!["realtime".to_string()]);
+
+        // Card 29: the narrow name for sending text lights the same service as
+        // the coarse one. A package that only declares `:text` never gets more
+        // than a text line, because that is all the chat service can do.
+        let dir = fx.root.join("cc.sayer");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(MANIFEST_FILE),
+            r#"{"manifest_version":2,"id":"cc.sayer","name":"S","version":"1.0.0",
+                "views":[{"id":"main","title":"S","container":"sidebar","entry":"p.html"}],
+                "permissions":["send:messages:text"]}"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("p.html"), "<html></html>").unwrap();
+        let e = scan_at(&fx.db, &fx.root)
+            .into_iter()
+            .find(|e| e.id == "cc.sayer")
+            .unwrap();
+        assert!(e.services.is_empty(), "not answered yet: {:?}", e.services);
+        set_permission(&fx.db, "cc.sayer", "send:messages:text", "allow").unwrap();
+        let e = scan_at(&fx.db, &fx.root)
+            .into_iter()
+            .find(|e| e.id == "cc.sayer")
+            .unwrap();
+        assert_eq!(e.services, vec!["chat".to_string()]);
     }
 
     #[test]

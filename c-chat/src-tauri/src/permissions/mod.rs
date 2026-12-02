@@ -88,6 +88,9 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 28: the pictures already drawn in that conversation, thumbnails
     // only. Full-size bytes stay behind `files:read:picked`.
     "read:messages:media",
+    // Card 29: the honest name for what `send:messages` has always done — one
+    // attributed text line into the conversation on screen.
+    "send:messages:text",
     // Card 22: the system clipboard. L3 — the text spills into every other
     // program, which is a bigger radius than a notice that is read and gone.
     "clipboard:write",
@@ -109,6 +112,7 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "files:write:common" => RiskLevel::Medium,
         "read:messages:text" => RiskLevel::Medium,
         "read:messages:media" => RiskLevel::Medium,
+        "send:messages:text" => RiskLevel::High,
         "read:messages" => RiskLevel::Medium,
         "access:network" => RiskLevel::High,
         "send:messages" => RiskLevel::High,
@@ -340,7 +344,10 @@ mod tests {
         // Card 28: thumbnails of what the chat already showed.
         assert!(KNOWN_PERMISSIONS.contains(&"read:messages:media"));
         assert_eq!(risk_of("read:messages:media"), RiskLevel::Medium);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 13);
+        // Card 29: the narrow name for sending text.
+        assert!(KNOWN_PERMISSIONS.contains(&"send:messages:text"));
+        assert_eq!(risk_of("send:messages:text"), RiskLevel::High);
+        assert_eq!(KNOWN_PERMISSIONS.len(), 14);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -454,13 +461,13 @@ mod tests {
             // `notify` left this list in card 21: ext::notify now raises one.
             // `files:read:picked` left in card 23, `files:write:picked` in 24,
             // `files:read:common` in 25, `files:write:common` in 26,
-            // `read:messages:text` in 27, `read:messages:media` in 28.
+            // `read:messages:text` in 27, `read:messages:media` in 28,
+            // `send:messages:text` in 29.
             // `clipboard:write` left it in card 22.
             "read:messages:custom",
             "files:read:any",
             "files:write:any",
             "clipboard:read",
-            "send:messages:text",
             "send:messages:media",
             "send:messages:custom",
         ];

@@ -1657,3 +1657,39 @@ error[E0583]: file not found for module `net`
 #### 40.6 门开到这里的样子
 
 13 项可声明、8 项仍只在阶梯表里。剩下的是**发送的细分**（`send:messages:{text,media,custom}`）、**"任何地方"**（`files:*:any`、`clipboard:read`）和**自定义消息**（`read:messages:custom`）。发送的细分其实是"承认已经有的能力并给它一个更小的名字"，值得做；自定义消息要先有信封协议。下一张做 `send:messages:text`。
+
+### 41 卡 29：`send:messages:text`——给已经有的能力一个更准的名字
+
+**一句话**：`cc:chat.send` 一直只能发一行文字。那就让清单也能这么写。
+
+#### 41.1 为什么不是新能力
+
+`send:messages` 从卡 6 起的行为是固定的：一行文字、带扩展名、500 字、2 秒间隔、20 条/分钟、只能发到视图所在的会话。它从来没有发过图片，也没发过文件。名字比能力宽，用户读到的承诺就比事实大——所以补一个 `send:messages:text`，把"只发文字"写进名字里。
+
+#### 41.2 两个名字，一套判断
+
+- `ext::chat::check_service`：`send:messages:text` 或 `send:messages` 任一为 `allow` 就开门。
+- `ext::mod::services_for`：同上，任一为 `allow` 就点亮 `chat`。
+- 拒绝时的错误改成新名字（`permission `send:messages:text` is not allowed`），因为新包看到的就是它。
+
+旧名字不删：存量包和大量测试都在用，而且旧名**不比新名宽**——不存在"降级"或"暗中扩权"。这一点和卡 27 的 `read:messages` 正好相反：那一个旧名比新名窄（只承诺事件），所以不能互换；这一个旧名和新名一样宽，所以可以并存。
+
+#### 41.3 落地的位置
+
+- `ext/chat.rs`：`check_service` 认两个名字。
+- `ext/mod.rs`：`services_for` 同上；`services_report_what_the_user_actually_opened` 补了一段"只声明 `:text` 也能点亮 chat"。
+- `permissions/mod.rs`：`KNOWN_PERMISSIONS` 13 → **14**，`send:messages:text` 从"未实现"移出，风险 **High**（L4 的下限）。
+- 前端：权限文案 `sendMessagesText`。
+- 桥接：`docs/BRIDGE.md` §4.14.1。**加法**，`bridge` 仍然是 `1`。
+- 样例不需要新的：`cc:chat.send` 的用法没变。
+
+#### 41.4 这一段的验证
+
+- `cargo test`：**252 passed / 0 failed / 0 警告**（卡 29 把 `services` 那条测试扩成三段：拒绝时为空的 `services`、允许后点亮 `chat`）
+- `npx tsc --noEmit` 零错误；`npm run build` 通过
+
+#### 41.5 门开到这里的样子
+
+14 项可声明、7 项仍只在阶梯表里。剩下的是**媒体与自定义的发送**（`send:messages:media` / `:custom`，要先回答"为什么让一个包发图片"和"自定义信封长什么样"）、**自定义的读取**（`read:messages:custom`）、**"任何地方"**（`files:*:any`、`clipboard:read`）。
+
+到这里，平台里"能装、能读、能写、能发"的每一件事都有了一个说得出边界、且边界不宽于事实的名字。下一张要跨过的是"任何地方"，而它不是一个限额问题。

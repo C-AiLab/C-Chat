@@ -115,8 +115,13 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "send:messages").as_deref() != Some("allow") {
-        return Err("permission `send:messages` is not allowed".into());
+    // Card 29: `send:messages:text` is the honest name for what this has always
+    // done — one text line, attributed. The old name still works, because it was
+    // never wider than the new one.
+    let allowed = ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("allow")
+        || ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("allow");
+    if !allowed {
+        return Err("permission `send:messages:text` is not allowed".into());
     }
     Ok(())
 }

@@ -298,6 +298,12 @@ parent.postMessage({ type: 'cc:messages.read', rid: 9, limit: 30 }, '*');
 
 加法，`bridge` 仍然是 `1`。
 
+### 4.14.1 权限名的细分：`send:messages:text`
+
+`cc:chat.send` 的行为一个字没变，但清单里可以只写 `send:messages:text`——它只承诺"发一行文字"，不承诺图片、文件或自定义消息。宿主对两个名字的判断完全一致（`services_for` 与 `ext::chat::check_service` 都认），因为它们描述的能力本来就一样，只是新名字更诚实。
+
+加法，`bridge` 仍然是 `1`。
+
 ### 4.15 这个会话里的图片：`cc:messages.media`
 
 ```js
