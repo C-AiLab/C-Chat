@@ -119,13 +119,42 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
     }
     // Card 29: `send:messages:text` is the honest name for what this has always
     // done — one text line, attributed. The old name still works, because it was
-    // never wider than the new one.
-    let allowed = ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("allow")
-        || ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("allow");
-    if !allowed {
-        return Err("permission `send:messages:text` is not allowed".into());
-    }
+    // never wider than the new one. Either name may be at `allow` or at `ask`;
+    // an `ask` is answered per message, in this call.
     Ok(())
+}
+
+/// The door, asked at the moment the message is about to land in the room.
+fn check_send(db: &Database, ext_id: &str, text: &str) -> Result<(), String> {
+    if ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("deny")
+        && ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("deny")
+    {
+        return Err("permission `send:messages:text` is denied".into());
+    }
+    if ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("allow")
+        || ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("allow")
+    {
+        return Ok(());
+    }
+    let perm = if ext::grant_of(db, ext_id, "send:messages:text").is_some() {
+        "send:messages:text"
+    } else {
+        "send:messages"
+    };
+    ext::guard(
+        db,
+        ext_id,
+        perm,
+        &format!("在这个会话里发一条消息：「{}」", truncate_for_prompt(text)),
+    )
+}
+
+fn truncate_for_prompt(text: &str) -> String {
+    let mut out: String = text.chars().take(40).collect();
+    if text.chars().count() > 40 {
+        out.push('…');
+    }
+    out
 }
 
 // ---- pictures (card 31) ----------------------------------------------------
@@ -176,10 +205,17 @@ fn check_media_service(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "send:messages:media").as_deref() != Some("allow") {
-        return Err("permission `send:messages:media` is not allowed".into());
-    }
     Ok(())
+}
+
+/// The picture's own gate, asked with the file in hand.
+fn check_media_send(db: &Database, ext_id: &str, name: &str, size: u64) -> Result<(), String> {
+    ext::guard(
+        db,
+        ext_id,
+        "send:messages:media",
+        &format!("在这个会话里发一张图：{name}（{} KB）", (size / 1024).max(1)),
+    )
 }
 
 /// Everything that can be checked without a live account: the door, the handle,
@@ -191,6 +227,7 @@ fn vet_media(
 ) -> Result<(std::path::PathBuf, String, u64), String> {
     check_media_service(db, ext_id)?;
     let (path, name, size) = super::files::path_of(ext_id, handle)?;
+    check_media_send(db, ext_id, &name, size)?;
     if !crate::files::is_image_name(&name) {
         return Err("only pictures can be sent this way".into());
     }
@@ -286,6 +323,9 @@ pub async fn send<R: Runtime>(
     take_slot(ext_id, Instant::now())?;
 
     let content = attributed(&manifest.name, &body);
+    // Asked after the target and the budget are settled, so the question names
+    // the text that would really appear in the room.
+    check_send(&state.db, ext_id, &content)?;
     let row = if chat_type == "group" {
         messaging::send_group_typed(state, app, chat_id, "text", &content, Vec::new()).await?
     } else {

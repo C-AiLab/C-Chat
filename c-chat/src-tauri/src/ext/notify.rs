@@ -113,9 +113,6 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "notify").as_deref() != Some("allow") {
-        return Err("permission `notify` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -131,6 +128,12 @@ pub fn send<R: Runtime>(
     let manifest = ext::stored_manifest(db, ext_id)?;
     let notice = prepare(&manifest.name, text)?;
     take_slot(ext_id, Instant::now())?;
+    ext::guard(
+        db,
+        ext_id,
+        "notify",
+        &format!("弹一条系统通知：「{}」", notice.body.chars().take(40).collect::<String>()),
+    )?;
 
     use tauri_plugin_notification::NotificationExt;
     app.notification()

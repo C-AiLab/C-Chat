@@ -212,10 +212,15 @@ pub fn request(
         }
         None => return Err(format!("unknown extension `{id}`")),
     }
-    // 2. granted?
-    if super::grant_of(db, id, "http").as_deref() != Some("allow") {
-        audit(db, id, format!("refused {method} {url}: permission `http` not granted"));
-        return Err("permission `http` is not granted".into());
+    // 2. granted? — and if it is an `ask` door, asked now, per request.
+    if let Err(e) = super::guard(
+        db,
+        id,
+        "http",
+        &format!("向 {url} 发一次 {method} 请求"),
+    ) {
+        audit(db, id, format!("refused {method} {url}: {e}"));
+        return Err(e);
     }
     // 4. method (checked before the URL so the audit line is always meaningful)
     if !METHODS.contains(&method.as_str()) {
@@ -580,7 +585,14 @@ mod tests {
         set_enabled_at(&fx.db, &fx.root, "cc.hook", true).unwrap();
         let err = request(&fx.db, "cc.hook", "GET", "http://example.com/", HashMap::new(), None)
             .unwrap_err();
-        assert!(err.contains("not granted"), "{err}");
+        assert!(err.contains("is denied"), "{err}");
+
+        // Set to `ask`, the door holds the request open for an answer — and with
+        // no window to ask in (tests, CLI), it stays shut rather than guessing.
+        set_permission(&fx.db, "cc.hook", "http", "ask").unwrap();
+        let err = request(&fx.db, "cc.hook", "GET", "http://example.com/", HashMap::new(), None)
+            .unwrap_err();
+        assert!(err.contains("needs an answer"), "{err}");
     }
 
     #[test]

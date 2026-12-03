@@ -837,6 +837,8 @@ fn run_app() -> Result<(), String> {
         .setup(move |app| {
             let handle = app.handle().clone();
             let handle_for_network = handle.clone();
+            // Card 37: `ask` doors ask the window they were called from.
+            ext::attach_ask_window(&handle);
             // Tray menu — owned by the OS shell.
             if let Err(e) = build_tray(handle.clone()) {
                 error!(error = %e, "failed to build the tray icon");
@@ -920,6 +922,8 @@ fn run_app() -> Result<(), String> {
             commands::ext::list_extensions,
             commands::ext::set_extension_enabled,
             commands::ext::set_extension_permission,
+            // card 37: an `ask` door is answered at the moment it is called.
+            commands::ext::answer_permission_ask,
             commands::ext::ext_storage_get,
             commands::ext::ext_storage_set,
             commands::ext::ext_storage_delete,

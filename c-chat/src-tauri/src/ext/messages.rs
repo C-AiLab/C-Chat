@@ -113,9 +113,6 @@ fn check_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "read:messages:text").as_deref() != Some("allow") {
-        return Err("permission `read:messages:text` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -169,8 +166,21 @@ pub fn read(
     check_door(db, ext_id)?;
     check_conversation(db, chat_id, chat_type)?;
     take_slot(ext_id, Instant::now())?;
-
-    let want = limit.clamp(1, MAX_MESSAGES) as i64;
+    let want = limit.clamp(1, MAX_MESSAGES);
+    // Card 29 spelled this door `read:messages:text`; the older `read:messages`
+    // still works, because it was never wider than the new name.
+    let perm = if ext::grant_of(db, ext_id, "read:messages:text").is_some() {
+        "read:messages:text"
+    } else {
+        "read:messages"
+    };
+    ext::guard(
+        db,
+        ext_id,
+        perm,
+        &format!("读这个会话最近 {want} 条文字消息"),
+    )?;
+    let want = want as i64;
     let rows: Vec<(String, String, String, i64)> = db
         .query_all(
             "SELECT m.sender_username, m.content, m.timestamp, m.is_sent
@@ -227,9 +237,6 @@ fn check_media_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "read:messages:media").as_deref() != Some("allow") {
-        return Err("permission `read:messages:media` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -249,8 +256,14 @@ pub fn read_media(
     check_media_door(db, ext_id)?;
     check_conversation(db, chat_id, chat_type)?;
     take_slot(ext_id, Instant::now())?;
-
-    let want = limit.clamp(1, MAX_MEDIA) as i64;
+    let want = limit.clamp(1, MAX_MEDIA);
+    ext::guard(
+        db,
+        ext_id,
+        "read:messages:media",
+        &format!("读这个会话最近的 {want} 张图片/文件"),
+    )?;
+    let want = want as i64;
     let rows: Vec<(String, Option<String>, Option<i64>, Option<String>, String, i64)> = db
         .query_all(
             "SELECT m.content_type, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent

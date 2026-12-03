@@ -21,10 +21,20 @@ pub fn list_extensions(mgr: State<'_, Arc<AccountManager>>) -> Result<Vec<Extens
     Ok(list)
 }
 
+/// Card 37: answer a door that is set to `ask`, at the moment it was called.
+///
+/// `allow` = this once, `always` = stop asking for this door, anything else = no.
+/// The waiting call resumes either way; no answer within two minutes counts as
+/// no, so a package is never parked forever behind a closed window.
+#[tauri::command(async)]
+pub fn answer_permission_ask(id: u64, verdict: String) -> Result<(), String> {
+    ext::answer_ask(id, verdict.trim().to_ascii_lowercase().as_str())
+}
+
 /// Storage commands (card 6). The extension id is supplied by the *host*
 /// (ExtensionFrame knows which package owns the frame), and the backend
 /// re-checks state + grant on every call: a frame cannot promote itself.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_storage_get(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -33,7 +43,7 @@ pub fn ext_storage_get(
     ext::storage::get(&mgr.current().db, &id, &key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_storage_set(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -43,7 +53,7 @@ pub fn ext_storage_set(
     ext::storage::set(&mgr.current().db, &id, &key, &value)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_storage_delete(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -52,7 +62,7 @@ pub fn ext_storage_delete(
     ext::storage::delete(&mgr.current().db, &id, &key)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_storage_keys(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -216,7 +226,7 @@ pub async fn ext_chat_send(
 /// Card 22: put text on the system clipboard, and take it back after a minute
 /// unless something else replaced it. Returns the character count so the UI can
 /// say what happened — a clipboard write is never silent.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_clipboard_write(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -274,7 +284,7 @@ pub async fn ext_file_pick(
 }
 
 /// Card 23: read one picked file. Text only, one MiB per read.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_file_read(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -345,8 +355,8 @@ pub async fn ext_folder_add(
     id: String,
 ) -> Result<Option<ext::folders::Folder>, String> {
     let state = mgr.current();
-    if ext::grant_of(&state.db, &id, "files:read:common").as_deref() != Some("allow") {
-        return Err("permission `files:read:common` is not allowed".into());
+    if ext::grant_of(&state.db, &id, "files:read:common").as_deref() == Some("deny") {
+        return Err("permission `files:read:common` is denied".into());
     }
     let title = format!("Choose a folder `{id}` may read");
 
@@ -391,14 +401,14 @@ pub fn ext_clipboard_allow_read(
     if crate::ext::state_of(db, &id).as_deref() != Some("enabled") {
         return Err(format!("extension `{id}` is not enabled"));
     }
-    if crate::ext::grant_of(db, &id, "clipboard:read").as_deref() != Some("allow") {
-        return Err("permission `clipboard:read` is not allowed".into());
+    if crate::ext::grant_of(db, &id, "clipboard:read").as_deref() == Some("deny") {
+        return Err("permission `clipboard:read` is denied".into());
     }
     Ok(crate::ext::clipboard::mint_read(&id))
 }
 
 /// Card 30: one clipboard read against an unspent ticket. Text only.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_clipboard_read(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -414,7 +424,7 @@ pub fn ext_clipboard_read(
 
 /// Card 27: the newest text messages of the conversation this view was opened
 /// in. The target comes from the frame's context; the backend re-checks it.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_messages_read(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -433,7 +443,7 @@ pub fn ext_messages_read(
 
 /// Card 28: pictures and files already shown in this conversation, thumbnails
 /// only. The full bytes need `files:read:picked`.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_messages_media(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -459,8 +469,8 @@ pub async fn ext_folder_make_writable(
     alias: String,
 ) -> Result<Option<ext::folders::Folder>, String> {
     let state = mgr.current();
-    if ext::grant_of(&state.db, &id, "files:write:common").as_deref() != Some("allow") {
-        return Err("permission `files:write:common` is not allowed".into());
+    if ext::grant_of(&state.db, &id, "files:write:common").as_deref() == Some("deny") {
+        return Err("permission `files:write:common` is denied".into());
     }
     // Re-picking the same folder in the dialog is what "the user said yes to
     // writing here" means; the alias only tells us which row to compare with.
@@ -494,7 +504,7 @@ pub async fn ext_folder_make_writable(
 }
 
 /// Card 26: write one text file inside a writable folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_dir_write(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -516,7 +526,7 @@ pub fn ext_folder_remove(
 }
 
 /// Card 25: list one level of a handed-over folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_dir_list(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -527,7 +537,7 @@ pub fn ext_dir_list(
 }
 
 /// Card 25: read one text file inside a handed-over folder.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_dir_read(
     mgr: State<'_, Arc<AccountManager>>,
     id: String,
@@ -537,7 +547,7 @@ pub fn ext_dir_read(
     ext::folders::read_file(&mgr.current().db, &id, &folder, &path)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn ext_notify(
     mgr: State<'_, Arc<AccountManager>>,
     app: tauri::AppHandle,

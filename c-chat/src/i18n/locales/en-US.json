@@ -195,14 +195,14 @@
     "permissionsLabel": "Permissions",
     "noPermissions": "Needs no permissions",
     "permCount": "{{n}} total",
-    "permWaiting": "· {{n}} waiting for you",
+    "permWaiting": "· {{n}} ask first",
     "permCustomize": "Customise",
     "permFold": "Collapse",
     "presetCustom": "Custom",
     "presetCustomHint": "Decide each one yourself — click the caret to open every switch here.",
     "presetDone": "Picked L{{level}} — {{n}} changed",
     "presetSame": "Already at L{{level}}",
-    "permLegend": "green = on, amber = waiting for you, red = off",
+    "permLegend": "green = on, amber = asks you each time, red = off",
     "permUndeclared": "not requested",
     "permUndeclaredHint": "The host has this door; this package never asked for it, so there is nothing to switch here.",
     "permCatalogNote": "This package asks for {{mine}}; the host ladder has {{host}}. Doors it never asked for are listed, not switched.",
@@ -271,7 +271,7 @@
     "risk_high": "high risk",
     "risk_critical": "critical",
     "perm_allow": "Allow",
-    "perm_ask": "Unresolved",
+    "perm_ask": "Asks first",
     "perm_deny": "Deny",
     "foldersTitle": "Folders it may read",
     "foldersAdd": "Add a folder…",
@@ -313,10 +313,11 @@
     "clipboardTicketLeft": "{{s}} s left",
     "clipboardTicket": "Done — it has one clipboard read for the next {{s}} s",
     "clipboardHint": "Not a standing switch: one press buys exactly one read.",
-    "askNeedsOff": "Disable the extension first: a running extension cannot go back to “ask”, because the host never prompts at runtime.",
+    "askNeedsOff": "This door is host chrome (a panel, a theme, commands) — there is no moment to ask at, so answer allow or deny.",
     "command_needs-grant": "· commands not allowed",
     "theme_needs-grant": "· repaint not allowed",
-    "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them."
+    "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them.",
+    "permAskHint": "“Asks first”: every time it reaches for this door it asks you, and “allow once” covers that one call."
   },
   "files": {
     "badgeCancelled": "[Cancelled]",
@@ -617,5 +618,13 @@
     "tokenExpired": "The preview expired or was already used — please pick the .ccconfig file again.",
     "reconfirmCount": "{{count}} item(s) need re-confirmation / re-authorization",
     "l4ReauthNote": "L4 plugins must redo the password-ticket + fingerprint ritual before activation"
+  },
+  "permAsk": {
+    "title": "“{{name}}” wants to do something now",
+    "why": "This door is set to ask every time. “Allow once” covers this call only; “Always allow” stops the asking and can be undone in the extension card at any time. No answer within two minutes counts as no.",
+    "once": "Allow once",
+    "always": "Always allow",
+    "deny": "Deny",
+    "more": "{{n}} more waiting"
   }
 }

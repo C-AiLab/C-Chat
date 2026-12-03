@@ -190,9 +190,9 @@ pub fn check_outbound(db: &Database, id: &str, room: &str, payload_len: usize) -
     if !room_declared(&manifest, room) {
         return Err(format!("`{id}` does not declare the room `{room}`"));
     }
-    if ext::grant_of(db, id, "access:network").as_deref() != Some("allow") {
+    if ext::grant_of(db, id, "access:network").as_deref() == Some("deny") {
         return Err(format!(
-            "`access:network` is not allowed for `{id}` — the user has not opened this door"
+            "`access:network` is denied for `{id}` — the user closed this door"
         ));
     }
     if payload_len > MAX_PAYLOAD_BYTES {
@@ -212,8 +212,8 @@ pub fn check_inbound(db: &Database, id: &str, room: &str, payload_len: usize) ->
     if !room_declared(&manifest, room) {
         return Err(format!("room `{room}` is not declared by `{id}`"));
     }
-    if ext::grant_of(db, id, "access:network").as_deref() != Some("allow") {
-        return Err(format!("`access:network` is not allowed for `{id}`"));
+    if ext::grant_of(db, id, "access:network").as_deref() == Some("deny") {
+        return Err(format!("`access:network` is denied for `{id}`"));
     }
     if payload_len > MAX_PAYLOAD_BYTES {
         return Err(format!("frame is {payload_len} bytes (limit {MAX_PAYLOAD_BYTES})"));
@@ -345,6 +345,14 @@ fn ensure_ticker(state: Arc<AppState>, ext_id: String) {
 
 pub async fn join(state: &Arc<AppState>, ext_id: &str, room: &str) -> Result<(), String> {
     let manifest = check_outbound(&state.db, ext_id, room, 0)?;
+    // One question per room, not per frame: a room is a conversation, and a
+    // prompt on every heartbeat would make the door unusable rather than safer.
+    ext::guard(
+        &state.db,
+        ext_id,
+        "access:network",
+        &format!("加入房间「{room}」，开始和群里的人收发消息"),
+    )?;
     // Card 14: a declared seat count is a promise the host keeps. Counting only
     // peers we have heard from inside the presence TTL means a crashed friend
     // stops holding a seat after a few seconds instead of until restart.

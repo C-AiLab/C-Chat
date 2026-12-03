@@ -105,9 +105,6 @@ pub fn check_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "files:read:picked").as_deref() != Some("allow") {
-        return Err("permission `files:read:picked` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -274,6 +271,12 @@ pub fn read(db: &Database, ext_id: &str, handle: &str) -> Result<ReadOut, String
         ));
     }
     mint_read(ext_id, meta.len())?;
+    ext::guard(
+        db,
+        ext_id,
+        "files:read:picked",
+        &format!("读你选中的文件「{}」（{} KB）", picked.name, (meta.len() / 1024).max(1)),
+    )?;
 
     let bytes = std::fs::read(&picked.path).map_err(|e| format!("cannot read the file: {e}"))?;
     if bytes.len() as u64 > MAX_READ_BYTES {
@@ -305,9 +308,6 @@ pub fn check_write_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "files:write:picked").as_deref() != Some("allow") {
-        return Err("permission `files:write:picked` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -326,6 +326,16 @@ pub fn save(db: &Database, ext_id: &str, path: &Path, text: &str) -> Result<serd
             bytes.len()
         ));
     }
+    ext::guard(
+        db,
+        ext_id,
+        "files:write:picked",
+        &format!(
+            "把 {} 字节写进你刚选的文件「{}」",
+            bytes.len(),
+            file_name(path)
+        ),
+    )?;
     if path.is_dir() {
         return Err("that is a directory".into());
     }
@@ -450,7 +460,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_and_the_grant_come_before_the_pick() {
+    fn the_switch_comes_before_the_pick_and_the_grant_before_the_read() {
         let fx = fixture("gates");
         ext::scan_at(&fx.db, &fx.root);
         let p = doc(&fx.root, "a.txt", "x");
@@ -460,12 +470,17 @@ mod tests {
         ext::set_permission(&fx.db, &fx.id, "files:read:picked", "deny").unwrap();
         ext::set_permission(&fx.db, &fx.id, "files:write:picked", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
-        assert!(pick(&fx.db, &fx.id, &p)
+
+        // Picking is the user's own act in a dialog they opened, so the switch
+        // is what has to be on — the door is asked when the file is read.
+        let picked = pick(&fx.db, &fx.id, &p).unwrap();
+        let handle = picked["handle"].as_str().unwrap().to_string();
+        assert!(read(&fx.db, &fx.id, &handle)
             .unwrap_err()
-            .contains("not allowed"));
+            .contains("is denied"));
         assert!(save(&fx.db, &fx.id, &p, "x")
             .unwrap_err()
-            .contains("not allowed"));
+            .contains("is denied"));
     }
 
     #[test]

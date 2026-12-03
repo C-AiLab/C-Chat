@@ -50,11 +50,17 @@ mod corpus;
 mod corpus_published;
 
 use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
 
 use serde::Serialize;
+use tauri::Emitter;
 
 use crate::db::Database;
-use crate::permissions::{default_state as layered_default, layer_of, risk_of, PermissionState, HOST_VERSION};
+use crate::permissions::{
+    asks_every_time, default_state as layered_default, layer_of, risk_of, PermissionState,
+    HOST_VERSION,
+};
 use manifest::{Manifest, MANIFEST_FILE};
 
 /// Global extension root (shared by every account, like the old plugin root).
@@ -680,51 +686,49 @@ pub fn state_of(db: &Database, id: &str) -> Option<String> {
 /// declare `access:network` and only one also declares a room, and a permission
 /// without an implementation is not a service.
 pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
+    // A behaviour door that is set to `ask` is *usable*: the call will raise the
+    // question when it happens. Only `deny` (or a door with no row at all)
+    // takes the service away. Host-chrome doors are the opposite — they either
+    // exist or they do not — so they stay on `allow` only.
+    let usable = |perm: &str| match grant_of(db, &manifest.id, perm).as_deref() {
+        Some("allow") => true,
+        Some("ask") => asks_every_time(perm),
+        _ => false,
+    };
     let mut out = Vec::new();
-    if grant_of(db, &manifest.id, "storage").as_deref() == Some("allow") {
+    if usable("storage") {
         out.push("storage".to_string());
     }
-    if !manifest.room_list().is_empty()
-        && grant_of(db, &manifest.id, "access:network").as_deref() == Some("allow")
-    {
+    if !manifest.room_list().is_empty() && usable("access:network") {
         out.push("realtime".to_string());
     }
-    if grant_of(db, &manifest.id, "send:messages").as_deref() == Some("allow")
-        || grant_of(db, &manifest.id, "send:messages:text").as_deref() == Some("allow")
-        || grant_of(db, &manifest.id, "send:messages:media").as_deref() == Some("allow")
-    {
+    if usable("send:messages") || usable("send:messages:text") || usable("send:messages:media") {
         out.push("chat".to_string());
     }
     // Card 21: raising a notice needs nothing from the package but the grant.
-    if grant_of(db, &manifest.id, "notify").as_deref() == Some("allow") {
+    if usable("notify") {
         out.push("notify".to_string());
     }
     // Cards 22 and 30: the clipboard door, either half.
-    if grant_of(db, &manifest.id, "clipboard:write").as_deref() == Some("allow")
-        || grant_of(db, &manifest.id, "clipboard:read").as_deref() == Some("allow")
-    {
+    if usable("clipboard:write") || usable("clipboard:read") {
         out.push("clipboard".to_string());
     }
     // Card 27: the history window. Same conversation the view was opened in.
-    if grant_of(db, &manifest.id, "read:messages:text").as_deref() == Some("allow")
-        || grant_of(db, &manifest.id, "read:messages:media").as_deref() == Some("allow")
-    {
+    if usable("read:messages:text") || usable("read:messages") || usable("read:messages:media") {
         out.push("messages".to_string());
     }
     // Cards 23 and 25: picked files, handed-over folders (same service).
-    if grant_of(db, &manifest.id, "files:read:picked").as_deref() == Some("allow")
-        || grant_of(db, &manifest.id, "files:read:common").as_deref() == Some("allow")
-    {
+    if usable("files:read:picked") || usable("files:read:common") {
         out.push("files".to_string());
     }
     // Card 18: the proxy is a service only when the package declared hosts *and*
-    // the user let it out. A view that sees no `http` here should render a
+    // the user did not refuse it. A view that sees no `http` here should render a
     // degraded panel, not a "request failed" banner.
     if manifest
         .http
         .as_ref()
         .is_some_and(|h| !h.hosts.is_empty())
-        && grant_of(db, &manifest.id, "http").as_deref() == Some("allow")
+        && usable("http")
     {
         out.push("http".to_string());
     }
@@ -822,6 +826,141 @@ pub fn grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
     .ok()
 }
 
+// ---------------------------------------------------------------------------
+// Asking at the moment of use
+// ---------------------------------------------------------------------------
+//
+// `ask` used to be an unanswered question that blocked the master switch: a
+// package with one `ask` row could not be turned on at all, and the card had to
+// nag until every row was settled. That is not what the state means. It means
+// "before you do this, ask me" — so the question is asked when the package
+// actually reaches for the door, and the answer can be "yes, just this once".
+
+/// One question the host is waiting on, as the window sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AskTicket {
+    pub id: u64,
+    /// Extension id, so the window can show which package is asking.
+    pub plugin: String,
+    /// The package's display name.
+    pub name: String,
+    pub permission: String,
+    pub risk: String,
+    /// What it is about to do, in the package's own call terms.
+    pub detail: String,
+}
+
+type Pending = Mutex<std::collections::HashMap<u64, mpsc::Sender<String>>>;
+
+fn pending() -> &'static Pending {
+    static PENDING: OnceLock<Pending> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn ask_window() -> &'static OnceLock<tauri::AppHandle> {
+    static WINDOW: OnceLock<tauri::AppHandle> = OnceLock::new();
+    &WINDOW
+}
+
+/// Wire the window that answers `ask` doors. Called once from `setup`.
+pub fn attach_ask_window(app: &tauri::AppHandle) {
+    let _ = ask_window().set(app.clone());
+}
+
+/// Answer a waiting question. `allow` = this once, `always` = stop asking,
+/// anything else = no.
+///
+/// The caller that raised the question is parked on a worker thread until this
+/// lands (or two minutes pass). Every command that can reach [`guard`] is
+/// therefore marked `#[tauri::command(async)]`: a question asked from the main
+/// thread would freeze the window that has to draw it.
+pub fn answer_ask(id: u64, verdict: &str) -> Result<(), String> {
+    let tx = pending()
+        .lock()
+        .map_err(|_| "the ask queue is poisoned".to_string())?
+        .remove(&id)
+        .ok_or_else(|| "that question is no longer waiting".to_string())?;
+    tx.send(verdict.to_string())
+        .map_err(|_| "the package stopped waiting for an answer".to_string())
+}
+
+fn ask_user(
+    db: &Database,
+    id: &str,
+    permission: &str,
+    detail: &str,
+) -> Result<(), String> {
+    let Some(app) = ask_window().get() else {
+        // Headless (tests, CLI): there is nobody to ask, so the door stays shut.
+        return Err(format!(
+            "`{permission}` needs an answer and no window is open to ask in"
+        ));
+    };
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let ticket_id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx, rx) = mpsc::channel();
+    pending()
+        .lock()
+        .map_err(|_| "the ask queue is poisoned".to_string())?
+        .insert(ticket_id, tx);
+
+    let name = db
+        .query_row(
+            "SELECT name FROM plugins WHERE id = ?1",
+            rusqlite::params![id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap_or_else(|_| id.to_string());
+    let ticket = AskTicket {
+        id: ticket_id,
+        plugin: id.to_string(),
+        name,
+        permission: permission.to_string(),
+        risk: risk_of(permission).as_str().to_string(),
+        detail: detail.to_string(),
+    };
+    if let Err(e) = app.emit("ext:permission-ask", &ticket) {
+        if let Ok(mut map) = pending().lock() {
+            map.remove(&ticket_id);
+        }
+        return Err(format!("could not ask: {e}"));
+    }
+    // Long enough for a human to read it, short enough that a guest is not
+    // parked forever if the window is gone.
+    let verdict = rx.recv_timeout(Duration::from_secs(120));
+    if let Ok(mut map) = pending().lock() {
+        map.remove(&ticket_id);
+    }
+    match verdict {
+        Ok(v) if v == "allow" => Ok(()),
+        Ok(v) if v == "always" => set_permission(db, id, permission, "allow"),
+        Ok(_) => Err(format!("`{permission}`: the user said no")),
+        Err(_) => Err(format!("`{permission}`: no answer in time, so no")),
+    }
+}
+
+/// The gate every behavioural door goes through.
+///
+/// `allow` → through. `deny` → refused. `ask` → the window asks, right now,
+/// about this call; the package waits for the answer. A door the manifest never
+/// declared has no row and is refused (fail closed).
+///
+/// `detail` is the sentence the user reads in the question ("把 1,204 个字符放进
+/// 剪贴板"), so it must describe *this* call, not the capability in general.
+pub fn guard(db: &Database, id: &str, permission: &str, detail: &str) -> Result<(), String> {
+    match grant_of(db, id, permission).as_deref() {
+        Some("allow") => Ok(()),
+        Some("deny") => Err(format!("permission `{permission}` is denied")),
+        Some("ask") if asks_every_time(permission) => ask_user(db, id, permission, detail),
+        Some("ask") => Err(format!(
+            "permission `{permission}` is not allowed — it is answered in the extensions card, not per call"
+        )),
+        // No row at all: the manifest never declared this door. Nothing to ask;
+        // a door the package did not name is not a door it gets to use.
+        _ => Err(format!("`{id}` has not declared `{permission}`")),
+    }
+}
+
 /// Load the manifest the registry stored for `id` (the single source of what
 /// this extension declared — never a second read of the folder, so a
 /// half-edited package cannot drift between list and toggle).
@@ -837,10 +976,13 @@ pub(crate) fn stored_manifest(db: &Database, id: &str) -> Result<Manifest, Strin
     Ok(m)
 }
 
-/// Master switch. Enabling requires every declared permission to be answered
-/// (nothing left at `ask`): there are no runtime prompts, so an `ask` at enable
-/// time would be a lie. Write and outside permissions can stay `deny` — that is
-/// an answer ("no"), not a pending question.
+/// Master switch.
+///
+/// An `ask` row does not block this: `ask` means "ask me at the moment you do
+/// it", not "answer me before you may start". A package with three unanswered
+/// behaviour doors turns on and asks each one the first time it reaches for it.
+/// Doors that build host chrome have no such moment; for those an `ask` simply
+/// stays shut until it is answered in the card.
 pub fn set_enabled(db: &Database, id: &str, enabled: bool) -> Result<(), String> {
     set_enabled_at(db, &extensions_root(), id, enabled)
 }
@@ -854,21 +996,6 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
     // Parse-only gate: a package whose manifest no longer validates must not
     // be switchable back on from a stale row.
     let _manifest = stored_manifest(db, id)?;
-    if enabled {
-        let unresolved: Vec<String> = db
-            .query_all(
-                "SELECT permission FROM plugin_grants WHERE plugin_id = ?1 AND state = 'ask'",
-                rusqlite::params![id],
-                |r| r.get::<_, String>(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if !unresolved.is_empty() {
-            return Err(format!(
-                "answer these permission questions first (allow or deny): {}",
-                unresolved.join(", ")
-            ));
-        }
-    }
     db.execute(
         "UPDATE plugins SET state = ?2, fault_note = '' WHERE id = ?1",
         rusqlite::params![id, if enabled { "enabled" } else { "disabled" }],
@@ -918,11 +1045,17 @@ pub fn set_permission(db: &Database, id: &str, permission: &str, state: &str) ->
     }
     let parsed = PermissionState::parse(state)
         .ok_or_else(|| format!("state must be allow/ask/deny, got `{state}`"))?;
-    if parsed == PermissionState::Ask && read_state(db, id).as_deref() == Some("enabled") {
-        return Err(
-            "disable the extension before setting a permission back to `ask` — there are no runtime prompts"
-                .to_string(),
-        );
+    // Behaviour doors can go back to `ask` while the package runs: the next
+    // call asks instead of acting. Host-chrome doors cannot — there is no call
+    // to interrupt, so switching one to `ask` mid-run would either keep a panel
+    // the user just took back or blank a panel with no question asked.
+    if parsed == PermissionState::Ask
+        && read_state(db, id).as_deref() == Some("enabled")
+        && !asks_every_time(permission)
+    {
+        return Err(format!(
+            "`{permission}` opens host chrome, not a per-call door — answer it allow or deny"
+        ));
     }
     db.execute(
         "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level)
@@ -1230,38 +1363,97 @@ mod tests {
     }
 
     #[test]
-    fn enabling_waits_for_every_permission_then_persists() {
+    fn a_package_turns_on_with_unanswered_doors_and_asks_later() {
         let fx = fixture("enable");
         install(&fx, "cc.notes", &notes_manifest(r#""storage","read:messages""#));
         scan_at(&fx.db, &fx.root);
 
-        // Storage came pre-granted by its layer, so the only thing blocking the
-        // enable is the read decision the user actually has to make.
-        let err = set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap_err();
-        assert!(err.contains("read:messages"), "{err}");
-        assert!(!err.contains("storage"), "local storage is not a question: {err}");
-
-        set_permission(&fx.db, "cc.notes", "read:messages", "deny").unwrap();
+        // Card 37: `ask` is not a gate in front of the master switch any more.
+        // The package turns on; the door asks at the moment it is called.
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        let read = e
+            .permissions
+            .iter()
+            .find(|p| p.name == "read:messages")
+            .expect("the L3 door is listed");
+        assert_eq!(read.state, "ask", "an L3 door starts at ask, by its layer");
         set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
         assert_eq!(scan_at(&fx.db, &fx.root)[0].state, "enabled");
+
+        // An `ask` door is still advertised as a service: the call will ask, so
+        // the view must be able to make it. A `deny` takes the service away.
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert!(e.services.contains(&"messages".to_string()), "{:?}", e.services);
+        set_permission(&fx.db, "cc.notes", "read:messages", "deny").unwrap();
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert!(!e.services.contains(&"messages".to_string()), "{:?}", e.services);
 
         // A rescan keeps the user's choice and their per-permission states.
         let again = scan_at(&fx.db, &fx.root);
         assert_eq!(again[0].state, "enabled");
-        assert_eq!(again[0].permissions[0].state, "deny");
-        assert_eq!(again[0].permissions[1].state, "allow");
+        let by = |name: &str| {
+            again[0]
+                .permissions
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap_or_else(|| panic!("`{name}` missing"))
+                .state
+                .clone()
+        };
+        assert_eq!(by("storage"), "allow");
+        assert_eq!(by("read:messages"), "deny");
     }
 
     #[test]
-    fn ask_on_an_enabled_extension_is_refused() {
+    fn a_behaviour_door_can_go_back_to_ask_but_host_chrome_cannot() {
         let fx = fixture("ask");
-        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""storage","ui:theme""#),
+        );
         scan_at(&fx.db, &fx.root);
-        set_permission(&fx.db, "cc.notes", "storage", "allow").unwrap();
+        set_permission(&fx.db, "cc.notes", "ui:theme", "allow").unwrap();
         set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
 
-        let err = set_permission(&fx.db, "cc.notes", "storage", "ask").unwrap_err();
-        assert!(err.contains("disable the extension"), "{err}");
+        // Storage is a call: "ask me next time" is a promise the host can keep.
+        set_permission(&fx.db, "cc.notes", "storage", "ask").unwrap();
+        assert_eq!(
+            grant_of(&fx.db, "cc.notes", "storage").as_deref(),
+            Some("ask")
+        );
+
+        // A theme is a surface, not a call: there is no moment to ask at, so the
+        // host refuses rather than leaving a panel nobody can explain.
+        let err = set_permission(&fx.db, "cc.notes", "ui:theme", "ask").unwrap_err();
+        assert!(err.contains("host chrome"), "{err}");
+    }
+
+    #[test]
+    fn a_door_at_ask_holds_the_call_and_a_missing_window_means_no() {
+        let fx = fixture("guard");
+        install(&fx, "cc.notes", &notes_manifest(r#""clipboard:write""#));
+        scan_at(&fx.db, &fx.root);
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+
+        // L2 starts at `ask`: without a window there is nobody to ask, so the
+        // write does not happen and the package is told why.
+        let err = guard(&fx.db, "cc.notes", "clipboard:write", "把 3 个字符放进剪贴板")
+            .unwrap_err();
+        assert!(err.contains("needs an answer"), "{err}");
+
+        set_permission(&fx.db, "cc.notes", "clipboard:write", "allow").unwrap();
+        guard(&fx.db, "cc.notes", "clipboard:write", "x").unwrap();
+
+        set_permission(&fx.db, "cc.notes", "clipboard:write", "deny").unwrap();
+        assert!(guard(&fx.db, "cc.notes", "clipboard:write", "x")
+            .unwrap_err()
+            .contains("is denied"));
+
+        // A door the manifest never declared is not askable at all.
+        assert!(guard(&fx.db, "cc.notes", "clipboard:read", "x")
+            .unwrap_err()
+            .contains("has not declared"));
     }
 
     #[test]

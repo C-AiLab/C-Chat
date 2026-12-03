@@ -143,9 +143,12 @@ pub fn read(
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "clipboard:read").as_deref() != Some("allow") {
-        return Err("permission `clipboard:read` is not allowed".into());
-    }
+    ext::guard(
+        db,
+        ext_id,
+        "clipboard:read",
+        "读一次剪贴板里的内容（这个包能看到你现在复制的东西）",
+    )?;
     let live = {
         let mut map = tickets();
         match map.get(ext_id) {
@@ -213,9 +216,6 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "clipboard:write").as_deref() != Some("allow") {
-        return Err("permission `clipboard:write` is not allowed".into());
-    }
     Ok(())
 }
 
@@ -250,6 +250,14 @@ pub fn write(
     // have failed the state check above.
     let _ = ext::stored_manifest(db, ext_id)?;
     let body = clean_text(text)?;
+    // Asked here, not earlier: the question is worth answering when the user can
+    // see what this call would put on the clipboard.
+    ext::guard(
+        db,
+        ext_id,
+        "clipboard:write",
+        &format!("把 {} 个字符放进剪贴板", body.chars().count()),
+    )?;
     take_slot(ext_id, Instant::now())?;
 
     let previous = board.get();
@@ -423,7 +431,7 @@ mod tests {
         ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:write", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, "cc.clip.probe", true).unwrap();
         let err = write(&fx.db, "cc.clip.probe", &mut board, "hi").unwrap_err();
-        assert!(err.contains("not allowed"), "{err}");
+        assert!(err.contains("is denied"), "{err}");
         assert_eq!(board.get(), None, "a refused write must not touch the clipboard");
 
         // Allowed: the text lands, the previous value is remembered, and the
@@ -460,7 +468,7 @@ mod tests {
         // Permission answered "no": no ticket in the world opens it.
         assert!(read(&fx.db, "cc.clip.probe", &mut board, now)
             .unwrap_err()
-            .contains("not allowed"));
+            .contains("is denied"));
 
         // Allowed, but no ticket: nothing is read, and nothing is spent.
         ext::set_permission(&fx.db, "cc.clip.probe", "clipboard:read", "allow").unwrap();

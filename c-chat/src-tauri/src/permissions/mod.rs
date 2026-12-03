@@ -304,10 +304,18 @@ pub fn layer_of(perm: &str) -> Option<Layer> {
 }
 
 /// State a fresh grant of `perm` starts in (unknown → deny, fail closed).
+///
+/// Behaviour doors follow their layer (L1 allow, L2/L3 ask, L4 deny) because an
+/// `ask` there has a moment to happen at. Host-chrome doors have no such
+/// moment, so a fresh grant above L1 starts at `deny`: the panel, the palette
+/// or the commands are simply not there until the user opens that door by hand.
 pub fn default_state(perm: &str) -> PermissionState {
-    layer_of(perm)
-        .map(Layer::default_state)
-        .unwrap_or(PermissionState::Deny)
+    match layer_of(perm) {
+        Some(Layer::L1) => PermissionState::Allow,
+        Some(_) if !asks_every_time(perm) => PermissionState::Deny,
+        Some(layer) => layer.default_state(),
+        None => PermissionState::Deny,
+    }
 }
 
 /// One row of the host's catalogue, for the settings card.
@@ -322,6 +330,38 @@ pub struct CatalogRow {
     pub name: &'static str,
     pub layer: &'static str,
     pub risk: &'static str,
+}
+
+/// Does an `ask` on this door mean "ask before every call"?
+///
+/// Behaviour doors act on something outside the package — a file, the
+/// clipboard, a message, the network — so the question can be asked at the
+/// moment of the act and answered "yes, this once". Doors that build host
+/// chrome (`ui:sidebar`, `ui:canvas`, `ui:theme`, `commands`) have no single
+/// act to ask about: a panel either exists or it does not, so an `ask` there
+/// stays a question the card settles before the door opens.
+pub fn asks_every_time(perm: &str) -> bool {
+    matches!(
+        perm,
+        "storage"
+            | "notify"
+            | "files:read:picked"
+            | "files:write:picked"
+            | "files:read:common"
+            | "files:write:common"
+            | "clipboard:write"
+            | "clipboard:read"
+            | "read:messages"
+            | "read:messages:text"
+            | "read:messages:media"
+            | "read:messages:custom"
+            | "send:messages"
+            | "send:messages:text"
+            | "send:messages:media"
+            | "send:messages:custom"
+            | "access:network"
+            | "http"
+    )
 }
 
 /// Every door the host can actually open, in ladder order (L1 → L4).
@@ -452,6 +492,7 @@ mod tests {
         }
     }
 
+    #[test]
     fn the_known_list_holds_only_permissions_that_do_something() {
         // Ruling behind cards 7, 9 and 10: names for unimplemented capabilities
         // are not offered, and are put back only with the code behind them.
@@ -609,12 +650,15 @@ mod tests {
         // only place a rung may come from.
         for (name, layer) in DEFINED_PERMISSIONS {
             assert_eq!(layer_of(name), Some(*layer), "`{name}` is missing from the ladder");
-            assert_eq!(default_state(name), layer.default_state());
-            assert_eq!(
-                layer_of(name).unwrap().default_state(),
-                default_state(name),
-                "`{name}` disagrees with its own rung"
-            );
+            // Behaviour doors take their rung's default. Host-chrome doors have
+            // no moment to ask at, so above L1 they start closed instead of
+            // pretending to be a pending question.
+            let expected = if *layer == Layer::L1 || asks_every_time(name) {
+                layer.default_state()
+            } else {
+                PermissionState::Deny
+            };
+            assert_eq!(default_state(name), expected, "`{name}` disagrees with its own rung");
         }
         // Four rungs, increasing radius, nothing below L1 or above L4.
         assert_eq!(

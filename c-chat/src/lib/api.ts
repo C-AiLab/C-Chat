@@ -694,6 +694,9 @@ export const api = {
     }),
   setExtensionPermission: (id: string, permission: string, state: 'allow' | 'ask' | 'deny') =>
     invoke<ExtensionInfo[]>('set_extension_permission', { id, permission, state }),
+  /** Card 37: answer an `ask` door at the moment it was called. */
+  answerPermissionAsk: (id: number, verdict: 'allow' | 'always' | 'deny') =>
+    invoke<void>('answer_permission_ask', { id, verdict }),
   /** Per-extension drawer (card 6). Quota + grant are enforced backend-side. */
   extStorageGet: (id: string, key: string) =>
     invoke<string | null>('ext_storage_get', { id, key }),

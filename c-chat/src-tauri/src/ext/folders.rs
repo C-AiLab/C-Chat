@@ -76,18 +76,12 @@ fn check_read_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
     }
-    if ext::grant_of(db, ext_id, "files:read:common").as_deref() != Some("allow") {
-        return Err("permission `files:read:common` is not allowed".into());
-    }
     Ok(())
 }
 
 fn check_write_door(db: &Database, ext_id: &str) -> Result<(), String> {
     if ext::state_of(db, ext_id).as_deref() != Some("enabled") {
         return Err(format!("extension `{ext_id}` is not enabled"));
-    }
-    if ext::grant_of(db, ext_id, "files:write:common").as_deref() != Some("allow") {
-        return Err("permission `files:write:common` is not allowed".into());
     }
     Ok(())
 }
@@ -289,6 +283,12 @@ pub fn list_dir(db: &Database, ext_id: &str, alias: &str, rel: &str) -> Result<V
     check_read_door(db, ext_id)?;
     let root = root_of(db, ext_id, alias)?;
     let dir = resolve_inside(&root, rel)?;
+    ext::guard(
+        db,
+        ext_id,
+        "files:read:common",
+        &format!("列一下你交给它的文件夹「{}」里的名字", alias),
+    )?;
     if !dir.is_dir() {
         return Err("that is not a folder".into());
     }
@@ -336,6 +336,12 @@ pub fn read_file(db: &Database, ext_id: &str, alias: &str, rel: &str) -> Result<
         ));
     }
     super::files::meter_read(ext_id, meta.len())?;
+    ext::guard(
+        db,
+        ext_id,
+        "files:read:common",
+        &format!("读你交出来的文件「{}」", display_name(&path)),
+    )?;
 
     let bytes = std::fs::read(&path).map_err(|e| format!("cannot read that file: {e}"))?;
     let text = String::from_utf8(bytes)
@@ -385,6 +391,12 @@ pub fn write_file(
             bytes.len()
         ));
     }
+    ext::guard(
+        db,
+        ext_id,
+        "files:write:common",
+        &format!("往你交出来的文件夹里写「{rel}」（{} 字节）", bytes.len()),
+    )?;
 
     let trimmed = rel.trim_start_matches('/');
     if trimmed.is_empty() || trimmed.ends_with('/') {
@@ -687,8 +699,16 @@ mod tests {
         ext::set_permission(&fx.db, &fx.id, "files:read:common", "deny").unwrap();
         ext::set_permission(&fx.db, &fx.id, "files:write:common", "deny").unwrap();
         ext::set_enabled_at(&fx.db, &fx.root, &fx.id, true).unwrap();
-        assert!(add(&fx.db, &fx.id, &granted, "read")
+
+        // Handing a folder over is the user's act in a picker; the door is
+        // asked when the package actually lists or reads inside it.
+        add(&fx.db, &fx.id, &granted, "read").unwrap();
+        std::fs::write(granted.join("a.txt"), "x").unwrap();
+        assert!(list_dir(&fx.db, &fx.id, "d1", "")
             .unwrap_err()
-            .contains("not allowed"));
+            .contains("is denied"));
+        assert!(read_file(&fx.db, &fx.id, "d1", "a.txt")
+            .unwrap_err()
+            .contains("is denied"));
     }
 }

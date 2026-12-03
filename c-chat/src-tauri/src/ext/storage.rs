@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use crate::db::Database;
-use crate::{ext, permissions::PermissionState};
+use crate::ext;
 
 /// A key is a name, not a document.
 pub const MAX_KEY_BYTES: usize = 128;
@@ -37,20 +37,14 @@ fn live(db: &Database, id: &str, permission: &str) -> Result<(), String> {
     if ext::state_of(db, id).as_deref() != Some("enabled") {
         return Err(format!("`{id}` is not enabled"));
     }
-    let state = db
-        .query_row(
-            "SELECT state FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
-            rusqlite::params![id, permission],
-            |r| r.get::<_, String>(0),
-        )
-        .unwrap_or_default();
-    let parsed = PermissionState::parse(&state).unwrap_or(PermissionState::Deny);
-    if parsed != PermissionState::Allow {
-        return Err(format!(
-            "`{id}` has not been granted `{permission}` — the extension is asking for something the user did not allow"
-        ));
-    }
-    Ok(())
+    // Same door as everything else: `allow` swings open, `deny` stays shut,
+    // `ask` puts the question to the user at this call.
+    ext::guard(
+        db,
+        id,
+        permission,
+        "读写它自己在这台机器上的存储抽屉",
+    )
 }
 
 fn valid_key(key: &str) -> Result<(), String> {
@@ -285,7 +279,12 @@ mod tests {
         set_permission(&fx.db, "cc.notes", "storage", "deny").unwrap();
         set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
         let err = set(&fx.db, "cc.notes", "k", "v").unwrap_err();
-        assert!(err.contains("not been granted `storage`"), "got: {err}");
+        assert!(err.contains("is denied"), "got: {err}");
+
+        // `ask` is a question per call: with no window open, the answer is no.
+        set_permission(&fx.db, "cc.notes", "storage", "ask").unwrap();
+        let err = set(&fx.db, "cc.notes", "k", "v").unwrap_err();
+        assert!(err.contains("needs an answer"), "got: {err}");
     }
 
     #[test]

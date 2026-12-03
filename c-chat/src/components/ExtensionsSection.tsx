@@ -131,8 +131,8 @@ export default function ExtensionsSection() {
   const [busy, setBusy] = useState<string | null>(null);
   /**
    * "Customise" per card. `undefined` means "follow the default": open when
-   * something is still waiting for an answer (otherwise the user could be
-   * blocked by a switch they cannot see), closed once everything is settled.
+   * some door asks first (the user should see which ones before the package
+   * starts asking mid-action), closed once every row is a plain yes or no.
    */
   const [detailOpen, setDetailOpen] = useState<Record<string, boolean>>({});
   /** `extId:permission` → the row is showing its three choices. */
@@ -179,30 +179,18 @@ export default function ExtensionsSection() {
 
   /**
    * One host error crosses this boundary and it is the one the user hits most:
-   * "enable refused because a permission is still unanswered". The backend
-   * speaks English (it is a log line), the user reads Chinese — so translate
-   * that one shape here, with the permission names in their UI spelling.
+   * putting a host-chrome door back to `ask` while the package runs. The
+   * backend speaks English (it is a log line), the user reads Chinese — so
+   * translate that one shape here.
    */
   const friendlyError = (raw: unknown): string => {
     const message = String(raw);
-    const gate = /^answer these permission questions first \(allow or deny\): (.+)$/.exec(
-      message.trim(),
-    );
-    if (!gate) {
-      // A running package cannot be sent back to `ask`: there are no runtime
-      // prompts, so the switch would promise something the host does not do.
-      if (/^disable the extension before setting a permission back to/i.test(message.trim())) {
-        return t('extensions.askNeedsOff');
-      }
-      return message;
+    // A host-chrome door cannot be put back to `ask` while the package runs:
+    // there is no call to interrupt, so the question would have no moment.
+    if (/^`(.+)` opens host chrome/i.test(message.trim())) {
+      return t('extensions.askNeedsOff');
     }
-    const names = gate[1]
-      .split(',')
-      .map((n) => n.trim())
-      .filter(Boolean)
-      .map((n) => t(`extensions.permName.${permKey(n)}`, { defaultValue: n }))
-      .join('、');
-    return t('extensions.answerFirst', { names });
+    return message;
   };
 
   const run = async (id: string, fn: () => Promise<ExtensionInfo[]>) => {
@@ -942,26 +930,15 @@ export default function ExtensionsSection() {
                                       data-tone={p.state === s ? s : undefined}
                                       className={`btn-chip text-[11px] px-2 py-1 ${
                                         p.state === s ? STATE_TONE[s] : 'text-text-secondary'
-                                      } ${
-                                        s === 'ask' && e.state === 'enabled'
-                                          ? 'opacity-50'
-                                          : ''
                                       }`}
                                       onClick={() => {
-                                        // `ask` is an answer to give before switching
-                                        // on, not a question asked at runtime. Saying so
-                                        // here beats letting the backend refuse it.
-                                        if (s === 'ask' && e.state === 'enabled') {
-                                          showToast(t('extensions.askNeedsOff'), 'ok');
-                                          return;
-                                        }
                                         setPerm(e, p.name, s);
                                         setTuneOpen((m) => ({ ...m, [rowKey]: false }));
                                       }}
                                       disabled={busy === e.id || p.state === s}
                                       title={
-                                        s === 'ask' && e.state === 'enabled'
-                                          ? t('extensions.askNeedsOff')
+                                        s === 'ask'
+                                          ? t('extensions.permAskHint')
                                           : undefined
                                       }
                                     >

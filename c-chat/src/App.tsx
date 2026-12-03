@@ -7,6 +7,7 @@ import './styles/globals.css';
 import { useAppStore } from './stores/appStore';
 import ComplianceDialog from './components/ComplianceDialog';
 import DragRestoreOverlay from './components/DragRestoreOverlay';
+import PermissionAsk from './components/PermissionAsk';
 import Setup from './pages/Setup';
 import Login from './pages/Login';
 import Main from './pages/Main';
@@ -110,6 +111,9 @@ function App() {
           <Main />
           <DragRestoreOverlay />
           <SwitchMask visible={switching} />
+          {/* Card 37: a package waiting on an `ask` door holds its call open
+              until this is answered — mounted last so it sits above the app. */}
+          <PermissionAsk />
         </>
       );
   }
