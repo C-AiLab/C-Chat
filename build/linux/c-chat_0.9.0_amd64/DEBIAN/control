@@ -1,0 +1,11 @@
+Package: c-chat
+Version: 0.9.0
+Section: net
+Priority: optional
+Architecture: amd64
+Installed-Size: 186280
+Maintainer: C-Space <dev@c-space.local>
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0
+Description: C-Chat - peer-to-peer desktop chat
+ Direct and group chat over QUIC with end-to-end encryption,
+ local-first history and a plugin platform.

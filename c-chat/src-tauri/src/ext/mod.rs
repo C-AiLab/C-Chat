@@ -186,6 +186,13 @@ pub struct ExtensionEntry {
     pub version: String,
     pub description: String,
     pub author: String,
+    /// SPDX-ish label from the manifest; empty when the package names none.
+    pub license: String,
+    /// Whether `<package>/LICENSE` really exists — the field above is a claim,
+    /// this is the paper.
+    pub license_file: bool,
+    /// `README.md`, trimmed for display. Empty when the package ships none.
+    pub readme: String,
     /// `enabled` | `disabled` | `fault`
     pub state: String,
     /// Empty unless `state == "fault"`: the user-facing reason.
@@ -219,6 +226,9 @@ impl ExtensionEntry {
             version: String::new(),
             description: String::new(),
             author: String::new(),
+            license: String::new(),
+            license_file: false,
+            readme: String::new(),
             state: "fault".into(),
             fault_note: note,
             views: Vec::new(),
@@ -326,7 +336,7 @@ fn index_one(db: &Database, dir: &Path, folder: &str) -> ExtensionEntry {
             rusqlite::params![manifest.id, note],
         );
     }
-    build_entry(db, &manifest, note)
+    build_entry(db, dir, &manifest, note)
 }
 
 fn record_fault(db: &Database, folder: &str, dir: &Path, note: String) -> ExtensionEntry {
@@ -413,7 +423,7 @@ fn persist_manifest(
     Ok(())
 }
 
-fn build_entry(db: &Database, manifest: &Manifest, note: String) -> ExtensionEntry {
+fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> ExtensionEntry {
     let state = read_state(db, &manifest.id).unwrap_or_else(|| "disabled".to_string());
     let stored: Vec<(String, String)> = db
         .query_all(
@@ -466,6 +476,9 @@ fn build_entry(db: &Database, manifest: &Manifest, note: String) -> ExtensionEnt
         version: manifest.version.clone(),
         description: manifest.description.clone(),
         author: manifest.author.clone(),
+        license: manifest.license.trim().to_string(),
+        license_file: dir.join(manifest::LICENSE_FILE).is_file(),
+        readme: read_readme(dir),
         state,
         fault_note: note,
         views: manifest
@@ -590,6 +603,26 @@ fn build_entry(db: &Database, manifest: &Manifest, note: String) -> ExtensionEnt
         services: services_for(db, manifest),
     }
 }
+/// The package's README, capped so one enthusiastic author cannot turn the
+/// settings card into a novel. Bytes are lossily decoded: a README is prose,
+/// not a payload, and a broken byte must not fault the whole package.
+fn read_readme(dir: &Path) -> String {
+    const MAX_README: usize = 4000;
+    let Ok(bytes) = std::fs::read(dir.join(manifest::README_FILE)) else {
+        return String::new();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let mut out = String::new();
+    for ch in text.chars() {
+        if out.len() + ch.len_utf8() > MAX_README {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // User decisions
 // ---------------------------------------------------------------------------
@@ -1005,6 +1038,31 @@ mod tests {
                 "views":[{{"id":"main","title":"Notes","container":"sidebar","entry":"panel.html"}}],
                 "permissions":[{perms}]}}"#
         )
+    }
+
+    #[test]
+    fn paperwork_is_read_from_the_folder_not_trusted_from_the_label() {
+        let fx = fixture("paper");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
+        // No license in the manifest yet: the file alone is what shows up.
+        std::fs::write(fx.root.join("cc.notes/LICENSE"), b"MIT License\n").unwrap();
+        std::fs::write(fx.root.join("cc.notes/README.md"), b"# Notes\n\nhello\n").unwrap();
+
+        let list = scan_at(&fx.db, &fx.root);
+        let e = &list[0];
+        assert_eq!(e.license, "");
+        assert!(e.license_file, "the LICENSE file must be noticed on its own");
+        assert!(e.readme.contains("hello"), "readme was not read: {:?}", e.readme);
+
+        // Now the manifest claims one — the card prints the claim *and* the file.
+        let claimed = notes_manifest(r#""storage""#).replace(
+            r#""author":"z","#,
+            r#""author":"z","license":"MIT","#,
+        );
+        std::fs::write(fx.root.join("cc.notes/manifest.json"), claimed).unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].license, "MIT");
+        assert!(list[0].license_file);
     }
 
     #[test]

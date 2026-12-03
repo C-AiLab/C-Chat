@@ -365,6 +365,35 @@ export default function ExtensionsSection() {
             <div className={`text-[11px] mt-1 ${STATE_STYLE[e.state] ?? ''}`}>
               {t(`extensions.state_${e.state}`)}
             </div>
+
+            {/* Paperwork, visible where the decision is made. The label comes
+                from the manifest, the badge next to it from the file on disk:
+                a package cannot claim a license it does not ship. */}
+            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span
+                className={`px-1.5 py-0.5 rounded ${
+                  e.license_file
+                    ? 'bg-black/5 dark:bg-white/10'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                }`}
+                title={e.license_file ? t('extensions.licenseFileOk') : t('extensions.licenseFileMissing')}
+              >
+                {e.license || t('extensions.licenseUndeclared')}
+                {e.license && !e.license_file ? t('extensions.licenseFileMissingTag') : ''}
+              </span>
+              {e.author && <span className="text-text-secondary">· {e.author}</span>}
+            </div>
+
+            {e.readme && (
+              <details className="mt-1">
+                <summary className="text-[10px] text-text-secondary cursor-pointer select-none">
+                  {t('extensions.readme')}
+                </summary>
+                <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-black/5 dark:bg-white/10 p-2 text-[10px] leading-relaxed font-sans">
+                  {e.readme}
+                </pre>
+              </details>
+            )}
             {e.fault_note && (
               <div className="text-[11px] text-red-600 dark:text-red-400 mt-0.5 break-words">
                 {e.fault_note}

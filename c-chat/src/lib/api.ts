@@ -392,6 +392,12 @@ export interface ExtensionInfo {
   version: string;
   description: string;
   author: string;
+  /** SPDX-ish label from the manifest; empty when the package names none. */
+  license: string;
+  /** Whether a LICENSE file really ships — the label above is only a claim. */
+  license_file: boolean;
+  /** README.md, trimmed by the host. Empty when the package ships none. */
+  readme: string;
   state: 'enabled' | 'disabled' | 'fault';
   /** Empty unless state === 'fault'. */
   fault_note: string;

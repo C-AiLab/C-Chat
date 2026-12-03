@@ -251,6 +251,14 @@ pub struct RealtimeDecl {
 /// Hard cap on rooms per extension: a lobby, not a server fleet.
 const MAX_ROOMS: usize = 4;
 
+/// Longest accepted `license` value. This field is a label, not a document.
+pub const MAX_LICENSE_LEN: usize = 64;
+
+/// The file that actually carries the grant. Named once, checked everywhere.
+pub const LICENSE_FILE: &str = "LICENSE";
+/// The package's own instructions, surfaced in the settings card.
+pub const README_FILE: &str = "README.md";
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
@@ -262,6 +270,11 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub author: String,
+    /// SPDX identifier or a short free-form name (`MIT`, `Apache-2.0`). The
+    /// package's `LICENSE` file is what actually grants the rights; this field
+    /// is the one-line answer the settings card can print without opening it.
+    #[serde(default)]
+    pub license: String,
     #[serde(default)]
     pub host: HostReq,
     #[serde(default)]
@@ -611,6 +624,17 @@ impl Manifest {
         }
         if self.name.trim().is_empty() {
             return Err("name is empty".into());
+        }
+        if !self.license.is_empty() {
+            if self.license.trim().len() > MAX_LICENSE_LEN {
+                return Err(format!(
+                    "license `{}` is longer than {MAX_LICENSE_LEN} chars — put the text in LICENSE and keep this to an identifier",
+                    self.license
+                ));
+            }
+            if self.license.chars().any(|c| c.is_control()) {
+                return Err("license must be one line without control characters".into());
+            }
         }
         if !self.host.min_version.is_empty() && semver::Version::parse(&self.host.min_version).is_err() {
             return Err(format!("host.min_version `{}` is not semver", self.host.min_version));

@@ -27,10 +27,12 @@ src, out = sys.argv[1], sys.argv[2]
 keep = {"dist/index.html"}
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
     z.write(os.path.join(src, "manifest.json"), "manifest.json")
-    for name in ("README.md",):
+    # 文档和许可不是可选项：装到别人机器上的包，至少要能回答“这是谁的、能用吗”。
+    for name in ("README.md", "LICENSE"):
         path = os.path.join(src, name)
-        if os.path.exists(path):
-            z.write(path, name)
+        if not os.path.exists(path):
+            raise SystemExit("package is missing " + name)
+        z.write(path, name)
     for base, dirs, files in os.walk(os.path.join(src, "dist")):
         dirs.sort()
         for f in sorted(files):

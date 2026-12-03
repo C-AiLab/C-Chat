@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=C-Chat
+Comment=Peer-to-peer chat
+Exec=c-chat
+Icon=c-chat
+Terminal=false
+Categories=Network;Chat;

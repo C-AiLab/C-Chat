@@ -182,6 +182,36 @@ pub fn check_dir(dir: &Path) -> Report {
         .lines
         .push(Line::pass(format!("manifest parses: `{}`", manifest.id)));
 
+    // Attribution is not a permission, but a package nobody can attribute is
+    // not distributable. Missing paperwork is a note, not a FAIL: the host
+    // still runs it, and the settings card says what is missing.
+    let license_file = dir.join(super::manifest::LICENSE_FILE).is_file();
+    match (manifest.license.trim().is_empty(), license_file) {
+        (false, true) => report.lines.push(Line::pass(format!(
+            "license `{}`, and LICENSE is in the package",
+            manifest.license
+        ))),
+        (false, false) => report.lines.push(Line::note(format!(
+            "manifest says `{}` but no LICENSE file ships — the card will mark the file as missing",
+            manifest.license
+        ))),
+        (true, true) => report.lines.push(Line::note(
+            "LICENSE ships but manifest.license is empty — the card will show `undeclared`",
+        )),
+        (true, false) => report.lines.push(Line::note(
+            "no license at all: manifest.license is empty and there is no LICENSE file",
+        )),
+    }
+    if dir.join(super::manifest::README_FILE).is_file() {
+        report
+            .lines
+            .push(Line::pass("README.md is in the package (shown in the settings card)"));
+    } else {
+        report
+            .lines
+            .push(Line::note("no README.md: the settings card has nothing to explain this package"));
+    }
+
     // Entries are the one thing the manifest cannot prove by itself.
     let mut missing = 0usize;
     for v in &manifest.views {
