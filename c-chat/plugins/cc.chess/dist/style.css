@@ -142,8 +142,8 @@ body {
   flex-direction: column;
   gap: 8px;
   flex: 0 0 auto;
-  width: min(56vh, 100%);
-  max-width: 460px;
+  width: min(58vh, 100%);
+  max-width: 500px;
 }
 
 .board-frame {
@@ -447,6 +447,11 @@ body {
   font-weight: 600;
 }
 
+.player .who.empty {
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .player .side-name {
   color: var(--muted);
 }
@@ -481,7 +486,8 @@ body {
 }
 
 .moves .san {
-  padding: 0 2px;
+  justify-self: start;
+  padding: 0 6px;
   border-radius: 4px;
 }
 

@@ -59,6 +59,7 @@ const TEXT = {
     result: '本局结果',
     playing: '进行中',
     movesEmpty: '还没有走子',
+    emptySeat: '空位',
     last: (san) => `上一手 ${san}`,
     spectators: (n) => `旁观 ${n}`,
     resignedBtn: '认输',
@@ -107,6 +108,7 @@ const TEXT = {
     result: 'Result',
     playing: 'In progress',
     movesEmpty: 'No moves yet',
+    emptySeat: 'Empty seat',
     last: (san) => `Last move ${san}`,
     spectators: (n) => `${n} watching`,
     resignedBtn: 'Resign',
@@ -504,12 +506,15 @@ function renderPlayers() {
     if (!isOver() && turnSide() === side) div.classList.add('turn');
     const dot = document.createElement('span');
     dot.className = `dot ${side}`;
+    const seated = !!S.sides[side];
     const who = document.createElement('span');
-    who.className = 'who';
-    who.textContent = nameOf(side);
+    who.className = seated ? 'who' : 'who empty';
+    who.textContent = seated ? nameOf(side) : T.emptySeat;
     const tail = document.createElement('span');
     tail.className = 'side-name';
-    tail.textContent = S.me.side === side ? `· ${sideLabel(side)} · 你` : `· ${sideLabel(side)}`;
+    if (!seated) tail.textContent = `· ${sideLabel(side)}`;
+    else if (S.me.side === side) tail.textContent = `· ${sideLabel(side)} · 你`;
+    else tail.textContent = `· ${sideLabel(side)}`;
     div.append(dot, who, tail);
     return div;
   });
