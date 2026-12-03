@@ -318,7 +318,7 @@
     "theme_needs-grant": "· repaint not allowed",
     "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them.",
     "permAskHint": "“Asks first”: every time it reaches for this door it asks you, and “allow once” covers that one call.",
-    "permBinaryHint": "(chrome doors are green or red only)",
+    "permBinaryHint": "(chrome doors are green or red only)"
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

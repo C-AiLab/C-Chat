@@ -318,7 +318,7 @@
     "theme_needs-grant": "· 没答应换配色",
     "presetNoDoor": "这个包在 L{{level}} 没有任何请求，拨到这一层不会改变什么。宿主这一层有 {{host}} 道门，展开「自定义」能看到。",
     "permAskHint": "设成“每次问”：它每次要动这一步都会先问你，允许一次只对那一次生效。",
-    "permBinaryHint": "（界面门只有允许/拒绝）",
+    "permBinaryHint": "（界面门只有允许/拒绝）"
   },
   "files": {
     "badgeCancelled": "[已取消]",
