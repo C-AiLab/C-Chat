@@ -10,6 +10,14 @@
 #
 # The web bundle in c-chat/dist is embedded into the binary at compile time;
 # it is rebuilt here when node_modules is present and reused otherwise.
+
+# No root, or a host whose system layer resets between shells? Build the GTK /
+# WebKit dev packages into a private sysroot instead:
+#   bash scripts/setup-linux-sysroot.sh
+#   PKG_CONFIG_SYSROOT_DIR=$HOME/linux-sysroot \
+#   PKG_CONFIG_PATH=$HOME/linux-sysroot/usr/lib/x86_64-linux-gnu/pkgconfig:$HOME/linux-sysroot/usr/share/pkgconfig \
+#   LIBRARY_PATH=$HOME/linux-sysroot/usr/lib/x86_64-linux-gnu:$HOME/linux-sysroot/lib/x86_64-linux-gnu \
+#   SKIP_APT=1 bash scripts/build-linux.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
