@@ -97,12 +97,27 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 31: putting a picture the user picked into the conversation. The
     // bytes come from a handle, never from a path the package chose.
     "send:messages:media",
-    // Card 22: the system clipboard. L3 — the text spills into every other
-    // program, which is a bigger radius than a notice that is read and gone.
+    // Card 22: the system clipboard. L2 — one paste, in the place the user
+    // picked by pressing it. (It was filed under L3 while the ladder had no
+    // other "one thing the user named" doors; the boundary never changed.)
     "clipboard:write",
     // Card 18: outbound HTTP, host by host. The door exists now, so the name
     // becomes declarable — a manifest may not ask for a permission no code backs.
     "http",
+    // Card 32: the host's own log pane. L1 — a drawer, and one the user opens
+    // to read it. Without the grant the lines are dropped, not queued.
+    "log",
+    // Card 33: the two places host chrome draws a package. Both are panels the
+    // host already owns and the user already sees; the door decides whether the
+    // package may fill them at all.
+    "ui:sidebar",
+    "ui:canvas",
+    // Card 34: repainting the whole window from a manifest's two colours. L3 —
+    // it is one package's idea, applied to every surface at once.
+    "ui:theme",
+    // Card 35: id-shaped commands the composer offers. L3 — a whole class of
+    // input, not one message the user typed themselves.
+    "commands",
 ];
 
 /// Names the ladder defines but no code behind them exists, each with the
@@ -161,6 +176,11 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         // Sending data out is the same kind of "outwards" as speaking as the
         // user: the allowlist limits *where*, not *what* leaves.
         "http" => RiskLevel::High,
+        "log" => RiskLevel::Low,
+        "ui:sidebar" => RiskLevel::Low,
+        "ui:canvas" => RiskLevel::Low,
+        "ui:theme" => RiskLevel::Medium,
+        "commands" => RiskLevel::Medium,
         _ => RiskLevel::Critical, // unknown → worst case, fail closed
     }
 }
@@ -239,9 +259,18 @@ pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
     // L1 — its own drawer.
     ("storage", Layer::L1),
     ("notify", Layer::L1),
+    // Card 32: its own log pane. A drawer the host keeps for it.
+    ("log", Layer::L1),
+    // Cards 33: the two panels host chrome already owns. The package fills a
+    // place the user is already looking at — it does not reach past it.
+    ("ui:sidebar", Layer::L1),
+    ("ui:canvas", Layer::L1),
     // L2 — what the user pointed at.
     ("files:read:picked", Layer::L2),
     ("files:write:picked", Layer::L2),
+    // Writing the clipboard is one paste, in the place the user pressed. It
+    // shares L2's "you named this one" radius; reading it stays L4 below.
+    ("clipboard:write", Layer::L2),
     // L3 — a whole category.
     ("files:read:common", Layer::L3),
     ("files:write:common", Layer::L3),
@@ -249,9 +278,10 @@ pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
     ("read:messages:text", Layer::L3),
     ("read:messages:media", Layer::L3),
     ("read:messages:custom", Layer::L3),
-    // Writing is L3 while reading stays L4: putting text there is a nudge the
-    // host can take back, reading what the user copied is surveillance.
-    ("clipboard:write", Layer::L3),
+    // Card 34: every surface at once, from two colours the manifest chose.
+    ("ui:theme", Layer::L3),
+    // Card 35: a class of composer input, not one message.
+    ("commands", Layer::L3),
     // L4 — anywhere, or outwards.
     ("files:read:any", Layer::L4),
     ("files:write:any", Layer::L4),
@@ -414,7 +444,18 @@ mod tests {
         // Card 31: pictures into the chat, from a picked handle only.
         assert!(KNOWN_PERMISSIONS.contains(&"send:messages:media"));
         assert_eq!(risk_of("send:messages:media"), RiskLevel::High);
-        assert_eq!(KNOWN_PERMISSIONS.len(), 16);
+        // Cards 32–35: host chrome, each with code behind the name.
+        for (perm, risk) in [
+            ("log", RiskLevel::Low),
+            ("ui:sidebar", RiskLevel::Low),
+            ("ui:canvas", RiskLevel::Low),
+            ("ui:theme", RiskLevel::Medium),
+            ("commands", RiskLevel::Medium),
+        ] {
+            assert!(KNOWN_PERMISSIONS.contains(&perm), "`{perm}` is not declareable");
+            assert_eq!(risk_of(perm), risk);
+        }
+        assert_eq!(KNOWN_PERMISSIONS.len(), 21);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -432,6 +473,46 @@ mod tests {
         assert_eq!(effective_tier(0), 1);
         assert_eq!(effective_tier(1), 1);
         assert_eq!(effective_tier(4), 4);
+    }
+
+    #[test]
+    fn every_rung_has_doors_a_package_can_actually_ask_for() {
+        // A rung with no live permission is a switch that cannot change
+        // anything: the radius is only real when each step has somewhere to
+        // land. L2 stays the thinnest — "one thing you pointed at" is a small
+        // category by nature — so the floor is three, not "evenly spread".
+        let mut live = 0;
+        for (level, name) in [
+            (Layer::L1, "l1"),
+            (Layer::L2, "l2"),
+            (Layer::L3, "l3"),
+            (Layer::L4, "l4"),
+        ] {
+            let count = KNOWN_PERMISSIONS
+                .iter()
+                .filter(|p| layer_of(p) == Some(level))
+                .count();
+            live += count;
+            assert!(
+                count >= 3,
+                "`{name}` offers only {count} live permissions — a rung nobody can stand on"
+            );
+        }
+        // "At least fifteen real doors" is a product promise, not a vibe.
+        assert!(live >= 20, "only {live} live permissions");
+        // Old names and new ones must not drift into the same rung twice.
+        assert_eq!(
+            layer_of("read:messages"),
+            layer_of("read:messages:text"),
+            "the legacy alias must stay on the same rung as the name it aliases"
+        );
+        // Card 32–35 sit where their radius says.
+        assert_eq!(layer_of("log"), Some(Layer::L1));
+        assert_eq!(layer_of("ui:sidebar"), Some(Layer::L1));
+        assert_eq!(layer_of("ui:canvas"), Some(Layer::L1));
+        assert_eq!(layer_of("ui:theme"), Some(Layer::L3));
+        assert_eq!(layer_of("commands"), Some(Layer::L3));
+        assert_eq!(layer_of("clipboard:write"), Some(Layer::L2));
     }
 
     #[test]

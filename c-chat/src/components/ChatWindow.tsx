@@ -565,13 +565,16 @@ export default function ChatWindow() {
       .then((list) => {
         if (!alive) return;
         const enabled = list.filter((e) => e.state === 'enabled');
+        // Card 33: a canvas is a door of its own (`ui:canvas`). Refused means the
+        // chat header shows no chip — not a chip that opens a blank panel.
+        const canvased = enabled.filter((e) => (e.services ?? []).includes('canvas'));
         setCanvasViews(
-          enabled.flatMap((e) =>
+          canvased.flatMap((e) =>
             e.views.filter((v) => v.container === 'canvas').map((v) => ({ ext: e, view: v })),
           ),
         );
         setRoomChips(
-          enabled.flatMap((e) =>
+          canvased.flatMap((e) =>
             (e.rooms ?? [])
               .filter((r) => r.reachable)
               .map((r) => ({

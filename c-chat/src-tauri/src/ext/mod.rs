@@ -541,6 +541,18 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             // listed while the package is off would be a click that does
             // nothing — the composer only offers commands of enabled packages,
             // so the index says `reachable: false` instead of pretending.
+            //
+            // Card 35 adds the second half: the composer is a class of input, so
+            // a package needs `commands` before its triggers are offered at all.
+            let granted =
+                grant_of(db, &manifest.id, "commands").as_deref() == Some("allow");
+            let (reachable, blocked) = if !is_enabled {
+                (false, off_reason.clone())
+            } else if !granted {
+                (false, "needs-grant".to_string())
+            } else {
+                (true, String::new())
+            };
             manifest
                 .logic
                 .as_ref()
@@ -552,8 +564,8 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                             trigger: format!("/{}", c.id),
                             title: c.label().to_string(),
                             description: c.description.clone(),
-                            reachable: is_enabled,
-                            blocked: off_reason.clone(),
+                            reachable,
+                            blocked: blocked.clone(),
                         })
                         .collect()
                 })
@@ -564,6 +576,17 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             // A theme only exists while its package runs — wearing the colours
             // of a package the user just switched off would be the loudest
             // possible version of "the UI is lying".
+            //
+            // Card 34: and only if the user let it repaint the window at all.
+            let granted =
+                grant_of(db, &manifest.id, "ui:theme").as_deref() == Some("allow");
+            let (reachable, blocked) = if !is_enabled {
+                (false, off_reason.clone())
+            } else if !granted {
+                (false, "needs-grant".to_string())
+            } else {
+                (true, String::new())
+            };
             let (primary, accent) = (
                 manifest::parse_hex(&t.primary).unwrap_or_default(),
                 manifest::parse_hex(&t.accent).unwrap_or_default(),
@@ -574,8 +597,8 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                 accent_rgb: manifest::hex_to_triplet(&accent),
                 primary,
                 accent,
-                reachable: is_enabled,
-                blocked: off_reason.clone(),
+                reachable,
+                blocked,
             }
         }),
         http: manifest.http.as_ref().map(|h| {
@@ -699,6 +722,20 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
         && grant_of(db, &manifest.id, "http").as_deref() == Some("allow")
     {
         out.push("http".to_string());
+    }
+    // Cards 32–35: the doors that open host chrome rather than data. Each is
+    // one grant, and the host side reads the same list before it draws anything
+    // — so a refused door is a panel that does not appear, not a red error.
+    for (perm, service) in [
+        ("log", "log"),
+        ("ui:sidebar", "sidebar"),
+        ("ui:canvas", "canvas"),
+        ("ui:theme", "theme"),
+        ("commands", "commands"),
+    ] {
+        if grant_of(db, &manifest.id, perm).as_deref() == Some("allow") {
+            out.push(service.to_string());
+        }
     }
     out
 }
@@ -1041,6 +1078,37 @@ mod tests {
     }
 
     #[test]
+    fn host_chrome_doors_light_their_services() {
+        // Cards 32–35: filling host chrome is a door like any other. The L1
+        // half opens on install (a panel the user is already looking at), the
+        // L3 half waits for an answer — and either one can be taken back.
+        let fx = fixture("chrome");
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""ui:sidebar","ui:canvas","log","ui:theme","commands""#),
+        );
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(
+            list[0].services,
+            vec!["log".to_string(), "sidebar".to_string(), "canvas".to_string()],
+            "only the L1 doors are open before the user answers"
+        );
+
+        set_permission(&fx.db, "cc.notes", "ui:theme", "allow").unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(list[0].services.contains(&"theme".to_string()));
+
+        set_permission(&fx.db, "cc.notes", "ui:canvas", "deny").unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(
+            !list[0].services.contains(&"canvas".to_string()),
+            "a refused panel does not appear: {:?}",
+            list[0].services
+        );
+    }
+
+    #[test]
     fn paperwork_is_read_from_the_folder_not_trusted_from_the_label() {
         let fx = fixture("paper");
         install(&fx, "cc.notes", &notes_manifest(r#""storage""#));
@@ -1312,7 +1380,7 @@ mod tests {
         let fx = fixture("cmds");
         let m = r#"{"manifest_version":2,"id":"cc.echo","name":"Echo","version":"1.0.0",
             "views":[{"id":"main","title":"E","container":"sidebar","entry":"panel.html"}],
-            "permissions":["storage"],
+            "permissions":["storage","commands"],
             "logic":{"entry":"main.wasm","commands":[
                 {"id":"echo","title":"回响","description":"repeat what you typed"}]}}"#;
         install(&fx, "cc.echo", m);
@@ -1340,6 +1408,8 @@ mod tests {
 
         // Turning the package on makes the same row reachable — no manifest
         // change, no rescanned package needed beyond the usual refresh.
+        // Card 35: the `commands` door is L3, so the answer comes first.
+        set_permission(&fx.db, "cc.echo", "commands", "allow").unwrap();
         set_enabled_at(&fx.db, &fx.root, "cc.echo", true).unwrap();
         let e = scan_at(&fx.db, &fx.root).remove(0);
         assert_eq!(e.state, "enabled");
@@ -1377,7 +1447,7 @@ mod tests {
         let fx = fixture("theme");
         let m = r##"{"manifest_version":2,"id":"cc.sea","name":"海盐","version":"1.0.0",
             "views":[{"id":"main","title":"S","container":"sidebar","entry":"panel.html"}],
-            "permissions":["storage"],
+            "permissions":["storage","ui:theme"],
             "theme":{"name":"海盐夜","primary":"#2F6DF6","accent":"#7c5"}}"##;
         install(&fx, "cc.sea", m);
 
@@ -1392,6 +1462,9 @@ mod tests {
         assert!(!t.reachable);
         assert_eq!(t.blocked, "not-enabled");
 
+        // Card 34: repainting is its own door (L3), and it is answered before
+        // the switch, like every other `ask` rung.
+        set_permission(&fx.db, "cc.sea", "ui:theme", "allow").unwrap();
         set_enabled_at(&fx.db, &fx.root, "cc.sea", true).unwrap();
         let t = scan_at(&fx.db, &fx.root)
             .remove(0)

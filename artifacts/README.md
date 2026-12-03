@@ -15,9 +15,9 @@ sudo apt-get -f install
 来源：`scripts/build-linux.sh`（debug 档，二进制已 strip）。
 提交 `fa2f5fa`，2026-12-03。
 
-## cc.chess-0.1.1.ccext
+## cc.chess-0.2.0.ccext
 
-群聊国际象棋扩展包，21 KB，是个 zip：
+群聊国际象棋扩展包，22 KB，是个 zip：
 
 ```
 manifest.json     包声明（视图、权限、房间、许可）
@@ -28,8 +28,10 @@ dist/index.html   自包含视图（CSS/JS 内联）
 
 安装：应用里 设置 → 扩展 → 安装扩展包，选这个文件。
 
+0.2.0 起包声明里多了 `ui:canvas`（画布是单独的权限门）。**装到 0.2.0 之前的宿主上会被判为未知权限而报错**——先用同一提交重编的宿主，再装这个包。
+
 来源：`bash scripts/package-chess-plugin.sh`（会先跑 `bundle-chess-view.mjs` 把视图内联成单文件）。
-提交 `fa2f5fa`，2026-12-03。
+随「宿主权限目录扩到 21 个」的同一提交重新打包，2026-12-03。
 
 ## 校验
 

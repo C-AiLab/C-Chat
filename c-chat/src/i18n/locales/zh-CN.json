@@ -230,7 +230,18 @@
       "clipboardWrite": "改你的剪贴板",
       "filesReadPicked": "读你选的文件",
       "filesWritePicked": "往你选的位置写文件",
-      "filesReadCommon": "读你交给它的文件夹"
+      "filesReadCommon": "读你交给它的文件夹",
+      "sendMessagesText": "替你发文字消息",
+      "sendMessagesMedia": "替你发图片",
+      "readMessagesText": "读会话里的文字",
+      "readMessagesMedia": "看会话里的图片",
+      "clipboardRead": "读你的剪贴板",
+      "filesWriteCommon": "改你交给它的文件夹",
+      "log": "写自己的日志",
+      "uiSidebar": "占一块侧栏",
+      "uiCanvas": "在会话里放一块画布",
+      "uiTheme": "换整套配色",
+      "commands": "登记聊天命令"
     },
     "layer": {
       "l1": "L1 只碰自己",
@@ -281,7 +292,12 @@
       "readMessagesMedia": "能看当前会话里别人发过的图片缩略图和文件名（缩略图本来就存在聊天记录里），读不到原图、也读不到文件内容",
       "sendMessagesText": "能替你在当前会话里发文字消息，每条都带扩展名、限频限长——和旧的“发消息”权限是同一件事，只是名字更准",
       "clipboardRead": "只能在你点“允许读一次”之后读一次剪贴板（60 秒内有效，读一次就作废），只读文字，最多 8000 字",
-      "sendMessagesMedia": "能把你亲手选中的一张图片发到当前会话（只限图片，8 MB 以内，5 秒一次），图片路径始终不交给扩展"
+      "sendMessagesMedia": "能把你亲手选中的一张图片发到当前会话（只限图片，8 MB 以内，5 秒一次），图片路径始终不交给扩展",
+      "log": "只能往「它自己的日志」里写行，别的扩展和别的程序都看不到；限频限长，开关关掉这些行就直接丢掉",
+      "uiSidebar": "能在左侧栏占一个标签页，内容只画在你打开的那一块里，不占别的位置",
+      "uiCanvas": "能在会话右侧拉出一块画布，只有你点开标题栏那个胶囊时才出现，关掉就没有",
+      "uiTheme": "能用它自己的两种颜色重画整个窗口的配色，随时可以取下，取不下的是它自己的数据",
+      "commands": "能在输入框里登记以斜杠开头的命令，只有你亲手敲出来才会触发，不会自己发消息"
     },
     "foldersModeRead": "只读",
     "foldersModeWrite": "可写",
@@ -293,7 +309,10 @@
     "clipboardTicketLeft": "{{s}} 秒内有效",
     "clipboardTicket": "好，{{s}} 秒内它有一次读剪贴板的机会",
     "clipboardHint": "不是常开开关：点一下只给一次机会，读完就没了。",
-    "askNeedsOff": "先关掉这个扩展，才能把某项权限改回“询问”——运行中的扩展不会中途停下来问。"
+    "askNeedsOff": "先关掉这个扩展，才能把某项权限改回“询问”——运行中的扩展不会中途停下来问。",
+    "command_needs-grant": "· 没答应登记命令",
+    "theme_needs-grant": "· 没答应换配色",
+    "presetNoDoor": "这个包没有 L{{level}} 的权限"
   },
   "files": {
     "badgeCancelled": "[已取消]",

@@ -77,6 +77,11 @@ const PERM_KEY: Record<string, string> = {
   'read:messages:media': 'readMessagesMedia',
   'send:messages:text': 'sendMessagesText',
   'send:messages:media': 'sendMessagesMedia',
+  log: 'log',
+  'ui:sidebar': 'uiSidebar',
+  'ui:canvas': 'uiCanvas',
+  'ui:theme': 'uiTheme',
+  commands: 'commands',
 };
 
 function permKey(name: string): string {
@@ -768,23 +773,34 @@ export default function ExtensionsSection() {
                   {PRESET_LEVELS.map((level) => {
                     const lk = `l${level}`;
                     const on = preset === level;
+                    const here = e.permissions.filter(
+                      (p) => layerLevel(p.layer) === level,
+                    ).length;
                     return (
                       <button
                         key={lk}
                         type="button"
                         data-selected={on}
-                        title={`${t(`extensions.layer.${lk}`)} — ${t(
-                          `extensions.layerHint.${lk}`,
-                          { defaultValue: '' },
-                        )}`}
+                        title={
+                          here === 0
+                            ? t('extensions.presetNoDoor', { level })
+                            : `${t(`extensions.layer.${lk}`)} — ${t(
+                                `extensions.layerHint.${lk}`,
+                                { defaultValue: '' },
+                              )}`
+                        }
                         aria-pressed={on}
+                        aria-disabled={here === 0}
                         className={`btn-chip text-[10px] px-2 py-0.5 ${
                           on ? 'text-primary' : 'text-text-secondary'
-                        }`}
-                        disabled={busy === e.id}
+                        } ${here === 0 ? 'opacity-40' : ''}`}
+                        disabled={busy === e.id || here === 0}
                         onClick={() => void applyPreset(e, level)}
                       >
                         L{level}
+                        {here > 0 && (
+                          <span className="ml-0.5 opacity-60">{here}</span>
+                        )}
                       </button>
                     );
                   })}

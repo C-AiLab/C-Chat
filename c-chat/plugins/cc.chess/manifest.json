@@ -2,7 +2,7 @@
   "manifest_version": 2,
   "id": "cc.chess",
   "name": "群聊国际象棋",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "把棋盘放在群里：两个人下、一群人看，选子—看落点—再点确认三步落子，旁观者能给某一方递一条只对那方可见的指导。没有 AI 代打，没有排行榜，一局一结。",
   "author": "C-Chat",
   "license": "MIT",
@@ -11,6 +11,7 @@
   },
   "permissions": [
     "storage",
+    "ui:canvas",
     "access:network",
     "send:messages:text"
   ],

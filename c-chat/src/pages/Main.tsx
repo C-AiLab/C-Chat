@@ -57,6 +57,11 @@ export default function Main() {
         if (!alive) return;
         const items = list
           .filter((e) => e.state === 'enabled')
+          // Card 33: filling the sidebar is its own door. A package whose
+          // `ui:sidebar` was refused keeps its files, its grant rows and its
+          // settings card — it simply has no panel here, which is what "no"
+          // means for a container.
+          .filter((e) => (e.services ?? []).includes('sidebar'))
           .flatMap((e) =>
             e.views
               .filter((v) => v.container === 'sidebar')

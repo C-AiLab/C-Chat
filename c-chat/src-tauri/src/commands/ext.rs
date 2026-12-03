@@ -570,6 +570,10 @@ pub fn set_extension_permission(
 /// One line from a view's own log. Only an *enabled* package may write: a
 /// disabled one has no frame on screen, so a line from it would be a stranger's
 /// note in someone else's notebook. Throttling and bounds live in `ext::dev`.
+///
+/// Card 32 adds the door: `log` is L1 (a drawer the host keeps for it), but it
+/// is still a door. A refused package's lines are dropped rather than buffered —
+/// a queue would be the same promise with a delay.
 #[tauri::command]
 pub fn ext_log(
     mgr: State<'_, Arc<AccountManager>>,
@@ -577,7 +581,11 @@ pub fn ext_log(
     level: String,
     text: String,
 ) -> Result<(), String> {
-    if ext::state_of(&mgr.current().db, &id).as_deref() != Some("enabled") {
+    let db = &mgr.current().db;
+    if ext::state_of(db, &id).as_deref() != Some("enabled") {
+        return Ok(());
+    }
+    if ext::grant_of(db, &id, "log").as_deref() != Some("allow") {
         return Ok(());
     }
     ext::dev::record(&id, &level, &text);

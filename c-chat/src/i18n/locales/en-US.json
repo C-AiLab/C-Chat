@@ -230,7 +230,18 @@
       "clipboardWrite": "Rewrites your clipboard",
       "filesReadPicked": "Reads a file you pick",
       "filesWritePicked": "Writes a file you name",
-      "filesReadCommon": "Reads folders you hand over"
+      "filesReadCommon": "Reads folders you hand over",
+      "sendMessagesText": "Sends text as you",
+      "sendMessagesMedia": "Sends a picture as you",
+      "readMessagesText": "Reads a chat's text",
+      "readMessagesMedia": "Sees a chat's pictures",
+      "clipboardRead": "Reads your clipboard",
+      "filesWriteCommon": "Writes a folder you handed over",
+      "log": "Its own log",
+      "uiSidebar": "A sidebar panel",
+      "uiCanvas": "A canvas in a chat",
+      "uiTheme": "Repaints the window",
+      "commands": "Composer commands"
     },
     "layer": {
       "l1": "L1 · itself",
@@ -281,7 +292,12 @@
       "readMessagesMedia": "Can see the thumbnails and names of pictures already shown in this conversation; never the full-size image or file contents",
       "sendMessagesText": "Can send a text message as you in the conversation on screen, attributed and rate-limited — the same ability as the older “send messages” permission, named precisely",
       "clipboardRead": "Can read the clipboard once, only after you press “allow one read” (valid 60 s, spent by one read); text only, up to 8000 chars",
-      "sendMessagesMedia": "Can send one picture you picked yourself into the conversation on screen (images only, up to 8 MB, one every 5 s); the path never reaches the extension"
+      "sendMessagesMedia": "Can send one picture you picked yourself into the conversation on screen (images only, up to 8 MB, one every 5 s); the path never reaches the extension",
+      "log": "Can write lines into its own log pane; no other extension or program reads it, and refused lines are dropped rather than queued",
+      "uiSidebar": "Can occupy one tab in the left sidebar, drawn only inside the panel you open",
+      "uiCanvas": "Can pull a canvas out on the right of a conversation, and only when you click its chip in the chat header",
+      "uiTheme": "Can repaint the whole window from its own two colours; removable at any time, and it keeps nothing of yours",
+      "commands": "Can register slash-prefixed commands in the composer; they fire only when you type them yourself"
     },
     "foldersModeRead": "read-only",
     "foldersModeWrite": "writable",
@@ -293,7 +309,10 @@
     "clipboardTicketLeft": "{{s}} s left",
     "clipboardTicket": "Done — it has one clipboard read for the next {{s}} s",
     "clipboardHint": "Not a standing switch: one press buys exactly one read.",
-    "askNeedsOff": "Disable the extension first: a running extension cannot go back to “ask”, because the host never prompts at runtime."
+    "askNeedsOff": "Disable the extension first: a running extension cannot go back to “ask”, because the host never prompts at runtime.",
+    "command_needs-grant": "· commands not allowed",
+    "theme_needs-grant": "· repaint not allowed",
+    "presetNoDoor": "This package has nothing on L{{level}}"
   },
   "files": {
     "badgeCancelled": "[Cancelled]",
