@@ -1,0 +1,40 @@
+# 可直接安装的产物
+
+这里的文件是构建出来的成品，不是源码。每个都写了怎么重来一遍。
+
+## c-chat_0.9.0_amd64.deb
+
+Linux（Debian / Ubuntu，x86_64）安装包，27 MB。依赖 `libwebkit2gtk-4.1-0`、`libgtk-3-0`。
+
+```bash
+sudo dpkg -i c-chat_0.9.0_amd64.deb
+# 缺依赖时：
+sudo apt-get -f install
+```
+
+来源：`scripts/build-linux.sh`（debug 档，二进制已 strip）。
+提交 `fa2f5fa`，2026-12-03。
+
+## cc.chess-0.1.1.ccext
+
+群聊国际象棋扩展包，21 KB，是个 zip：
+
+```
+manifest.json     包声明（视图、权限、房间、许可）
+README.md         玩法与边界
+LICENSE           MIT
+dist/index.html   自包含视图（CSS/JS 内联）
+```
+
+安装：应用里 设置 → 扩展 → 安装扩展包，选这个文件。
+
+来源：`bash scripts/package-chess-plugin.sh`（会先跑 `bundle-chess-view.mjs` 把视图内联成单文件）。
+提交 `fa2f5fa`，2026-12-03。
+
+## 校验
+
+```bash
+sha256sum artifacts/*
+```
+
+构建产物可以随时用脚本重出，所以仓库里只保留最新一份，不按版本堆历史。
