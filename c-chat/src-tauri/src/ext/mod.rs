@@ -216,6 +216,9 @@ pub struct ExtensionEntry {
     /// Host services live for this package under the user's current grants
     /// (`storage`, `realtime`). Empty means "call nothing, the door is shut".
     pub services: Vec<String>,
+    /// The host's whole ladder, so the card can show what exists beyond what
+    /// this package asked for. Declared rows are switches; the rest are facts.
+    pub catalog: Vec<crate::permissions::CatalogRow>,
 }
 
 impl ExtensionEntry {
@@ -240,6 +243,7 @@ impl ExtensionEntry {
             theme: None,
             http: None,
             services: Vec::new(),
+            catalog: Vec::new(),
         }
     }
 }
@@ -624,6 +628,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             }
         }),
         services: services_for(db, manifest),
+        catalog: crate::permissions::catalog(),
     }
 }
 /// The package's README, capped so one enthusiastic author cannot turn the
@@ -1106,6 +1111,18 @@ mod tests {
             "a refused panel does not appear: {:?}",
             list[0].services
         );
+
+        // Card 36: the card also carries the host's ladder, so five asks are
+        // read as five asks and not as "the system only has five doors".
+        let catalogue = &list[0].catalog;
+        assert!(catalogue.len() >= 20, "ladder too short: {}", catalogue.len());
+        assert!(catalogue.iter().any(|r| r.name == "clipboard:read"));
+        assert!(
+            catalogue.iter().all(|r| r.layer.starts_with('l')),
+            "every row names its rung"
+        );
+        // A refused door still sits in the catalogue: it exists, it is off.
+        assert!(catalogue.iter().any(|r| r.name == "ui:canvas"));
     }
 
     #[test]

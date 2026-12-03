@@ -203,6 +203,10 @@
     "presetDone": "Picked L{{level}} — {{n}} changed",
     "presetSame": "Already at L{{level}}",
     "permLegend": "green = on, amber = waiting for you, red = off",
+    "permUndeclared": "not requested",
+    "permUndeclaredHint": "The host has this door; this package never asked for it, so there is nothing to switch here.",
+    "permCatalogNote": "This package asks for {{mine}}; the host ladder has {{host}}. Doors it never asked for are listed, not switched.",
+    "permLayerCounts": "{{mine}} here / {{host}} in host",
     "permLayerBrief": "{{n}}, default {{def}}",
     "permLayerChanged": "{{n}} changed",
     "answerFirst": "Answer these permissions first (allow or deny), then enable: {{names}}",
@@ -312,7 +316,7 @@
     "askNeedsOff": "Disable the extension first: a running extension cannot go back to “ask”, because the host never prompts at runtime.",
     "command_needs-grant": "· commands not allowed",
     "theme_needs-grant": "· repaint not allowed",
-    "presetNoDoor": "This package has nothing on L{{level}}"
+    "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them."
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

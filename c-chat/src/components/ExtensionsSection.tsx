@@ -88,26 +88,6 @@ function permKey(name: string): string {
   return PERM_KEY[name] ?? name.replace(/[^a-zA-Z0-9]/g, '_');
 }
 
-/**
- * Group permissions by layer, innermost first.
- *
- * Order matters: it is the ladder itself, from "only its own drawer" up to
- * "reaches other machines". A package's permission list is alphabetical on the
- * wire, which is a terrible reading order for a decision.
- */
-function groupByLayer(perms: PermissionRow[]): Array<[string, PermissionRow[]]> {
-  const groups = new Map<string, PermissionRow[]>();
-  for (const p of perms) {
-    const key = p.layer ?? 'other';
-    const rows = groups.get(key) ?? [];
-    rows.push(p);
-    groups.set(key, rows);
-  }
-  return [...LAYER_ORDER, 'other']
-    .filter((layer) => groups.has(layer))
-    .map((layer) => [layer, groups.get(layer)!] as [string, PermissionRow[]]);
-}
-
 /** The ladder as a number: bigger reaches further. Unknown sits past L4. */
 const LAYER_LEVEL: Record<string, number> = { l1: 1, l2: 2, l3: 3, l4: 4 };
 const PRESET_LEVELS = [1, 2, 3, 4] as const;
@@ -402,10 +382,32 @@ export default function ExtensionsSection() {
 
       <div className="space-y-2">
         {list.map((e) => {
-          const groups = groupByLayer(e.permissions);
           const waiting = e.permissions.filter((p) => p.state === 'ask').length;
           const preset = matchedPreset(e.permissions);
           const open = detailOpen[e.id] ?? waiting > 0;
+          // Card 36: the host's whole ladder, not just this package's asks.
+          // Declared rows stay switches; the rest are shown as facts so four
+          // asks do not read as "the permission system has four doors".
+          const host = e.catalog ?? [];
+          const declared = new Set(e.permissions.map((p) => p.name));
+          const bands: Array<[string, PermissionRow[], Array<{ name: string; layer: string; risk: string }>]> = [
+            ...LAYER_ORDER.map(
+              (layer) =>
+                [
+                  layer as string,
+                  e.permissions.filter((p) => (p.layer ?? 'other') === layer),
+                  host.filter((c) => c.layer === layer && !declared.has(c.name)),
+                ] as [string, PermissionRow[], Array<{ name: string; layer: string; risk: string }>],
+            ),
+            [
+              'other',
+              e.permissions.filter((p) => (p.layer ?? 'other') === 'other'),
+              [],
+            ],
+          ];
+          const shownBands = bands.filter(
+            ([layer, rows, rest]) => layer !== 'other' || rows.length > 0 || rest.length > 0,
+          );
           return (
           <div key={e.id} className="rounded-xl border border-black/5 dark:border-white/10 p-3">
             <div className="flex items-start justify-between gap-2">
@@ -776,6 +778,9 @@ export default function ExtensionsSection() {
                     const here = e.permissions.filter(
                       (p) => layerLevel(p.layer) === level,
                     ).length;
+                    const hostHere = (e.catalog ?? []).filter(
+                      (c) => c.layer === lk,
+                    ).length;
                     return (
                       <button
                         key={lk}
@@ -783,19 +788,31 @@ export default function ExtensionsSection() {
                         data-selected={on}
                         title={
                           here === 0
-                            ? t('extensions.presetNoDoor', { level })
+                            ? t('extensions.presetNoDoor', { level, host: hostHere })
                             : `${t(`extensions.layer.${lk}`)} — ${t(
                                 `extensions.layerHint.${lk}`,
                                 { defaultValue: '' },
                               )}`
                         }
                         aria-pressed={on}
-                        aria-disabled={here === 0}
                         className={`btn-chip text-[10px] px-2 py-0.5 ${
                           on ? 'text-primary' : 'text-text-secondary'
-                        } ${here === 0 ? 'opacity-40' : ''}`}
-                        disabled={busy === e.id || here === 0}
-                        onClick={() => void applyPreset(e, level)}
+                        } ${here === 0 ? 'opacity-60' : ''}`}
+                        disabled={busy === e.id}
+                        onClick={() => {
+                          // A rung this package never touches is still a rung:
+                          // open the layer so the host's doors there are visible
+                          // instead of leaving a button that silently does nothing.
+                          if (here === 0) {
+                            setDetailOpen((m) => ({ ...m, [e.id]: true }));
+                            showToast(
+                              t('extensions.presetNoDoor', { level, host: hostHere }),
+                              'ok',
+                            );
+                            return;
+                          }
+                          void applyPreset(e, level);
+                        }}
                       >
                         L{level}
                         {here > 0 && (
@@ -831,21 +848,38 @@ export default function ExtensionsSection() {
                     : open
                       ? t('extensions.permLegend')
                       : t('extensions.presetCustomHint')}
+                  {open && host.length > 0 && (
+                    <div className="mt-0.5">
+                      {t('extensions.permCatalogNote', {
+                        mine: e.permissions.length,
+                        host: host.length,
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
               <div className="space-y-2">
-                {groups.map(([layer, rows]) => {
+                {shownBands.map(([layer, rows, hostOnly]) => {
                   const changed = rows.filter((p) => p.state !== p.default_state).length;
                   return (
                     <div key={layer} className="space-y-1.5">
                       {/* The layer is the host's policy, so it gets a title and
-                          one plain sentence — not another switch. */}
+                          one plain sentence — not another switch. Both numbers
+                          are printed: what this package asks for here, and what
+                          the ladder offers at all. Otherwise four rows look
+                          like the whole permission system. */}
                       <div className="text-[10px] font-medium text-text-secondary">
                         {t(`extensions.layer.${layer}`)}
                         <span className="ml-1.5 font-normal opacity-70">
                           {t(`extensions.layerHint.${layer}`, { defaultValue: '' })}
                         </span>
-                        {!open && (
+                        <span className="ml-1.5 font-normal">
+                          {t('extensions.permLayerCounts', {
+                            mine: rows.length,
+                            host: rows.length + hostOnly.length,
+                          })}
+                        </span>
+                        {!open && rows.length > 0 && (
                           <span className="ml-1.5 font-normal">
                             {t('extensions.permLayerBrief', {
                               n: rows.length,
@@ -940,6 +974,41 @@ export default function ExtensionsSection() {
                               <div className="text-[10px] text-text-secondary">
                                 {t(`extensions.permDesc.${permKey(p.name)}`, {
                                   defaultValue: t(`extensions.permDescGeneric`, { name: p.name }),
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      {open &&
+                        hostOnly.map((c) => {
+                          const label = t(`extensions.permName.${permKey(c.name)}`, {
+                            defaultValue: c.name,
+                          });
+                          return (
+                            <div
+                              key={c.name}
+                              className="-mx-1.5 rounded-lg px-1.5 py-1 opacity-60"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0 text-[11px]">
+                                  <span className="truncate">{label}</span>
+                                  <span className={`ml-1.5 ${RISK_STYLE[c.risk] ?? ''}`}>
+                                    {t(`extensions.risk_${c.risk}`)}
+                                  </span>
+                                  <span className="ml-1.5 text-[10px] text-text-secondary">
+                                    {t('extensions.permUndeclared')}
+                                  </span>
+                                </div>
+                                {/* Hollow dot: the host has this door, this
+                                    package did not ask for it. */}
+                                <span
+                                  className="shrink-0 w-2.5 h-2.5 rounded-full border border-black/25 dark:border-white/30"
+                                  title={t('extensions.permUndeclaredHint')}
+                                />
+                              </div>
+                              <div className="text-[10px] text-text-secondary">
+                                {t(`extensions.permDesc.${permKey(c.name)}`, {
+                                  defaultValue: t(`extensions.permDescGeneric`, { name: c.name }),
                                 })}
                               </div>
                             </div>

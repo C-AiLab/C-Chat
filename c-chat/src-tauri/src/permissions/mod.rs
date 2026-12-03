@@ -310,6 +310,38 @@ pub fn default_state(perm: &str) -> PermissionState {
         .unwrap_or(PermissionState::Deny)
 }
 
+/// One row of the host's catalogue, for the settings card.
+///
+/// The card used to print only the rows a package declared, so a package that
+/// asked for four doors made the whole ladder look like four doors. The
+/// catalogue is the host's own list, sent alongside: a package's asks are
+/// switches, everything else is a fact the user can read ("the host has this
+/// one too, this package did not ask for it").
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CatalogRow {
+    pub name: &'static str,
+    pub layer: &'static str,
+    pub risk: &'static str,
+}
+
+/// Every door the host can actually open, in ladder order (L1 → L4).
+pub fn catalog() -> Vec<CatalogRow> {
+    let mut out = Vec::new();
+    for layer in [Layer::L1, Layer::L2, Layer::L3, Layer::L4] {
+        for name in KNOWN_PERMISSIONS.iter() {
+            if layer_of(name) != Some(layer) {
+                continue;
+            }
+            out.push(CatalogRow {
+                name,
+                layer: layer.as_str(),
+                risk: risk_of(name).as_str(),
+            });
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Three-state permission model
 // ---------------------------------------------------------------------------
@@ -391,6 +423,35 @@ mod tests {
     }
 
     #[test]
+    fn the_catalogue_shows_every_askable_door_once_in_ladder_order() {
+        // Card 36: the card promises "this is the whole ladder". So the
+        // catalogue must be exactly the askable doors — no more (a name the
+        // host cannot grant would be a switch that lies) and no fewer (the
+        // user counted 21 doors across four rungs and expects to see them).
+        let rows = catalog();
+        assert_eq!(rows.len(), KNOWN_PERMISSIONS.len());
+        let mut names: Vec<&str> = rows.iter().map(|r| r.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), rows.len(), "a door is listed twice");
+
+        let rung = |l: &str| ["l1", "l2", "l3", "l4"].iter().position(|x| *x == l);
+        let mut seen = 0;
+        for r in &rows {
+            let here = rung(r.layer).expect("catalogue row with an unknown layer");
+            assert!(here >= seen, "{} sits below {}", r.name, r.layer);
+            seen = here;
+        }
+        // Four rungs, and every rung has something a package can ask for —
+        // otherwise "L2/L3 is unusable" would be the host's own doing.
+        for l in ["l1", "l2", "l3", "l4"] {
+            assert!(
+                rows.iter().any(|r| r.layer == l),
+                "no door on {l}: the rung would be decorative"
+            );
+        }
+    }
+
     fn the_known_list_holds_only_permissions_that_do_something() {
         // Ruling behind cards 7, 9 and 10: names for unimplemented capabilities
         // are not offered, and are put back only with the code behind them.

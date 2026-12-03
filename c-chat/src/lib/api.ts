@@ -426,6 +426,22 @@ export interface ExtensionInfo {
   /** Host services live under the current grants
    *  (`storage`, `realtime`, `chat`, `http`, `notify`). */
   services?: string[];
+  /**
+   * Card 36: the host's whole permission ladder (L1→L4), independent of what
+   * this package asked for. `permissions` above stays the ask; this is the
+   * catalogue, so a card can show the four asks as four asks rather than as
+   * the whole system.
+   */
+  catalog?: ExtensionCatalogRow[];
+}
+
+/** One door in the host's catalogue, for reading — not a switch. */
+export interface ExtensionCatalogRow {
+  name: string;
+  /** `l1` | `l2` | `l3` | `l4`. */
+  layer: string;
+  /** `low` | `medium` | `high` | `critical`. */
+  risk: string;
 }
 
 /** One line of the command registry (card 15). */
