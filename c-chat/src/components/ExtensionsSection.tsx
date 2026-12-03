@@ -4,6 +4,7 @@ import { confirm, open } from '@tauri-apps/plugin-dialog';
 import { openPath } from '@tauri-apps/plugin-opener';
 
 import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
+import ChevronDown from './ChevronDown';
 import ClipboardGrant from './ClipboardGrant';
 import FolderGrants from './FolderGrants';
 import { useAppStore } from '../stores/appStore';
@@ -100,6 +101,32 @@ function groupByLayer(perms: PermissionRow[]): Array<[string, PermissionRow[]]> 
   return [...LAYER_ORDER, 'other']
     .filter((layer) => groups.has(layer))
     .map((layer) => [layer, groups.get(layer)!] as [string, PermissionRow[]]);
+}
+
+/** The ladder as a number: bigger reaches further. Unknown sits past L4. */
+const LAYER_LEVEL: Record<string, number> = { l1: 1, l2: 2, l3: 3, l4: 4 };
+const PRESET_LEVELS = [1, 2, 3, 4] as const;
+
+function layerLevel(layer?: string | null): number {
+  return LAYER_LEVEL[layer ?? ''] ?? 5;
+}
+
+/**
+ * What one permission should read when the user picks "reach this far".
+ * Inside the radius it is allowed, beyond it denied. `ask` is never produced
+ * here on purpose: a preset must be one click, and `ask` is a question the
+ * host can only take while the package is off.
+ */
+function presetState(p: PermissionRow, level: number): 'allow' | 'deny' {
+  return layerLevel(p.layer) <= level ? 'allow' : 'deny';
+}
+
+/** Which preset the current answers already spell, or null for "custom". */
+function matchedPreset(perms: PermissionRow[]): number | null {
+  for (const level of PRESET_LEVELS) {
+    if (perms.every((p) => p.state === presetState(p, level))) return level;
+  }
+  return null;
 }
 
 /**
@@ -217,6 +244,39 @@ export default function ExtensionsSection() {
 
   const setPerm = (e: ExtensionInfo, permission: string, state: 'allow' | 'ask' | 'deny') =>
     run(e.id, () => api.setExtensionPermission(e.id, permission, state));
+
+  /**
+   * L1–L4 are one-click pre-fills of the whole package: "let it reach this far
+   * and no further". Everything inside the chosen radius is allowed, everything
+   * beyond it is denied — so a radius is a real control, not just the label the
+   * card uses to sort rows. One request per permission that actually changes,
+   * then one list back, so the card redraws once.
+   */
+  const applyPreset = async (e: ExtensionInfo, level: number) => {
+    setBusy(e.id);
+    try {
+      let rows = list;
+      let changed = 0;
+      for (const p of e.permissions) {
+        const target = presetState(p, level);
+        if (p.state === target) continue;
+        rows = await api.setExtensionPermission(e.id, p.name, target);
+        changed += 1;
+      }
+      setList(rows);
+      showToast(
+        changed === 0
+          ? t('extensions.presetSame', { level })
+          : t('extensions.presetDone', { n: changed, level }),
+        'ok',
+      );
+    } catch (err) {
+      showToast(friendlyError(err), 'err');
+      load();
+    } finally {
+      setBusy(null);
+    }
+  };
 
   /**
    * Card 17: off, then gone. The backend refuses a running package, so the one
@@ -339,6 +399,7 @@ export default function ExtensionsSection() {
         {list.map((e) => {
           const groups = groupByLayer(e.permissions);
           const waiting = e.permissions.filter((p) => p.state === 'ask').length;
+          const preset = matchedPreset(e.permissions);
           const open = detailOpen[e.id] ?? waiting > 0;
           return (
           <div key={e.id} className="rounded-xl border border-black/5 dark:border-white/10 p-3">
@@ -695,20 +756,66 @@ export default function ExtensionsSection() {
                     </span>
                   )}
                 </div>
-                {e.permissions.length > 0 && (
-                  <button
-                    className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary shrink-0"
-                    onClick={() => setDetailOpen((m) => ({ ...m, [e.id]: !open }))}
-                  >
-                    {open ? t('extensions.permFold') : t('extensions.permCustomize')}
-                  </button>
-                )}
               </div>
               {e.permissions.length === 0 && (
                 <div className="text-[11px] text-text-secondary">{t('extensions.noPermissions')}</div>
               )}
-              {open && e.permissions.length > 0 && (
-                <div className="text-[10px] text-text-secondary mb-1">{t('extensions.permLegend')}</div>
+              {/* Radius first, switches second. Four rungs you can pick in one
+                  click, then "自定义" with the same caret the account switcher
+                  uses — the switches open inside this card, not in a dialog. */}
+              {e.permissions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 mb-1">
+                  {PRESET_LEVELS.map((level) => {
+                    const lk = `l${level}`;
+                    const on = preset === level;
+                    return (
+                      <button
+                        key={lk}
+                        type="button"
+                        data-selected={on}
+                        title={`${t(`extensions.layer.${lk}`)} — ${t(
+                          `extensions.layerHint.${lk}`,
+                          { defaultValue: '' },
+                        )}`}
+                        aria-pressed={on}
+                        className={`btn-chip text-[10px] px-2 py-0.5 ${
+                          on ? 'text-primary' : 'text-text-secondary'
+                        }`}
+                        disabled={busy === e.id}
+                        onClick={() => void applyPreset(e, level)}
+                      >
+                        L{level}
+                      </button>
+                    );
+                  })}
+                  <span className="mx-1 h-3 w-px bg-black/10 dark:bg-white/15" />
+                  <button
+                    type="button"
+                    data-selected={preset === null}
+                    aria-expanded={open}
+                    className={`btn-chip text-[10px] px-2 py-0.5 inline-flex items-center gap-1 ${
+                      preset === null ? 'text-primary' : 'text-text-secondary'
+                    }`}
+                    onClick={() => setDetailOpen((m) => ({ ...m, [e.id]: !open }))}
+                  >
+                    {t('extensions.presetCustom')}
+                    <ChevronDown
+                      size={12}
+                      className={`shrink-0 transition-transform duration-200 ${
+                        open ? 'rotate-180 text-primary' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+              )}
+              {e.permissions.length > 0 && (
+                <div className="text-[10px] text-text-secondary mb-1">
+                  {preset !== null
+                    ? t(`extensions.layerHint.l${preset}`, { defaultValue: '' })
+                    : open
+                      ? t('extensions.permLegend')
+                      : t('extensions.presetCustomHint')}
+                </div>
               )}
               <div className="space-y-2">
                 {groups.map(([layer, rows]) => {
