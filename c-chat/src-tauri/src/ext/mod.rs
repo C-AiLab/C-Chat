@@ -104,6 +104,13 @@ pub struct PermissionInfo {
     /// What a fresh grant of this permission starts as — the host's policy,
     /// shown so "why is this already allowed?" has an on-screen answer.
     pub default_state: String,
+    /// `true` when an `ask` here means "ask before every call".
+    ///
+    /// Behaviour doors act on something outside the package, so the question
+    /// has a moment to happen at. Host-chrome doors do not: a panel either
+    /// exists or it does not, so those rows are green or red and the card must
+    /// not offer a third colour there.
+    pub each_time: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -413,6 +420,18 @@ fn persist_manifest(
             ],
         )
         .map_err(|e| e.to_string())?;
+        // A host-chrome door has no act to interrupt, so an `ask` left over
+        // from the older policy is a question the card can no longer show an
+        // answer for: these rows are green or red. Old ambers land on red —
+        // the door stays shut until the user opens it on purpose.
+        if !asks_every_time(perm) {
+            db.execute(
+                "UPDATE plugin_grants SET state = 'deny'
+                 WHERE plugin_id = ?1 AND permission = ?2 AND state = 'ask'",
+                rusqlite::params![manifest.id, perm],
+            )
+            .map_err(|e| e.to_string())?;
+        }
     }
     let existing: Vec<String> = db
         .query_all(
@@ -464,6 +483,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                 state,
                 layer: layer_of(&name).map(|l| l.as_str().to_string()),
                 default_state: layered_default(&name).as_str().to_string(),
+                each_time: asks_every_time(&name),
                 name,
             }
         })
@@ -1512,6 +1532,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn chrome_doors_land_on_red_and_report_no_ask_option() {
+        // `ui:theme` has no act to interrupt, so the card must never offer
+        // amber there. A database that still carries `ask` from the older
+        // policy is rewritten to `deny` on scan rather than shown as a third
+        // colour the row cannot honour.
+        let fx = fixture("chrome");
+        install(&fx, "cc.notes", &notes_manifest(r#""storage","ui:theme""#));
+        fx.db
+            .execute(
+                "UPDATE plugin_grants SET state='ask' WHERE plugin_id='cc.notes' AND permission='ui:theme'",
+                &[],
+            )
+            .unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        let theme = list[0]
+            .permissions
+            .iter()
+            .find(|p| p.name == "ui:theme")
+            .expect("ui:theme is declared");
+        assert_eq!(theme.state, "deny");
+        assert!(!theme.each_time, "a chrome door never asks per call");
+        let storage = list[0]
+            .permissions
+            .iter()
+            .find(|p| p.name == "storage")
+            .expect("storage is declared");
+        assert!(storage.each_time, "a behaviour door can ask every time");
     }
 
     #[test]

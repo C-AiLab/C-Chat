@@ -330,6 +330,12 @@ pub struct CatalogRow {
     pub name: &'static str,
     pub layer: &'static str,
     pub risk: &'static str,
+    /// Whether this door can be held at "ask before every call".
+    ///
+    /// Behaviour doors can; host-chrome doors cannot, and the card needs to
+    /// know which is which so it only offers green/red where red and green are
+    /// the only two answers that mean anything (`asks_every_time`).
+    pub each_time: bool,
 }
 
 /// Does an `ask` on this door mean "ask before every call"?
@@ -376,6 +382,7 @@ pub fn catalog() -> Vec<CatalogRow> {
                 name,
                 layer: layer.as_str(),
                 risk: risk_of(name).as_str(),
+                each_time: asks_every_time(name),
             });
         }
     }

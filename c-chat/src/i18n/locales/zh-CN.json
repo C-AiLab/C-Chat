@@ -202,7 +202,7 @@
     "presetCustomHint": "自己逐项定：点后面的箭头，把每一项开关摊在这一张卡片里。",
     "presetDone": "已按 L{{level}} 铺好，改了 {{n}} 项",
     "presetSame": "已经是 L{{level}} 了",
-    "permLegend": "绿=允许，黄=每次做之前问你，红=已拒绝",
+    "permLegend": "绿=允许，黄=每次做之前问你，红=已拒绝；界面门（面板/配色/命令）只有红绿",
     "permUndeclared": "本包没请求",
     "permUndeclaredHint": "宿主有这道门，但这个包没有声明它，所以这里没有开关可拨。",
     "permCatalogNote": "本包请求 {{mine}} 项；宿主权限梯子共 {{host}} 项，包没请求的只列出、不给开关。",
@@ -317,7 +317,8 @@
     "command_needs-grant": "· 没答应登记命令",
     "theme_needs-grant": "· 没答应换配色",
     "presetNoDoor": "这个包在 L{{level}} 没有任何请求，拨到这一层不会改变什么。宿主这一层有 {{host}} 道门，展开「自定义」能看到。",
-    "permAskHint": "设成“每次问”：它每次要动这一步都会先问你，允许一次只对那一次生效。"
+    "permAskHint": "设成“每次问”：它每次要动这一步都会先问你，允许一次只对那一次生效。",
+    "permBinaryHint": "（界面门只有允许/拒绝）",
   },
   "files": {
     "badgeCancelled": "[已取消]",

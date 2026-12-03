@@ -26,6 +26,13 @@ const STATE_STYLE: Record<string, string> = {
 const STATES: Array<'allow' | 'ask' | 'deny'> = ['allow', 'ask', 'deny'];
 
 /**
+ * Host-chrome doors (panel, theme, commands, sidebar) have no act to interrupt:
+ * a panel either exists or it does not. So they are green or red and nothing
+ * else — an amber there would be a question with no moment to ask it in.
+ */
+const BINARY_STATES: Array<'allow' | 'deny'> = ['allow', 'deny'];
+
+/**
  * The one place decisions are coloured: green = on, amber = waiting for the
  * user, red = off. These are fills over `.btn-chip`, so the frosted material
  * still shows through — colour is added, the glass is not replaced.
@@ -923,7 +930,7 @@ export default function ExtensionsSection() {
                               </div>
                               {tuning && (
                                 <div className="flex gap-1 mt-1.5">
-                                  {STATES.map((s) => (
+                                  {(p.each_time ? STATES : BINARY_STATES).map((s) => (
                                     <button
                                       key={s}
                                       data-selected={p.state === s}
@@ -952,6 +959,11 @@ export default function ExtensionsSection() {
                                 {t(`extensions.permDesc.${permKey(p.name)}`, {
                                   defaultValue: t(`extensions.permDescGeneric`, { name: p.name }),
                                 })}
+                                {!p.each_time && (
+                                  <span className="ml-1 opacity-70">
+                                    {t('extensions.permBinaryHint')}
+                                  </span>
+                                )}
                               </div>
                             </div>
                           );

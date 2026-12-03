@@ -202,7 +202,7 @@
     "presetCustomHint": "Decide each one yourself — click the caret to open every switch here.",
     "presetDone": "Picked L{{level}} — {{n}} changed",
     "presetSame": "Already at L{{level}}",
-    "permLegend": "green = on, amber = asks you each time, red = off",
+    "permLegend": "green = on, amber = asks you each time, red = off; chrome doors are green/red only",
     "permUndeclared": "not requested",
     "permUndeclaredHint": "The host has this door; this package never asked for it, so there is nothing to switch here.",
     "permCatalogNote": "This package asks for {{mine}}; the host ladder has {{host}}. Doors it never asked for are listed, not switched.",
@@ -317,7 +317,8 @@
     "command_needs-grant": "· commands not allowed",
     "theme_needs-grant": "· repaint not allowed",
     "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them.",
-    "permAskHint": "“Asks first”: every time it reaches for this door it asks you, and “allow once” covers that one call."
+    "permAskHint": "“Asks first”: every time it reaches for this door it asks you, and “allow once” covers that one call.",
+    "permBinaryHint": "(chrome doors are green or red only)",
   },
   "files": {
     "badgeCancelled": "[Cancelled]",

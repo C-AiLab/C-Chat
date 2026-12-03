@@ -355,6 +355,12 @@ export interface ExtensionPermissionInfo {
   layer: 'l1' | 'l2' | 'l3' | 'l4' | null;
   /** What a fresh install of this permission starts as — host policy. */
   default_state: 'allow' | 'ask' | 'deny';
+  /**
+   * `true` when `ask` here means "ask before every call". Host-chrome doors
+   * (panel, theme, commands) have no act to interrupt, so they are green/red
+   * only and get no amber choice in the card.
+   */
+  each_time: boolean;
 }
 
 export interface ExtensionCommandInfo {
@@ -442,6 +448,8 @@ export interface ExtensionCatalogRow {
   layer: string;
   /** `low` | `medium` | `high` | `critical`. */
   risk: string;
+  /** Same meaning as on a declared row: `false` = green/red only. */
+  each_time: boolean;
 }
 
 /** One line of the command registry (card 15). */
