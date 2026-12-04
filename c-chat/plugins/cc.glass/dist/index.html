@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>液态玻璃</title>
+    <style>
+      /* ---------------------------------------------------------------------
+         液态玻璃 · 材质试验台
+         Two layers, never mixed:
+           1. .solid — opaque, flat, text contrast independent of the wallpaper.
+           2. .g     — the floating layer. Glass only ever sits on the aurora,
+                       never on another pane, never as a big card.
+         The glass is painted over OUR OWN backdrop, because that is the only
+         backdrop a view can sample: an opaque-origin frame cannot refract the
+         host window behind it.
+         --------------------------------------------------------------------- */
+      @property --blur { syntax: '<length>'; inherits: true; initial-value: 22px; }
+      @property --sat { syntax: '<percentage>'; inherits: true; initial-value: 180%; }
+      @property --tint { syntax: '<number>'; inherits: true; initial-value: 0.1; }
+
+      :root {
+        --ink: 15 23 42;
+        --ink-soft: 71 85 105;
+        --sheet-spring: cubic-bezier(0.2, 1.5, 0.4, 1);
+        color-scheme: light dark;
+      }
+
+      * { box-sizing: border-box; }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow-x: hidden;
+        background: #0b1020;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Microsoft YaHei', sans-serif;
+        color: rgb(var(--ink));
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* ---------------------------------------------------------------- stage */
+      .stage {
+        position: relative;
+        min-height: 100%;
+        width: 100%;
+        overflow: hidden;
+        isolation: isolate;
+        --blur: 22px;
+        --sat: 180%;
+        --tint: 0.1;
+        --tint-rgb: 111 141 255;
+        background: #0e1428;
+        padding: 18px 16px 158px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        max-width: 620px;
+        margin: 0 auto;
+      }
+
+      /* The backdrop the glass actually refracts: four slow blobs, no images,
+         no animation of filters — only transforms, so it stays on the GPU. */
+      .aurora {
+        position: fixed;
+        inset: -20%;
+        z-index: -2;
+        filter: blur(46px) saturate(140%);
+        background:
+          radial-gradient(38% 42% at 18% 22%, #5a7bff 0%, transparent 62%),
+          radial-gradient(34% 38% at 82% 14%, #a17bff 0%, transparent 60%),
+          radial-gradient(42% 46% at 76% 82%, #2fd2c4 0%, transparent 62%),
+          radial-gradient(36% 40% at 22% 88%, #ff8fb1 0%, transparent 60%),
+          radial-gradient(46% 34% at 52% 96%, #6d7dff 0%, transparent 66%);
+        animation: drift 26s ease-in-out infinite alternate;
+      }
+      @keyframes drift {
+        0% { transform: translate3d(-2%, -1%, 0) scale(1.02); }
+        50% { transform: translate3d(2%, 2%, 0) scale(1.06); }
+        100% { transform: translate3d(-1%, 3%, 0) scale(1.03); }
+      }
+
+      /* Film grain: what keeps the glass from looking like plastic. */
+      .grain {
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        opacity: 0.14;
+        mix-blend-mode: overlay;
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/></filter><rect width='140' height='140' filter='url(%23n)' opacity='0.55'/></svg>");
+      }
+
+      /* ------------------------------------------------------------- glass */
+      .g {
+        position: relative;
+        border-radius: var(--r, 20px);
+        background:
+          linear-gradient(
+            112deg,
+            transparent 26%,
+            rgb(255 255 255 / 0.13) 40%,
+            rgb(255 255 255 / 0.02) 52%,
+            transparent 62%
+          ),
+          linear-gradient(
+            158deg,
+            rgb(255 255 255 / calc(0.30 + var(--tint) * 0.3)),
+            rgb(255 255 255 / 0.08) 58%,
+            rgb(var(--tint-rgb) / calc(0.10 + var(--tint) * 0.55))
+          );
+        border: 1px solid rgb(255 255 255 / 0.36);
+        border-top-color: rgb(255 255 255 / 0.62);
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 0.82),
+          inset 0 -1px 0 rgb(255 255 255 / 0.16),
+          inset 0 -12px 20px -18px rgb(255 255 255 / 0.55),
+          0 0 0 1px rgb(150 185 255 / 0.14),
+          0 1px 1px rgb(255 255 255 / 0.18),
+          0 18px 38px -12px rgb(6 10 24 / 0.45);
+        -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+        backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+        transition:
+          transform 0.42s var(--sheet-spring),
+          box-shadow 0.3s ease,
+          --blur 0.4s ease,
+          --sat 0.4s ease;
+        will-change: transform;
+      }
+
+      /* The bevel: a one-pixel inner ring that reads as thickness. */
+      .g::before {
+        content: '';
+        position: absolute;
+        inset: 1px;
+        border-radius: inherit;
+        pointer-events: none;
+        box-shadow:
+          inset 0 0 0 1px rgb(255 255 255 / 0.24),
+          inset 0 14px 22px -16px rgb(255 255 255 / 0.62),
+          inset 0 -14px 22px -18px rgb(255 255 255 / 0.22);
+        mix-blend-mode: screen;
+      }
+
+      /* Specular: follows the pointer, screen-blended, never eats clicks. */
+      .g::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.24s ease;
+        mix-blend-mode: screen;
+        background: radial-gradient(
+          150px circle at var(--mx, 50%) var(--my, 0%),
+          rgb(255 255 255 / 0.55),
+          rgb(255 255 255 / 0.12) 42%,
+          transparent 72%
+        );
+      }
+      .g:hover::after,
+      .g[data-live='1']::after { opacity: 1; }
+
+      /* Press: a spring, not a linear scale. */
+      .g[data-press='1'] {
+        transform: scale(0.968);
+        transition: transform 0.16s cubic-bezier(0.3, 0.7, 0.3, 1);
+      }
+      .g:not([data-press='1']) { transition: transform 0.42s var(--sheet-spring); }
+
+      @media (hover: hover) {
+        .g.lift:hover { transform: translateY(-2px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .aurora { animation: none; }
+        .g, .g::after { transition: none; }
+      }
+
+      /* ------------------------------------------------------------ solid */
+      .solid {
+        min-width: 0;
+        background: rgb(248 250 252 / 0.98);
+        border: 1px solid rgb(15 23 42 / 0.08);
+        border-radius: 22px;
+        padding: 16px 16px 14px;
+        box-shadow: 0 2px 6px rgb(8 12 24 / 0.08);
+      }
+      .solid h2 {
+        margin: 0 0 6px;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+      .solid p {
+        margin: 0 0 14px;
+        font-size: 12px;
+        line-height: 1.7;
+        color: rgb(var(--ink-soft));
+      }
+
+      /* --------------------------------------------------------------- top */
+      .top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px;
+        --r: 18px;
+      }
+      .top .title {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        color: rgb(255 255 255 / 0.96);
+        text-shadow: 0 1px 2px rgb(10 16 36 / 0.35);
+      }
+      .presets { display: flex; flex-wrap: wrap; gap: 5px; }
+      .chip {
+        appearance: none;
+        border: 1px solid rgb(255 255 255 / 0.34);
+        background: rgb(255 255 255 / 0.14);
+        color: rgb(255 255 255 / 0.94);
+        font: inherit;
+        font-size: 10.5px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background 0.2s ease, transform 0.3s var(--sheet-spring);
+      }
+      .chip:hover { background: rgb(255 255 255 / 0.24); }
+      .chip[data-on='1'] {
+        background: rgb(255 255 255 / 0.92);
+        color: rgb(15 23 42 / 0.92);
+        border-color: rgb(255 255 255 / 0.9);
+        box-shadow: 0 6px 16px -6px rgb(8 12 24 / 0.45);
+      }
+
+      /* ------------------------------------------------------------- sliders */
+      .knobs { display: grid; gap: 12px; }
+      .knob { display: grid; grid-template-columns: 62px 1fr 44px; gap: 10px; align-items: center; }
+      .knob label { font-size: 11px; color: rgb(var(--ink-soft)); }
+      .knob output {
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        color: rgb(var(--ink));
+      }
+      input[type='range'] {
+        appearance: none;
+        width: 100%;
+        height: 22px;
+        background: transparent;
+        cursor: grab;
+      }
+      input[type='range']::-webkit-slider-runnable-track {
+        height: 6px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, rgb(var(--tint-rgb) / 0.85), rgb(148 163 184 / 0.35));
+      }
+      input[type='range']::-webkit-slider-thumb {
+        appearance: none;
+        width: 18px;
+        height: 18px;
+        margin-top: -6px;
+        border-radius: 50%;
+        background: #fff;
+        border: 1px solid rgb(15 23 42 / 0.12);
+        box-shadow: 0 2px 6px rgb(8 12 24 / 0.22);
+        transition: transform 0.24s var(--sheet-spring);
+      }
+      input[type='range']:active::-webkit-slider-thumb { transform: scale(1.14); }
+
+      /* --------------------------------------------------------------- dock */
+      /* Fixed to the view, like a real dock: the solid cards scroll under it
+         and it never leaves the bottom edge, whatever the panel height is. */
+      .dock-wrap {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 26px 0 14px;
+        display: flex;
+        justify-content: center;
+        pointer-events: none;
+        z-index: 15;
+      }
+      /* The dock carries its own patch of colour to sit on. Glass may only
+         float on a painted backdrop — never on another pane, and never on the
+         solid cards scrolling past behind it. */
+      .dock-wrap::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background:
+          radial-gradient(110% 130% at 50% 112%, #3a4aa6 0%, #212b62 40%, rgb(14 20 40 / 0) 72%),
+          linear-gradient(
+            to top,
+            #0e1428 0%,
+            rgb(14 20 40 / 0.94) 38%,
+            rgb(14 20 40 / 0.62) 68%,
+            rgb(14 20 40 / 0) 100%
+          );
+      }
+      .dock-wrap > .dock { pointer-events: auto; }
+      .dock {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px;
+        --r: 22px;
+        touch-action: none;
+        cursor: grab;
+      }
+      .dock:active { cursor: grabbing; }
+      .dock .disc {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 1px solid rgb(255 255 255 / 0.36);
+        background: rgb(255 255 255 / 0.16);
+        color: #fff;
+        font-size: 15px;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition: transform 0.4s var(--sheet-spring), background 0.2s ease;
+      }
+      .dock .disc:hover { background: rgb(255 255 255 / 0.3); transform: translateY(-3px); }
+      .dock .sep { width: 1px; height: 24px; background: rgb(255 255 255 / 0.24); margin: 0 4px; }
+
+      /* the liquid droplet: superellipse-ish blob, deforms on press */
+      .orb {
+        width: 78px;
+        height: 78px;
+        border: none;
+        border-radius: 32% 68% 63% 37% / 44% 39% 61% 56%;
+        background:
+          radial-gradient(120% 120% at 32% 24%, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.16) 46%, rgb(111 141 255 / 0.32));
+        -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+        backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+        box-shadow:
+          inset 0 2px 6px rgb(255 255 255 / 0.9),
+          inset 0 -8px 14px rgb(111 141 255 / 0.35),
+          0 16px 30px -10px rgb(22 30 70 / 0.55);
+        cursor: pointer;
+        color: rgb(31 41 78 / 0.86);
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        transition: transform 0.5s var(--sheet-spring), filter 0.3s ease;
+        will-change: transform;
+      }
+      .orb:hover { filter: brightness(1.06); transform: translateY(-2px); }
+      .orb[data-press='1'] { transform: scale(0.9, 1.06); }
+
+      /* A scrim, not a pane: opaque paint that dims whatever is behind the
+         sheet so the glass above it has something dark and even to refract.
+         Without it the sheet would sit on a white card and read as mush. */
+      .veil {
+        position: fixed;
+        inset: 0;
+        z-index: 19;
+        background: rgb(6 9 22 / 0.58);
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.35s ease;
+      }
+      .veil[data-open='1'] { opacity: 1; pointer-events: auto; }
+
+      /* -------------------------------------------------------------- sheet */
+      .sheet {
+        position: fixed;
+        left: 50%;
+        bottom: 14px;
+        width: min(560px, calc(100% - 28px));
+        transform: translate(-50%, 130%) scale(0.96);
+        --blur: 6px;
+        --r: 26px;
+        padding: 18px 18px 16px;
+        z-index: 20;
+        pointer-events: none;
+        background: linear-gradient(
+          158deg,
+          rgb(255 255 255 / 0.22),
+          rgb(255 255 255 / 0.06) 52%,
+          rgb(var(--tint-rgb) / 0.34)
+        );
+      }
+      .sheet[data-open='1'] {
+        transform: translate(-50%, 0) scale(1);
+        --blur: 26px;
+        pointer-events: auto;
+      }
+      .sheet h3 {
+        margin: 0 0 8px;
+        font-size: 13px;
+        color: rgb(255 255 255 / 0.98);
+        text-shadow: 0 1px 2px rgb(8 12 28 / 0.4);
+      }
+      .sheet p {
+        margin: 0 0 14px;
+        font-size: 11.5px;
+        line-height: 1.75;
+        color: rgb(255 255 255 / 0.86);
+        text-shadow: 0 1px 2px rgb(8 12 28 / 0.32);
+      }
+      .sheet .row { display: flex; gap: 8px; }
+      .sheet .ghost {
+        background: rgb(255 255 255 / 0.14);
+        border-color: rgb(255 255 255 / 0.4);
+        color: rgb(255 255 255 / 0.95);
+      }
+      .sheet .ghost:hover { background: rgb(255 255 255 / 0.24); }
+
+      /* -------------------------------------------------------------- toast */
+      .toast {
+        position: fixed;
+        left: 50%;
+        top: 16px;
+        transform: translate(-50%, -160%);
+        padding: 9px 15px;
+        font-size: 12px;
+        color: rgb(255 255 255 / 0.96);
+        --r: 999px;
+        z-index: 30;
+        pointer-events: none;
+      }
+      .toast[data-show='1'] { transform: translate(-50%, 0); }
+      .toast .beat { transition: transform 0.5s var(--sheet-spring); }
+
+      /* --------------------------------------------------------------- misc */
+      .note {
+        font-size: 10.5px;
+        line-height: 1.7;
+        color: rgb(var(--ink-soft));
+      }
+      .note b { color: rgb(var(--ink)); font-weight: 600; }
+      .ghost {
+        appearance: none;
+        font: inherit;
+        font-size: 11px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        border: 1px solid rgb(15 23 42 / 0.12);
+        background: rgb(255 255 255 / 0.7);
+        color: rgb(var(--ink));
+        cursor: pointer;
+      }
+      .ghost:hover { background: #fff; }
+    </style>
+  </head>
+  <body>
+    <div class="stage" id="stage">
+      <div class="aurora"></div>
+      <div class="grain"></div>
+
+      <header class="g top lift">
+        <span class="title">液态玻璃</span>
+        <div class="presets" id="presets">
+          <button class="chip" data-preset="mist">薄雾</button>
+          <button class="chip" data-preset="drop" data-on="1">水滴</button>
+          <button class="chip" data-preset="amber">琥珀</button>
+        </div>
+      </header>
+
+      <section class="solid">
+        <h2>大卡片是实色，玻璃只长在浮物上</h2>
+        <p>
+          这段话的对比度不随背景漂移：它坐在纯色面上。玻璃只用于 dock、胶囊、抽屉、提示这些浮起来的、
+          短命的东西——它们下面永远有东西可以折射，而且永远不会叠在另一块玻璃上。
+        </p>
+        <div class="knobs">
+          <div class="knob">
+            <label for="k-blur">模糊</label>
+            <input id="k-blur" type="range" min="0" max="32" step="1" value="22" />
+            <output id="o-blur">22 px</output>
+          </div>
+          <div class="knob">
+            <label for="k-sat">饱和</label>
+            <input id="k-sat" type="range" min="100" max="240" step="5" value="180" />
+            <output id="o-sat">180%</output>
+          </div>
+          <div class="knob">
+            <label for="k-tint">染色</label>
+            <input id="k-tint" type="range" min="0" max="100" step="1" value="10" />
+            <output id="o-tint">10%</output>
+          </div>
+        </div>
+      </section>
+
+      <section class="solid">
+        <h2>这块材质能做什么</h2>
+        <p class="note">
+          鼠标划过任何一块玻璃，高光跟着走；按下去是弹簧回缩，不是线性缩放；抽屉升起时模糊从 6px
+          长到 26px，看起来像化开。<b>3 条滑块改的是同一组变量</b>，所以调出来的厚度会同时作用在
+          dock、胶囊和抽屉上——不是每个组件各调一遍。
+        </p>
+        <div class="row" style="display: flex; gap: 8px; margin-top: 12px">
+          <button class="ghost" id="btn-sheet">升起抽屉</button>
+          <button class="ghost" id="btn-toast">弹一条提示</button>
+        </div>
+      </section>
+
+      <div class="dock-wrap">
+        <div class="g dock" id="dock">
+          <button class="disc" data-i="1" title="新建">＋</button>
+          <button class="disc" data-i="2" title="搜索">⌕</button>
+          <button class="disc" data-i="3" title="分享">↗</button>
+          <span class="sep"></span>
+          <button class="orb" id="orb">按住</button>
+        </div>
+      </div>
+
+      <div class="g toast" id="toast"><span class="beat">已复制材质参数</span></div>
+
+      <div class="veil" id="veil" data-open="0"></div>
+
+      <div class="g sheet" id="sheet" data-open="0">
+        <h3>抽屉也是一块玻璃</h3>
+        <p>
+          它只盖在自己画出来的背景上。真实窗口里，视图跑在一个不透明来源的 sandbox
+          iframe 里，拿不到宿主身后的像素——所以「折射聊天记录」这件事，在插件里做不到，能折射的只有属于你自己的这层背景。
+        </p>
+        <div class="row">
+          <button class="ghost" id="sheet-close">收起</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        const stage = document.getElementById('stage');
+        const dock = document.getElementById('dock');
+        const orb = document.getElementById('orb');
+        const sheet = document.getElementById('sheet');
+        const toast = document.getElementById('toast');
+        let toastTimer = 0;
+
+        /* --- one delegated listener for every glass surface --------------
+           Per-element listeners would mean one closure per bubble; this is one
+           listener for the whole view, and it only writes two custom
+           properties on the element under the cursor. */
+        let frame = 0;
+        let pending = null;
+        stage.addEventListener(
+          'pointermove',
+          (ev) => {
+            const host = ev.target.closest && ev.target.closest('.g');
+            if (!host) return;
+            pending = { host, x: ev.clientX, y: ev.clientY };
+            if (frame) return;
+            frame = requestAnimationFrame(() => {
+              frame = 0;
+              if (!pending) return;
+              const r = pending.host.getBoundingClientRect();
+              pending.host.style.setProperty('--mx', ((pending.x - r.left) / r.width) * 100 + '%');
+              pending.host.style.setProperty('--my', ((pending.y - r.top) / r.height) * 100 + '%');
+              pending = null;
+            });
+          },
+          { passive: true }
+        );
+
+        /* --- press: hold the state for the whole gesture ---------------- */
+        const pressable = document.querySelectorAll('.g, .orb, .disc');
+        pressable.forEach((el) => {
+          el.addEventListener('pointerdown', () => el.setAttribute('data-press', '1'));
+          ['pointerup', 'pointercancel', 'pointerleave'].forEach((name) =>
+            el.addEventListener(name, () => el.removeAttribute('data-press'))
+          );
+        });
+
+        /* --- three knobs, one material ---------------------------------- */
+        const blur = document.getElementById('k-blur');
+        const sat = document.getElementById('k-sat');
+        const tint = document.getElementById('k-tint');
+        const outBlur = document.getElementById('o-blur');
+        const outSat = document.getElementById('o-sat');
+        const outTint = document.getElementById('o-tint');
+
+        function apply() {
+          stage.style.setProperty('--blur', blur.value + 'px');
+          stage.style.setProperty('--sat', sat.value + '%');
+          stage.style.setProperty('--tint', String(Number(tint.value) / 100));
+          outBlur.textContent = blur.value + ' px';
+          outSat.textContent = sat.value + '%';
+          outTint.textContent = tint.value + '%';
+          // A preset is just a set of numbers; touching a slider means "mine".
+          document.querySelectorAll('[data-preset]').forEach((b) => b.removeAttribute('data-on'));
+          setPresetButtons();
+        }
+        [blur, sat, tint].forEach((k) => k.addEventListener('input', apply));
+
+        const PRESETS = {
+          mist: { blur: 14, sat: 135, tint: 6, rgb: '148 197 255' },
+          drop: { blur: 22, sat: 180, tint: 10, rgb: '111 141 255' },
+          amber: { blur: 26, sat: 120, tint: 24, rgb: '255 186 112' },
+        };
+        function setPresetButtons() {
+          const current = { blur: +blur.value, sat: +sat.value, tint: +tint.value };
+          Object.entries(PRESETS).forEach(([id, p]) => {
+            const btn = document.querySelector(`[data-preset="${id}"]`);
+            const match = p.blur === current.blur && p.sat === current.sat && p.tint === current.tint;
+            if (match) btn.setAttribute('data-on', '1');
+            else btn.removeAttribute('data-on');
+          });
+        }
+        document.getElementById('presets').addEventListener('click', (ev) => {
+          const btn = ev.target.closest('[data-preset]');
+          if (!btn) return;
+          const p = PRESETS[btn.dataset.preset];
+          blur.value = p.blur;
+          sat.value = p.sat;
+          tint.value = p.tint;
+          stage.style.setProperty('--tint-rgb', p.rgb);
+          apply();
+          btn.setAttribute('data-on', '1');
+        });
+
+        /* --- sheet + toast ---------------------------------------------- */
+        const veil = document.getElementById('veil');
+        const openSheet = () => {
+          sheet.setAttribute('data-open', '1');
+          veil.setAttribute('data-open', '1');
+        };
+        const closeSheet = () => {
+          sheet.setAttribute('data-open', '0');
+          veil.setAttribute('data-open', '0');
+        };
+        veil.addEventListener('click', closeSheet);
+        document.getElementById('btn-sheet').addEventListener('click', openSheet);
+        document.getElementById('sheet-close').addEventListener('click', closeSheet);
+        sheet.addEventListener('click', (ev) => {
+          if (ev.target === sheet) closeSheet();
+        });
+
+        function showToast(text) {
+          toast.querySelector('.beat').textContent = text;
+          toast.setAttribute('data-show', '1');
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => toast.removeAttribute('data-show'), 1800);
+        }
+        document.getElementById('btn-toast').addEventListener('click', () => showToast('已复制材质参数'));
+
+        /* --- the droplet: a slow wobble while held ---------------------- */
+        orb.addEventListener('pointerdown', () => orb.setAttribute('data-press', '1'));
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) =>
+          orb.addEventListener(n, () => orb.removeAttribute('data-press'))
+        );
+        orb.addEventListener('click', () => showToast('液滴按下去会扁一点'));
+
+        /* --- dock: drag sideways with a spring snap --------------------- */
+        let dragX = 0;
+        let startX = 0;
+        let dragging = false;
+        dock.addEventListener('pointerdown', (ev) => {
+          if (ev.target.closest('button')) return;
+          dragging = true;
+          startX = ev.clientX - dragX;
+          dock.style.cursor = 'grabbing';
+        });
+        window.addEventListener('pointermove', (ev) => {
+          if (!dragging) return;
+          dragX = Math.max(-28, Math.min(28, ev.clientX - startX));
+          dock.style.transform = `translateX(${dragX}px) rotate(${dragX * 0.02}deg)`;
+        });
+        window.addEventListener('pointerup', () => {
+          if (!dragging) return;
+          dragging = false;
+          dock.style.cursor = 'grab';
+          // spring back: the same curve as every press in this view
+          dock.style.transition = 'transform .55s cubic-bezier(.2,1.5,.4,1)';
+          dock.style.transform = '';
+          setTimeout(() => (dock.style.transition = ''), 600);
+        });
+      })();
+    </script>
+  </body>
+</html>
