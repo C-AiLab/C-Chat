@@ -1,0 +1,26 @@
+{
+  "manifest_version": 2,
+  "id": "cc.wallpaper",
+  "name": "会话壁纸",
+  "version": "0.1.0",
+  "description": "给每个会话单独一张壁纸：八张配方、三个旋钮，选完存在本会话名下，换个会话就是另一张。壁纸是生成出来的 SVG——预览和导出是同一段字符串，不是两套画法。它不画气泡，只画气泡后面那一层。",
+  "author": "C-Chat",
+  "license": "MIT",
+  "host": {
+    "min_version": "0.9.0"
+  },
+  "permissions": [
+    "storage",
+    "ui:canvas",
+    "files:write:picked"
+  ],
+  "views": [
+    {
+      "id": "wall",
+      "title": "壁纸",
+      "container": "canvas",
+      "entry": "dist/index.html",
+      "description": "这个会话的壁纸：上面是同一段 SVG 铺出来的模拟聊天，下面是配方和明暗、饱和、颗粒三个旋钮。设一次只作用于当前会话。"
+    }
+  ]
+}
