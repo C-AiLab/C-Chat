@@ -403,7 +403,7 @@
         display: grid;
         place-items: center;
         cursor: pointer;
-        transition: transform 0.4s var(--sheet-spring), background 0.2s ease;
+        transition: transform 0.18s cubic-bezier(0.2, 1, 0.4, 1), background 0.2s ease;
       }
       .dock .disc:hover { background: rgb(255 255 255 / 0.3); transform: translateY(-3px); }
       .dock .sep { width: 1px; height: 24px; background: rgb(255 255 255 / 0.24); margin: 0 4px; }
@@ -575,10 +575,10 @@
         <h2>这块材质能做什么</h2>
         <p class="note">
           看 dock 的左边缘：背后的网格线在那里被<b>折弯</b>了，中间却是直的。这不是模糊，是折射——
-          按圆角算的位移贴图，边缘弯、中间平。圆的地方还会<b>分色</b>：红绿蓝被折的程度不同，
-          边缘有一道很淡的彩边，和真玻璃一样。按住任何一块玻璃，指下的位置会<b>变厚、放大</b>，
-          松开回弹；拖着 dock 走，整块会变得更厚。环光按底下明暗自动收放，
-          系统开了「降低透明度」就换回实色。
+          按圆角算的位移贴图，边缘弯、中间平，最外一圈再<b>折一次</b>，所以边上有一道厚玻璃才有的亮线。
+          按住任何一块玻璃，指下的位置会<b>变厚、放大</b>，松开回弹；拖着 dock 走整块变厚；
+          鼠标扫过 dock，图标会凑近一点；抽屉能往下拖，过了阈值收走，没到就弹回来。
+          环光按底下明暗自动收放，系统开了「降低透明度」就换回实色。
         </p>
         <div class="row" style="display: flex; gap: 8px; margin-top: 12px">
           <button class="ghost" id="btn-sheet">升起抽屉</button>
@@ -688,12 +688,18 @@
               }
               const t = Math.min(Math.max(inside / bl, 0), 1);
               const f = (1 - t) * (1 - t); // 1 at the rim, 0 once flat
+              // A real lens does not stretch evenly: right at the rim the
+              // image folds over itself and doubles in a narrow band, the
+              // caustic you see at the edge of a water droplet. Push the
+              // outermost few pixels past the clamp so they saturate.
+              const fold = 0.55 * Math.exp(-Math.pow((t - 0.06) / 0.085, 2));
+              const amp = f + fold;
               // gradient of "inside" points inward; the lens bends outward
               const gx = -sdf(x + 1.5, y + 0.5, mw, mh, rr) + sdf(x - 0.5, y + 0.5, mw, mh, rr);
               const gy = -sdf(x + 0.5, y + 1.5, mw, mh, rr) + sdf(x + 0.5, y - 0.5, mw, mh, rr);
               const len = Math.hypot(gx, gy) || 1;
-              let dx = -(gx / len) * f * 132;
-              let dy = -(gy / len) * f * 132;
+              let dx = -(gx / len) * amp * 150;
+              let dy = -(gy / len) * amp * 150;
               if (dent) {
                 // A finger does not only press: the pane thickens under it and
                 // what sits under the fingertip magnifies. Sample outward from
@@ -985,6 +991,43 @@
           if (ev.target === sheet) closeSheet();
         });
 
+        /* --- sheet: drag it down, resist past the rest point, then either
+           spring back or dismiss. Translate only — a scale would shear the
+           lens coordinate space while the sheet is in motion. */
+        let sheetY = 0;
+        let sheetFrom = 0;
+        let sheetDrag = false;
+        sheet.addEventListener('pointerdown', (ev) => {
+          if (sheet.getAttribute('data-open') !== '1') return;
+          if (ev.target.closest('button')) return;
+          sheetDrag = true;
+          sheetFrom = ev.clientY - sheetY;
+          sheet.style.transition = 'none';
+        });
+        window.addEventListener(
+          'pointermove',
+          (ev) => {
+            if (!sheetDrag) return;
+            const dy = Math.max(0, ev.clientY - sheetFrom);
+            sheetY = dy > 40 ? 40 + (dy - 40) * 0.45 : dy;
+            sheet.style.transform = `translate(-50%, ${sheetY}px) scale(1)`;
+            veil.style.opacity = String(Math.max(0, 1 - sheetY / 260));
+          },
+          { passive: true }
+        );
+        const endSheetDrag = () => {
+          if (!sheetDrag) return;
+          sheetDrag = false;
+          const dismiss = sheetY > 96;
+          sheetY = 0;
+          sheet.style.transition = '';
+          sheet.style.transform = '';
+          veil.style.opacity = '';
+          if (dismiss) closeSheet();
+        };
+        window.addEventListener('pointerup', endSheetDrag);
+        window.addEventListener('pointercancel', endSheetDrag);
+
         function showToast(text) {
           toast.querySelector('.beat').textContent = text;
           toast.setAttribute('data-show', '1');
@@ -1045,6 +1088,33 @@
           dock.style.transform = '';
           setTimeout(() => (dock.style.transition = ''), 600);
         });
+
+        /* --- dock discs lean toward the pointer, like a real shelf ------
+           Only the discs move; the pane they sit on keeps its displacement
+           map, because rebuilding it per frame would be the expensive half. */
+        const discs = Array.from(dock.querySelectorAll('.disc'));
+        let magnetFrame = 0;
+        dock.addEventListener(
+          'pointermove',
+          (ev) => {
+            const x = ev.clientX;
+            if (magnetFrame) return;
+            magnetFrame = requestAnimationFrame(() => {
+              magnetFrame = 0;
+              // Use layout offsets, not getBoundingClientRect: the latter
+              // already includes the transform we are writing, and the reader
+              // would chase its own tail.
+              const left = dock.getBoundingClientRect().left;
+              discs.forEach((d) => {
+                const c = left + d.offsetLeft + d.offsetWidth / 2;
+                const k = Math.max(0, 1 - Math.abs(x - c) / 74);
+                d.style.transform = k > 0.02 ? `translateY(${(-8 * k).toFixed(2)}px) scale(${(1 + 0.15 * k).toFixed(3)})` : '';
+              });
+            });
+          },
+          { passive: true }
+        );
+        dock.addEventListener('pointerleave', () => discs.forEach((d) => (d.style.transform = '')));
       })();
     </script>
   </body>
