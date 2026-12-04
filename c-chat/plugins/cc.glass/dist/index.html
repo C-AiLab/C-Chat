@@ -15,7 +15,7 @@
          backdrop a view can sample: an opaque-origin frame cannot refract the
          host window behind it.
          --------------------------------------------------------------------- */
-      @property --blur { syntax: '<length>'; inherits: true; initial-value: 22px; }
+      @property --blur { syntax: '<length>'; inherits: true; initial-value: 8px; }
       @property --sat { syntax: '<percentage>'; inherits: true; initial-value: 180%; }
       @property --tint { syntax: '<number>'; inherits: true; initial-value: 0.1; }
 
@@ -47,8 +47,8 @@
         width: 100%;
         overflow: hidden;
         isolation: isolate;
-        --blur: 22px;
-        --sat: 180%;
+        --blur: 9px;
+        --sat: 175%;
         --tint: 0.1;
         --tint-rgb: 111 141 255;
         background: #0e1428;
@@ -106,21 +106,15 @@
           ),
           linear-gradient(
             158deg,
-            rgb(255 255 255 / calc(0.30 + var(--tint) * 0.3)),
-            rgb(255 255 255 / 0.08) 58%,
-            rgb(var(--tint-rgb) / calc(0.10 + var(--tint) * 0.55))
+            rgb(255 255 255 / calc(0.10 + var(--tint) * 0.18)),
+            rgb(255 255 255 / 0.04) 58%,
+            rgb(var(--halo, var(--tint-rgb)) / calc(0.10 + var(--tint) * 0.5))
           );
-        border: 1px solid rgb(255 255 255 / 0.36);
-        border-top-color: rgb(255 255 255 / 0.62);
+        border: 1px solid rgb(255 255 255 / 0.3);
         box-shadow:
-          inset 0 1px 0 rgb(255 255 255 / 0.82),
-          inset 0 -1px 0 rgb(255 255 255 / 0.16),
-          inset 0 -12px 20px -18px rgb(255 255 255 / 0.55),
-          0 0 0 1px rgb(150 185 255 / 0.14),
-          0 1px 1px rgb(255 255 255 / 0.18),
+          0 0 0 1px rgb(var(--halo, 150 185 255) / 0.18),
+          0 1px 1px rgb(255 255 255 / 0.16),
           0 18px 38px -12px rgb(6 10 24 / 0.45);
-        -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
-        backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
         transition:
           transform 0.42s var(--sheet-spring),
           box-shadow 0.3s ease,
@@ -129,21 +123,64 @@
         will-change: transform;
       }
 
-      /* The bevel: a one-pixel inner ring that reads as thickness. */
+      /* The lens. This is the difference between Liquid Glass and plain
+         glassmorphism: `blur()` looks each pixel up where it already is, so it
+         can only fog. Refraction means "the pixel you see here comes from
+         somewhere else", which needs a displacement map — an SVG filter fed to
+         backdrop-filter, which Chromium (and therefore the WebView this runs
+         in) can do, and Safari cannot.
+
+         The map is built per element from its own rounded-rect bevel: fully
+         displaced at the rim, flat in the middle, so straight lines bend as
+         they cross the edge and stay straight under the glass. */
+      .lens {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        background: rgb(var(--halo, 148 178 255) / 0.05);
+        -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+        backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+      }
+      .lens[data-refract='1'] {
+        -webkit-backdrop-filter: url(#lg-refract) blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+        backdrop-filter: url(#lg-refract) blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
+      }
+
+      /* Edge light: Apple lights the rim from one fixed direction, not from the
+         pointer. A conic gradient masked down to one pixel follows the shape,
+         so the top-left edge is bright, the far edge is a thin secondary line,
+         and the sides fall away. The angle turns slowly with the pointer. */
       .g::before {
         content: '';
         position: absolute;
-        inset: 1px;
+        inset: 0;
         border-radius: inherit;
+        padding: 1.5px;
         pointer-events: none;
-        box-shadow:
-          inset 0 0 0 1px rgb(255 255 255 / 0.24),
-          inset 0 14px 22px -16px rgb(255 255 255 / 0.62),
-          inset 0 -14px 22px -18px rgb(255 255 255 / 0.22);
+        background: conic-gradient(
+          from var(--light-angle, 215deg),
+          rgb(255 255 255 / 0.92),
+          rgb(255 255 255 / 0.06) 18%,
+          rgb(255 255 255 / 0.02) 42%,
+          rgb(255 255 255 / 0.3) 58%,
+          rgb(255 255 255 / 0.04) 74%,
+          rgb(255 255 255 / 0.95)
+        );
+        -webkit-mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask:
+          linear-gradient(#000 0 0) content-box,
+          linear-gradient(#000 0 0);
+        mask-composite: exclude;
         mix-blend-mode: screen;
       }
 
-      /* Specular: follows the pointer, screen-blended, never eats clicks. */
+      /* Specular: the moving highlight. It trails the pointer on hover and
+         lags behind the element while it is being dragged, the way a real
+         highlight stays put for a frame when the glass moves under it. */
       .g::after {
         content: '';
         position: absolute;
@@ -154,10 +191,10 @@
         transition: opacity 0.24s ease;
         mix-blend-mode: screen;
         background: radial-gradient(
-          150px circle at var(--mx, 50%) var(--my, 0%),
-          rgb(255 255 255 / 0.55),
-          rgb(255 255 255 / 0.12) 42%,
-          transparent 72%
+          170px circle at var(--mx, 50%) var(--my, 0%),
+          rgb(255 255 255 / 0.52),
+          rgb(255 255 255 / 0.1) 44%,
+          transparent 74%
         );
       }
       .g:hover::after,
@@ -297,6 +334,16 @@
         inset: 0;
         z-index: -1;
         background:
+          repeating-linear-gradient(
+            0deg,
+            rgb(255 255 255 / 0.07) 0 1px,
+            transparent 1px 26px
+          ),
+          repeating-linear-gradient(
+            90deg,
+            rgb(255 255 255 / 0.05) 0 1px,
+            transparent 1px 26px
+          ),
           radial-gradient(110% 130% at 50% 112%, #3a4aa6 0%, #212b62 40%, rgb(14 20 40 / 0) 72%),
           linear-gradient(
             to top,
@@ -307,6 +354,15 @@
           );
       }
       .dock-wrap > .dock { pointer-events: auto; }
+      /* One floating layer at a time: when a sheet takes over, the dock
+         recedes. Two panes of glass stacked would be mud, and Apple's
+         hierarchy is explicit about controls giving way to the new layer. */
+      .stage[data-sheet='1'] .dock-wrap {
+        opacity: 0;
+        transform: translateY(10px);
+        transition: opacity 0.28s ease, transform 0.42s var(--sheet-spring);
+      }
+      .dock-wrap { transition: opacity 0.28s ease, transform 0.42s var(--sheet-spring); }
       .dock {
         display: flex;
         align-items: center;
@@ -340,9 +396,7 @@
         border: none;
         border-radius: 32% 68% 63% 37% / 44% 39% 61% 56%;
         background:
-          radial-gradient(120% 120% at 32% 24%, rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.16) 46%, rgb(111 141 255 / 0.32));
-        -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat));
-        backdrop-filter: blur(var(--blur)) saturate(var(--sat));
+          radial-gradient(120% 120% at 32% 24%, rgb(255 255 255 / 0.62), rgb(255 255 255 / 0.1) 46%, rgb(111 141 255 / 0.3));
         box-shadow:
           inset 0 2px 6px rgb(255 255 255 / 0.9),
           inset 0 -8px 14px rgb(111 141 255 / 0.35),
@@ -379,7 +433,7 @@
         bottom: 14px;
         width: min(560px, calc(100% - 28px));
         transform: translate(-50%, 130%) scale(0.96);
-        --blur: 6px;
+        --blur: 3px;
         --r: 26px;
         padding: 18px 18px 16px;
         z-index: 20;
@@ -393,7 +447,7 @@
       }
       .sheet[data-open='1'] {
         transform: translate(-50%, 0) scale(1);
-        --blur: 26px;
+        --blur: 12px;
         pointer-events: auto;
       }
       .sheet h3 {
@@ -477,13 +531,13 @@
         <div class="knobs">
           <div class="knob">
             <label for="k-blur">模糊</label>
-            <input id="k-blur" type="range" min="0" max="32" step="1" value="22" />
-            <output id="o-blur">22 px</output>
+            <input id="k-blur" type="range" min="0" max="32" step="1" value="9" />
+            <output id="o-blur">9 px</output>
           </div>
           <div class="knob">
             <label for="k-sat">饱和</label>
-            <input id="k-sat" type="range" min="100" max="240" step="5" value="180" />
-            <output id="o-sat">180%</output>
+            <input id="k-sat" type="range" min="100" max="240" step="5" value="175" />
+            <output id="o-sat">175%</output>
           </div>
           <div class="knob">
             <label for="k-tint">染色</label>
@@ -496,9 +550,10 @@
       <section class="solid">
         <h2>这块材质能做什么</h2>
         <p class="note">
-          鼠标划过任何一块玻璃，高光跟着走；按下去是弹簧回缩，不是线性缩放；抽屉升起时模糊从 6px
-          长到 26px，看起来像化开。<b>3 条滑块改的是同一组变量</b>，所以调出来的厚度会同时作用在
-          dock、胶囊和抽屉上——不是每个组件各调一遍。
+          看 dock 的左边缘：背后的网格线在那里被<b>折弯</b>了，中间却是直的。这不是模糊，是折射——
+          每一块玻璃都按自己的圆角生成一张位移贴图，边缘弯、中间平。高光跟着指针走，环光朝向指针偏一点；
+          按下去是弹簧回缩；抽屉升起时模糊从 3px 长到 12px，像化开。滑块改的是同一组变量，
+          所以厚度会同时作用在 dock、胶囊和抽屉上。
         </p>
         <div class="row" style="display: flex; gap: 8px; margin-top: 12px">
           <button class="ghost" id="btn-sheet">升起抽屉</button>
@@ -523,8 +578,8 @@
       <div class="g sheet" id="sheet" data-open="0">
         <h3>抽屉也是一块玻璃</h3>
         <p>
-          它只盖在自己画出来的背景上。真实窗口里，视图跑在一个不透明来源的 sandbox
-          iframe 里，拿不到宿主身后的像素——所以「折射聊天记录」这件事，在插件里做不到，能折射的只有属于你自己的这层背景。
+          它只盖在自己画出来的背景上。视图跑在不透明来源的 sandbox iframe 里，拿不到宿主窗口的像素，
+          所以「折射聊天记录」在插件里做不到；能折射的是插件自己画的那层背景——这是能做到的最接近 Apple 的那一半。
         </p>
         <div class="row">
           <button class="ghost" id="sheet-close">收起</button>
@@ -540,6 +595,164 @@
         const sheet = document.getElementById('sheet');
         const toast = document.getElementById('toast');
         let toastTimer = 0;
+
+        /* ================================================================
+           Refraction — the part that separates Liquid Glass from glassmorphism.
+
+           `blur()` is a per-pixel lookup: each pixel is read where it already
+           is, so it can only fog. Refraction is a *displaced* lookup — the
+           pixel you see here came from somewhere else — which needs a
+           displacement map. Chromium accepts an SVG filter inside
+           `backdrop-filter`, so we build one per element from its own bevel:
+           fully displaced at the rim, flat in the middle. Straight lines bend
+           as they cross the edge and stay straight under the glass, which is
+           the whole tell.
+
+           Safari cannot do this (no SVG filters in backdrop-filter); there the
+           declaration is dropped and the plain `blur()` in the stylesheet stays.
+           ================================================================ */
+        const SVGNS = 'http://www.w3.org/2000/svg';
+        const svgRoot = document.createElementNS(SVGNS, 'svg');
+        svgRoot.setAttribute('aria-hidden', 'true');
+        svgRoot.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+        document.body.appendChild(svgRoot);
+        let filterSeq = 0;
+
+        function radiusOf(el) {
+          const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+          return r;
+        }
+
+        /** Signed distance to a rounded rect, negative inside. */
+        function sdf(x, y, w, h, r) {
+          const qx = Math.abs(x - w / 2) - (w / 2 - r);
+          const qy = Math.abs(y - h / 2) - (h / 2 - r);
+          const ax = Math.max(qx, 0);
+          const ay = Math.max(qy, 0);
+          return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
+        }
+
+        /** R/G = offset direction, encoded around 128. A third of the size is
+         *  plenty — feDisplacementMap interpolates, and this keeps the map
+         *  small enough to rebuild on resize without a hitch. */
+        function displacementMap(w, h, radius) {
+          const k = 3;
+          const mw = Math.max(10, Math.round(w / k));
+          const mh = Math.max(10, Math.round(h / k));
+          const c = document.createElement('canvas');
+          c.width = mw;
+          c.height = mh;
+          const ctx = c.getContext('2d');
+          const img = ctx.createImageData(mw, mh);
+          const bevel = Math.min(Math.max(Math.min(w, h) * 0.2, 9), 30) / k;
+          const rr = Math.min(radius / k, Math.min(mw, mh) / 2 - 1);
+          for (let y = 0; y < mh; y++) {
+            for (let x = 0; x < mw; x++) {
+              const inside = -sdf(x + 0.5, y + 0.5, mw, mh, rr);
+              const t = Math.min(Math.max(inside / bevel, 0), 1);
+              const f = (1 - t) * (1 - t); // 1 at the rim, 0 once flat
+              // gradient of "inside" points inward; the lens bends outward
+              const gx = -sdf(x + 1.5, y + 0.5, mw, mh, rr) + sdf(x - 0.5, y + 0.5, mw, mh, rr);
+              const gy = -sdf(x + 0.5, y + 1.5, mw, mh, rr) + sdf(x + 0.5, y - 0.5, mw, mh, rr);
+              const len = Math.hypot(gx, gy) || 1;
+              const i = (y * mw + x) * 4;
+              img.data[i] = 128 - (gx / len) * f * 127;
+              img.data[i + 1] = 128 - (gy / len) * f * 127;
+              img.data[i + 2] = 128;
+              img.data[i + 3] = 255;
+            }
+          }
+          ctx.putImageData(img, 0, 0);
+          return c.toDataURL('image/png');
+        }
+
+        function refract(el) {
+          const lens = document.createElement('i');
+          lens.className = 'lens';
+          lens.setAttribute('data-refract', '1');
+          el.insertBefore(lens, el.firstChild);
+
+          const paint = () => {
+            const r = el.getBoundingClientRect();
+            if (r.width < 8 || r.height < 8) return;
+            const old = el.dataset.filterId && svgRoot.querySelector('#' + el.dataset.filterId);
+            if (old) old.remove();
+            const id = 'lg-' + ++filterSeq;
+            const w = Math.round(r.width);
+            const h = Math.round(r.height);
+            const f = document.createElementNS(SVGNS, 'filter');
+            f.setAttribute('id', id);
+            f.setAttribute('filterUnits', 'userSpaceOnUse');
+            f.setAttribute('x', '0');
+            f.setAttribute('y', '0');
+            f.setAttribute('width', String(w));
+            f.setAttribute('height', String(h));
+            const map = document.createElementNS(SVGNS, 'feImage');
+            map.setAttribute('href', displacementMap(w, h, radiusOf(el)));
+            map.setAttribute('x', '0');
+            map.setAttribute('y', '0');
+            map.setAttribute('width', String(w));
+            map.setAttribute('height', String(h));
+            map.setAttribute('preserveAspectRatio', 'none');
+            map.setAttribute('result', 'map');
+            const soft = document.createElementNS(SVGNS, 'feGaussianBlur');
+            soft.setAttribute('in', 'map');
+            soft.setAttribute('stdDeviation', '0.8');
+            soft.setAttribute('result', 'soft');
+            const disp = document.createElementNS(SVGNS, 'feDisplacementMap');
+            disp.setAttribute('in', 'SourceGraphic');
+            disp.setAttribute('in2', 'soft');
+            disp.setAttribute('scale', String(Math.min(26, Math.max(9, Math.min(w, h) * 0.15))));
+            disp.setAttribute('xChannelSelector', 'R');
+            disp.setAttribute('yChannelSelector', 'G');
+            f.append(map, soft, disp);
+            svgRoot.appendChild(f);
+            el.dataset.filterId = id;
+            // Order matters: displace first, then the softness/saturation.
+            const chain = `url(#${id}) blur(var(--blur)) saturate(var(--sat)) brightness(1.04)`;
+            lens.style.backdropFilter = chain;
+            lens.style.webkitBackdropFilter = chain;
+          };
+          paint();
+          new ResizeObserver(paint).observe(el);
+        }
+
+        /* The glass takes its colour from what is under it — Apple's material
+           is tinted by surrounding content, not by a fixed palette. We paint
+           the same aurora into a tiny canvas and read the average under each
+           element, then feed it in as `--halo`. */
+        function paintHalo(el) {
+          const r = el.getBoundingClientRect();
+          const vw = innerWidth || 1;
+          const vh = innerHeight || 1;
+          const cx = (r.left + r.width / 2) / vw;
+          const cy = (r.top + r.height / 2) / vh;
+          const blobs = [
+            [0.18, 0.22, [90, 123, 255]],
+            [0.82, 0.14, [161, 123, 255]],
+            [0.76, 0.82, [47, 210, 196]],
+            [0.22, 0.88, [255, 143, 177]],
+            [0.52, 0.96, [109, 125, 255]],
+          ];
+          let acc = [0, 0, 0];
+          let weight = 0;
+          blobs.forEach(([bx, by, col]) => {
+            const d = Math.hypot(cx - bx, cy - by);
+            const w = Math.max(0, 1 - d / 0.62) ** 2;
+            acc = acc.map((v, i) => v + col[i] * w);
+            weight += w;
+          });
+          if (!weight) return;
+          el.style.setProperty('--halo', acc.map((v) => Math.round(v / weight)).join(' '));
+        }
+
+        const glassy = Array.from(document.querySelectorAll('.g, .orb'));
+        glassy.forEach((el) => {
+          refract(el);
+          paintHalo(el);
+        });
+        addEventListener('resize', () => glassy.forEach(paintHalo), { passive: true });
+
 
         /* --- one delegated listener for every glass surface --------------
            Per-element listeners would mean one closure per bubble; this is one
@@ -560,6 +773,10 @@
               const r = pending.host.getBoundingClientRect();
               pending.host.style.setProperty('--mx', ((pending.x - r.left) / r.width) * 100 + '%');
               pending.host.style.setProperty('--my', ((pending.y - r.top) / r.height) * 100 + '%');
+              // The rim light leans toward the pointer — a fixed lamp reads
+              // dead the moment the surface is interactive.
+              const ang = Math.atan2(pending.y - (r.top + r.height / 2), pending.x - (r.left + r.width / 2));
+              pending.host.style.setProperty('--light-angle', 215 + (ang * 180) / Math.PI * 0.14 + 'deg');
               pending = null;
             });
           },
@@ -597,9 +814,9 @@
         [blur, sat, tint].forEach((k) => k.addEventListener('input', apply));
 
         const PRESETS = {
-          mist: { blur: 14, sat: 135, tint: 6, rgb: '148 197 255' },
-          drop: { blur: 22, sat: 180, tint: 10, rgb: '111 141 255' },
-          amber: { blur: 26, sat: 120, tint: 24, rgb: '255 186 112' },
+          mist: { blur: 4, sat: 140, tint: 7, rgb: '148 197 255' },
+          drop: { blur: 9, sat: 175, tint: 10, rgb: '111 141 255' },
+          amber: { blur: 13, sat: 125, tint: 22, rgb: '255 186 112' },
         };
         function setPresetButtons() {
           const current = { blur: +blur.value, sat: +sat.value, tint: +tint.value };
@@ -627,10 +844,12 @@
         const openSheet = () => {
           sheet.setAttribute('data-open', '1');
           veil.setAttribute('data-open', '1');
+          stage.setAttribute('data-sheet', '1');
         };
         const closeSheet = () => {
           sheet.setAttribute('data-open', '0');
           veil.setAttribute('data-open', '0');
+          stage.removeAttribute('data-sheet');
         };
         veil.addEventListener('click', closeSheet);
         document.getElementById('btn-sheet').addEventListener('click', openSheet);
