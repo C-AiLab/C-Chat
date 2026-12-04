@@ -2,21 +2,25 @@
   "manifest_version": 2,
   "id": "cc.glass",
   "name": "液态玻璃",
-  "version": "0.2.0",
-  "description": "一块能捏的材质：浮物是玻璃，大卡片是实色。边缘按圆角生成位移贴图做真折射（背后的线会被折弯），环光朝向指针，按压回弹，抽屉化开。它只给宿主两个颜色——材质只活在自己的画布里。",
+  "version": "0.3.0",
+  "description": "一块能捏的材质：浮物是玻璃，大卡片是实色。边缘按圆角生成位移贴图做真折射（背后的线会被折弯），环光随明暗与指针变，按住的地方玻璃会变厚，抽屉化开。它只给宿主两个颜色——材质只活在自己的画布里。",
   "author": "C-Chat",
   "license": "MIT",
   "host": {
     "min_version": "0.9.0"
   },
-  "permissions": ["storage", "ui:canvas", "ui:theme"],
+  "permissions": [
+    "storage",
+    "ui:canvas",
+    "ui:theme"
+  ],
   "views": [
     {
       "id": "studio",
       "title": "材质",
       "container": "canvas",
       "entry": "dist/index.html",
-      "description": "液态玻璃的试验台：三档预设、三条滑块、一只可以按的液滴。大卡片永远是实色，玻璃只长在浮起来的东西上。"
+      "description": "液态玻璃的试验台：三档预设、四条滑块、一只可以按的液滴。大卡片永远是实色，玻璃只长在浮起来的东西上。"
     }
   ],
   "theme": {

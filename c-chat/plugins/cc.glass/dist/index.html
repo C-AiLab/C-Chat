@@ -142,10 +142,9 @@
         -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
         backdrop-filter: blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
       }
-      .lens[data-refract='1'] {
-        -webkit-backdrop-filter: url(#lg-refract) blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
-        backdrop-filter: url(#lg-refract) blur(var(--blur)) saturate(var(--sat)) brightness(1.04);
-      }
+      /* `.lens[data-refract]` overrides the two lines above with a generated
+         `url(#lg-N)` filter; the id changes on every rebuild because Chromium
+         caches filter definitions by name. */
 
       /* Edge light: Apple lights the rim from one fixed direction, not from the
          pointer. A conic gradient masked down to one pixel follows the shape,
@@ -160,12 +159,15 @@
         pointer-events: none;
         background: conic-gradient(
           from var(--light-angle, 215deg),
-          rgb(255 255 255 / 0.92),
+          rgb(255 255 255 / var(--ring-a, 0.92)),
+          /* a hint of colour split where the edge turns hardest */
+          rgb(176 228 255 / calc(var(--ring-a, 0.92) * 0.34)) 4%,
           rgb(255 255 255 / 0.06) 18%,
+          rgb(255 168 226 / calc(var(--ring-a, 0.92) * 0.2)) 30%,
           rgb(255 255 255 / 0.02) 42%,
-          rgb(255 255 255 / 0.3) 58%,
+          rgb(255 255 255 / calc(var(--ring-a, 0.92) * 0.32)) 58%,
           rgb(255 255 255 / 0.04) 74%,
-          rgb(255 255 255 / 0.95)
+          rgb(255 255 255 / var(--ring-a, 0.95))
         );
         -webkit-mask:
           linear-gradient(#000 0 0) content-box,
@@ -190,15 +192,19 @@
         opacity: 0;
         transition: opacity 0.24s ease;
         mix-blend-mode: screen;
+        /* A glint, not a lamp: a small elliptical smear riding on the
+           pointer, the reflection of a light source, not a white wash. */
         background: radial-gradient(
-          170px circle at var(--mx, 50%) var(--my, 0%),
-          rgb(255 255 255 / 0.52),
-          rgb(255 255 255 / 0.1) 44%,
-          transparent 74%
+          104px 62px ellipse at var(--mx, 50%) var(--my, 0%),
+          rgb(255 255 255 / 0.22),
+          rgb(255 255 255 / 0.06) 46%,
+          transparent 72%
         );
       }
       .g:hover::after,
       .g[data-live='1']::after { opacity: 1; }
+      /* Pressed glass shows less of the lamp, not more: the pane is denser. */
+      .g[data-press='1']::after { opacity: 0.35; }
 
       /* Press: a spring, not a linear scale. */
       .g[data-press='1'] {
@@ -213,6 +219,19 @@
       @media (prefers-reduced-motion: reduce) {
         .aurora { animation: none; }
         .g, .g::after { transition: none; }
+      }
+      /* Anyone who asked the system for less transparency gets painted
+         surfaces, not lenses. Glass that ignores this setting is unusable for
+         a real share of people, so the fallback ships with the material. */
+      @media (prefers-reduced-transparency: reduce) {
+        .g, .orb, .sheet, .toast {
+          background: rgb(20 26 46 / 0.94);
+          -webkit-backdrop-filter: none;
+          backdrop-filter: none;
+        }
+        .lens { display: none; }
+        .g::before { display: none; }
+        .g::after { opacity: 0 !important; }
       }
 
       /* ------------------------------------------------------------ solid */
@@ -530,6 +549,11 @@
         </p>
         <div class="knobs">
           <div class="knob">
+            <label for="k-refr">折射</label>
+            <input id="k-refr" type="range" min="40" max="180" step="5" value="100" />
+            <output id="o-refr">100%</output>
+          </div>
+          <div class="knob">
             <label for="k-blur">模糊</label>
             <input id="k-blur" type="range" min="0" max="32" step="1" value="9" />
             <output id="o-blur">9 px</output>
@@ -551,9 +575,10 @@
         <h2>这块材质能做什么</h2>
         <p class="note">
           看 dock 的左边缘：背后的网格线在那里被<b>折弯</b>了，中间却是直的。这不是模糊，是折射——
-          每一块玻璃都按自己的圆角生成一张位移贴图，边缘弯、中间平。高光跟着指针走，环光朝向指针偏一点；
-          按下去是弹簧回缩；抽屉升起时模糊从 3px 长到 12px，像化开。滑块改的是同一组变量，
-          所以厚度会同时作用在 dock、胶囊和抽屉上。
+          按圆角算的位移贴图，边缘弯、中间平。圆的地方还会<b>分色</b>：红绿蓝被折的程度不同，
+          边缘有一道很淡的彩边，和真玻璃一样。按住任何一块玻璃，指下的位置会<b>变厚、放大</b>，
+          松开回弹；拖着 dock 走，整块会变得更厚。环光按底下明暗自动收放，
+          系统开了「降低透明度」就换回实色。
         </p>
         <div class="row" style="display: flex; gap: 8px; margin-top: 12px">
           <button class="ghost" id="btn-sheet">升起抽屉</button>
@@ -632,10 +657,12 @@
           return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
         }
 
-        /** R/G = offset direction, encoded around 128. A third of the size is
-         *  plenty — feDisplacementMap interpolates, and this keeps the map
-         *  small enough to rebuild on resize without a hitch. */
-        function displacementMap(w, h, radius) {
+        /** R/G = offset direction around 128, B unused, A *must* be 255:
+         *  Chromium premultiplies colour by alpha while decoding, so a map
+         *  saved with alpha 0 decodes to zeros and slides the whole backdrop by
+         *  a constant — which looks like refraction in a screenshot and is not.
+         *  A third of the size is plenty; feDisplacementMap interpolates. */
+        function displacementMap(w, h, radius, m) {
           const k = 3;
           const mw = Math.max(10, Math.round(w / k));
           const mh = Math.max(10, Math.round(h / k));
@@ -644,20 +671,43 @@
           c.height = mh;
           const ctx = c.getContext('2d');
           const img = ctx.createImageData(mw, mh);
-          const bevel = Math.min(Math.max(Math.min(w, h) * 0.2, 9), 30) / k;
+          const bevel = (Math.min(Math.max(Math.min(w, h) * 0.2, 9), 30) / k) * (m.thick || 1);
           const rr = Math.min(radius / k, Math.min(mw, mh) / 2 - 1);
+          const dent = m.dent
+            ? { x: m.dent.x / k, y: m.dent.y / k, s: Math.max(2, m.dent.r / k / 1.4), a: m.dent.amp }
+            : null;
           for (let y = 0; y < mh; y++) {
             for (let x = 0; x < mw; x++) {
               const inside = -sdf(x + 0.5, y + 0.5, mw, mh, rr);
-              const t = Math.min(Math.max(inside / bevel, 0), 1);
+              // Under a finger the pane is locally thicker, so its bevel is
+              // wider there and the edge zone reaches further in.
+              let bl = bevel;
+              if (dent) {
+                const bd = Math.hypot(x - dent.x, y - dent.y);
+                bl = bevel * (1 + 1.5 * Math.exp(-(bd * bd) / (2 * dent.s * dent.s)));
+              }
+              const t = Math.min(Math.max(inside / bl, 0), 1);
               const f = (1 - t) * (1 - t); // 1 at the rim, 0 once flat
               // gradient of "inside" points inward; the lens bends outward
               const gx = -sdf(x + 1.5, y + 0.5, mw, mh, rr) + sdf(x - 0.5, y + 0.5, mw, mh, rr);
               const gy = -sdf(x + 0.5, y + 1.5, mw, mh, rr) + sdf(x + 0.5, y - 0.5, mw, mh, rr);
               const len = Math.hypot(gx, gy) || 1;
+              let dx = -(gx / len) * f * 132;
+              let dy = -(gy / len) * f * 132;
+              if (dent) {
+                // A finger does not only press: the pane thickens under it and
+                // what sits under the fingertip magnifies. Sample outward from
+                // the touch point, fading over the dent radius.
+                const ox = x - dent.x;
+                const oy = y - dent.y;
+                const d = Math.hypot(ox, oy) || 1;
+                const wgt = Math.exp(-(d * d) / (2 * dent.s * dent.s)) * (0.35 + 0.65 * (1 - f));
+                dx += (ox / d) * wgt * dent.a;
+                dy += (oy / d) * wgt * dent.a;
+              }
               const i = (y * mw + x) * 4;
-              img.data[i] = 128 - (gx / len) * f * 127;
-              img.data[i + 1] = 128 - (gy / len) * f * 127;
+              img.data[i] = Math.max(0, Math.min(255, 128 + dx));
+              img.data[i + 1] = Math.max(0, Math.min(255, 128 + dy));
               img.data[i + 2] = 128;
               img.data[i + 3] = 255;
             }
@@ -666,55 +716,85 @@
           return c.toDataURL('image/png');
         }
 
+        /** Builds one <filter>. Every rebuild gets a fresh id: Chromium caches
+         *  filter definitions by name and happily keeps rendering the old one
+         *  if you reuse the id with a new body. */
+        function makeFilter(id, w, h, href, scale) {
+          const el = (tag, attrs) => {
+            const n = document.createElementNS(SVGNS, tag);
+            Object.entries(attrs).forEach(([k2, v2]) => n.setAttribute(k2, String(v2)));
+            return n;
+          };
+          const f = el('filter', {
+            id,
+            filterUnits: 'userSpaceOnUse',
+            x: 0,
+            y: 0,
+            width: w,
+            height: h,
+            // Without sRGB the channel values are decoded in linear space and
+            // the red/green offsets come out the wrong size.
+            'color-interpolation-filters': 'sRGB',
+          });
+          f.append(
+            el('feImage', { href, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'map' }),
+            el('feGaussianBlur', { in: 'map', stdDeviation: 0.8, result: 'soft' })
+          );
+          f.append(
+            el('feDisplacementMap', {
+              in: 'SourceGraphic',
+              in2: 'soft',
+              scale,
+              xChannelSelector: 'R',
+              yChannelSelector: 'G',
+            })
+          );
+          return f;
+        }
+
+        const MET = new WeakMap();
+        const meta = (el) => {
+          let m = MET.get(el);
+          if (!m) {
+            m = { thick: 1, dent: null };
+            MET.set(el, m);
+          }
+          return m;
+        };
+        const lensOf = new WeakMap();
+        let refrScale = 1;
+
+        function paint(el) {
+          const lens = lensOf.get(el);
+          const r = el.getBoundingClientRect();
+          if (!lens || r.width < 8 || r.height < 8) return;
+          if (el.dataset.filterId) {
+            const old = svgRoot.querySelector('#' + el.dataset.filterId);
+            if (old) old.remove();
+          }
+          const id = 'lg-' + ++filterSeq;
+          const w = Math.round(r.width);
+          const h = Math.round(r.height);
+          const m = meta(el);
+          const scale = Math.min(30, Math.max(8, Math.min(w, h) * 0.15)) * refrScale;
+          svgRoot.appendChild(
+            makeFilter(id, w, h, displacementMap(w, h, radiusOf(el), m), scale.toFixed(2))
+          );
+          el.dataset.filterId = id;
+          // Order matters: displace first, then the softness/saturation.
+          const chain = `url(#${id}) blur(var(--blur)) saturate(var(--sat)) brightness(1.04)`;
+          lens.style.backdropFilter = chain;
+          lens.style.webkitBackdropFilter = chain;
+        }
+
         function refract(el) {
           const lens = document.createElement('i');
           lens.className = 'lens';
           lens.setAttribute('data-refract', '1');
           el.insertBefore(lens, el.firstChild);
-
-          const paint = () => {
-            const r = el.getBoundingClientRect();
-            if (r.width < 8 || r.height < 8) return;
-            const old = el.dataset.filterId && svgRoot.querySelector('#' + el.dataset.filterId);
-            if (old) old.remove();
-            const id = 'lg-' + ++filterSeq;
-            const w = Math.round(r.width);
-            const h = Math.round(r.height);
-            const f = document.createElementNS(SVGNS, 'filter');
-            f.setAttribute('id', id);
-            f.setAttribute('filterUnits', 'userSpaceOnUse');
-            f.setAttribute('x', '0');
-            f.setAttribute('y', '0');
-            f.setAttribute('width', String(w));
-            f.setAttribute('height', String(h));
-            const map = document.createElementNS(SVGNS, 'feImage');
-            map.setAttribute('href', displacementMap(w, h, radiusOf(el)));
-            map.setAttribute('x', '0');
-            map.setAttribute('y', '0');
-            map.setAttribute('width', String(w));
-            map.setAttribute('height', String(h));
-            map.setAttribute('preserveAspectRatio', 'none');
-            map.setAttribute('result', 'map');
-            const soft = document.createElementNS(SVGNS, 'feGaussianBlur');
-            soft.setAttribute('in', 'map');
-            soft.setAttribute('stdDeviation', '0.8');
-            soft.setAttribute('result', 'soft');
-            const disp = document.createElementNS(SVGNS, 'feDisplacementMap');
-            disp.setAttribute('in', 'SourceGraphic');
-            disp.setAttribute('in2', 'soft');
-            disp.setAttribute('scale', String(Math.min(26, Math.max(9, Math.min(w, h) * 0.15))));
-            disp.setAttribute('xChannelSelector', 'R');
-            disp.setAttribute('yChannelSelector', 'G');
-            f.append(map, soft, disp);
-            svgRoot.appendChild(f);
-            el.dataset.filterId = id;
-            // Order matters: displace first, then the softness/saturation.
-            const chain = `url(#${id}) blur(var(--blur)) saturate(var(--sat)) brightness(1.04)`;
-            lens.style.backdropFilter = chain;
-            lens.style.webkitBackdropFilter = chain;
-          };
-          paint();
-          new ResizeObserver(paint).observe(el);
+          lensOf.set(el, lens);
+          paint(el);
+          new ResizeObserver(() => paint(el)).observe(el);
         }
 
         /* The glass takes its colour from what is under it — Apple's material
@@ -743,7 +823,13 @@
             weight += w;
           });
           if (!weight) return;
-          el.style.setProperty('--halo', acc.map((v) => Math.round(v / weight)).join(' '));
+          const avg = acc.map((v) => Math.round(v / weight));
+          el.style.setProperty('--halo', avg.join(' '));
+          // The rim adapts to what it sits on: a bright edge over a dark
+          // backdrop, a restrained one over a light patch, or the highlight
+          // turns into a white smear.
+          const lum = (0.2126 * avg[0] + 0.7152 * avg[1] + 0.0722 * avg[2]) / 255;
+          el.style.setProperty('--ring-a', (0.55 + (1 - lum) * 0.4).toFixed(2));
         }
 
         const glassy = Array.from(document.querySelectorAll('.g, .orb'));
@@ -752,6 +838,17 @@
           paintHalo(el);
         });
         addEventListener('resize', () => glassy.forEach(paintHalo), { passive: true });
+
+        /* Repainting is cheap but not free, so slider drags and dock drags
+           coalesce into one rebuild per frame-ish. */
+        let repaintTimer = 0;
+        function repaintAll() {
+          if (repaintTimer) return;
+          repaintTimer = setTimeout(() => {
+            repaintTimer = 0;
+            glassy.forEach(paint);
+          }, 60);
+        }
 
 
         /* --- one delegated listener for every glass surface --------------
@@ -783,46 +880,75 @@
           { passive: true }
         );
 
-        /* --- press: hold the state for the whole gesture ---------------- */
+        /* --- press: the pane thickens where the finger lands ------------
+           Two rebuilds per gesture (down, up) — a lens that deforms under the
+           touch, not a rectangle that scales. */
         const pressable = document.querySelectorAll('.g, .orb, .disc');
         pressable.forEach((el) => {
-          el.addEventListener('pointerdown', () => el.setAttribute('data-press', '1'));
+          el.addEventListener('pointerdown', (ev) => {
+            el.setAttribute('data-press', '1');
+            if (!lensOf.has(el)) return;
+            const r = el.getBoundingClientRect();
+            const m = meta(el);
+            m.thick = 1.2;
+            m.dent = {
+              x: ev.clientX - r.left,
+              y: ev.clientY - r.top,
+              r: Math.max(42, Math.min(r.width, r.height) * 0.58),
+              amp: 54,
+            };
+            paint(el);
+          });
           ['pointerup', 'pointercancel', 'pointerleave'].forEach((name) =>
-            el.addEventListener(name, () => el.removeAttribute('data-press'))
+            el.addEventListener(name, () => {
+              if (!el.hasAttribute('data-press')) return;
+              el.removeAttribute('data-press');
+              const m = meta(el);
+              if (!m.dent && m.thick === 1) return;
+              m.dent = null;
+              m.thick = 1;
+              paint(el);
+            })
           );
         });
 
-        /* --- three knobs, one material ---------------------------------- */
+        /* --- four knobs, one material ----------------------------------- */
+        const refr = document.getElementById('k-refr');
         const blur = document.getElementById('k-blur');
         const sat = document.getElementById('k-sat');
         const tint = document.getElementById('k-tint');
+        const outRefr = document.getElementById('o-refr');
         const outBlur = document.getElementById('o-blur');
         const outSat = document.getElementById('o-sat');
         const outTint = document.getElementById('o-tint');
 
         function apply() {
+          refrScale = Number(refr.value) / 100;
           stage.style.setProperty('--blur', blur.value + 'px');
           stage.style.setProperty('--sat', sat.value + '%');
           stage.style.setProperty('--tint', String(Number(tint.value) / 100));
+          outRefr.textContent = refr.value + '%';
           outBlur.textContent = blur.value + ' px';
           outSat.textContent = sat.value + '%';
           outTint.textContent = tint.value + '%';
+          repaintAll();
           // A preset is just a set of numbers; touching a slider means "mine".
           document.querySelectorAll('[data-preset]').forEach((b) => b.removeAttribute('data-on'));
           setPresetButtons();
         }
-        [blur, sat, tint].forEach((k) => k.addEventListener('input', apply));
+        [refr, blur, sat, tint].forEach((k) => k.addEventListener('input', apply));
 
         const PRESETS = {
-          mist: { blur: 4, sat: 140, tint: 7, rgb: '148 197 255' },
-          drop: { blur: 9, sat: 175, tint: 10, rgb: '111 141 255' },
-          amber: { blur: 13, sat: 125, tint: 22, rgb: '255 186 112' },
+          mist: { refr: 80, blur: 4, sat: 140, tint: 7, rgb: '148 197 255' },
+          drop: { refr: 100, blur: 9, sat: 175, tint: 10, rgb: '111 141 255' },
+          amber: { refr: 130, blur: 13, sat: 125, tint: 22, rgb: '255 186 112' },
         };
         function setPresetButtons() {
-          const current = { blur: +blur.value, sat: +sat.value, tint: +tint.value };
+          const current = { refr: +refr.value, blur: +blur.value, sat: +sat.value, tint: +tint.value };
           Object.entries(PRESETS).forEach(([id, p]) => {
             const btn = document.querySelector(`[data-preset="${id}"]`);
-            const match = p.blur === current.blur && p.sat === current.sat && p.tint === current.tint;
+            const match =
+              p.refr === current.refr && p.blur === current.blur && p.sat === current.sat && p.tint === current.tint;
             if (match) btn.setAttribute('data-on', '1');
             else btn.removeAttribute('data-on');
           });
@@ -831,6 +957,7 @@
           const btn = ev.target.closest('[data-preset]');
           if (!btn) return;
           const p = PRESETS[btn.dataset.preset];
+          refr.value = p.refr;
           blur.value = p.blur;
           sat.value = p.sat;
           tint.value = p.tint;
@@ -873,25 +1000,46 @@
         );
         orb.addEventListener('click', () => showToast('液滴按下去会扁一点'));
 
-        /* --- dock: drag sideways with a spring snap --------------------- */
+        /* --- dock: drag sideways, and the glass stretches as it goes ----
+           Translate only. A rotation would shear the filter's coordinate
+           space and the refraction would come out crooked, so the "liquid"
+           part is done in the material itself: dragging makes the bevel
+           thicker, and the edge bends more while the pane is in motion. */
         let dragX = 0;
         let startX = 0;
         let dragging = false;
+        let lastThick = 0;
         dock.addEventListener('pointerdown', (ev) => {
           if (ev.target.closest('button')) return;
           dragging = true;
           startX = ev.clientX - dragX;
           dock.style.cursor = 'grabbing';
+          const m = meta(dock);
+          m.thick = 1.3;
+          paint(dock);
         });
         window.addEventListener('pointermove', (ev) => {
           if (!dragging) return;
           dragX = Math.max(-28, Math.min(28, ev.clientX - startX));
-          dock.style.transform = `translateX(${dragX}px) rotate(${dragX * 0.02}deg)`;
+          dock.style.transform = `translateX(${dragX}px)`;
+          const now = performance.now();
+          if (now - lastThick > 90) {
+            lastThick = now;
+            const m = meta(dock);
+            m.dent = null; // once it moves, the touchpoint is no longer a dent
+            m.thick = 1.25 + (Math.abs(dragX) / 28) * 0.45;
+            paint(dock);
+          }
         });
         window.addEventListener('pointerup', () => {
           if (!dragging) return;
           dragging = false;
           dock.style.cursor = 'grab';
+          const m = meta(dock);
+          if (m.thick !== 1) {
+            m.thick = 1;
+            paint(dock);
+          }
           // spring back: the same curve as every press in this view
           dock.style.transition = 'transform .55s cubic-bezier(.2,1.5,.4,1)';
           dock.style.transform = '';
