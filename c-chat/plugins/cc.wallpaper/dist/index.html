@@ -357,6 +357,7 @@
         border-radius: 999px;
         background: color-mix(in srgb, var(--accent) 45%, var(--line));
       }
+      input[type='range']:disabled { opacity: 0.42; }
       input[type='range']::-webkit-slider-thumb {
         appearance: none;
         width: 15px;
@@ -469,6 +470,10 @@
           <span class="pname" id="pname"></span>
           <button class="ghost" id="btn-swap">换一张</button>
         </div>
+        <p class="note" id="anim-note" hidden>
+          <b>动图不烘焙。</b>明暗、饱和、颗粒对它不生效——烘焙就等于把动画压成一张静帧。
+          小动图（整条 30 KB 以内）能存进抽屉；大的请「导出」，那张 SVG 里的图仍然会动。
+        </p>
         <input type="file" id="file" accept="image/*,.svg" hidden />
       </section>
 
@@ -730,7 +735,7 @@ ${pattern(recipe.pattern, lightBase)}
            照片不能直接进抽屉——单个值上限 32 KiB——所以存的时候压到 30 KB，
            要高清走「导出」。 */
         let source = 'recipe';
-        let photo = null; // { img, name, dataUrl, tone, w, h }
+        let photo = null; // { img, name, dataUrl, tone, w, h, anim }
 
         function showToast(text) {
           toast.querySelector('.beat').textContent = text;
@@ -758,13 +763,16 @@ ${pattern(recipe.pattern, lightBase)}
           if (usingPhoto) {
             preview.setAttribute('data-tone', photo.tone);
             wp.style.backgroundImage = `url("${photo.dataUrl}")`;
-            wp.style.filter = `brightness(${spec.light}) saturate(${spec.sat})`;
-            $('grain').style.opacity = String((spec.grain / 100).toFixed(3));
+            /* 动图不叠滤镜也不叠颗粒：任何一层都会让它变成静帧的错觉 */
+            wp.style.filter = photo.anim ? 'none' : `brightness(${spec.light}) saturate(${spec.sat})`;
+            $('grain').style.opacity = photo.anim ? '0' : String((spec.grain / 100).toFixed(3));
+            $('anim-note').hidden = !photo.anim;
           } else {
             preview.setAttribute('data-tone', toneOf());
             wp.style.backgroundImage = toCss(wallpaperSVG(recipe, spec));
             wp.style.filter = 'none';
             $('grain').style.opacity = '0';
+            $('anim-note').hidden = true;
           }
           [...tiles.children].forEach((t) =>
             t.setAttribute('data-on', !usingPhoto && t.dataset.id === recipe.id ? '1' : '0')
@@ -772,6 +780,8 @@ ${pattern(recipe.pattern, lightBase)}
           $('o-light').textContent = Math.round(spec.light * 100) + '%';
           $('o-sat').textContent = Math.round(spec.sat * 100) + '%';
           $('o-grain').textContent = String(spec.grain);
+          const frozen = !!(usingPhoto && photo.anim);
+          ['light', 'sat', 'grain'].forEach((k) => ($('k-' + k).disabled = frozen));
           $('btn-set').textContent = usingPhoto ? '用这张' : '设为本会话';
           $('hint').textContent = usingPhoto
             ? '这张只归本会话'
@@ -856,6 +866,31 @@ ${pattern(recipe.pattern, lightBase)}
           return sum / (px.length / 4) > 0.62 ? 'light' : 'dark';
         }
 
+        /** 只认三种：动图 GIF / 动态 WebP / APNG。其它一律当静图。 */
+        function isAnimated(dataUrl) {
+          const m = /^data:([^;]+);base64,([\s\S]+)$/.exec(dataUrl);
+          if (!m) return false;
+          let bin;
+          try {
+            bin = atob(m[2]);
+          } catch {
+            return false;
+          }
+          const n = bin.length;
+          if (/gif/i.test(m[1])) {
+            /* 数图像描述符（0x2C）比解析头便宜，也够判断是不是多帧 */
+            let frames = 0;
+            for (let i = 0; i < n - 1; i++) {
+              if (bin.charCodeAt(i) === 0x2c) frames++;
+              if (frames > 1) return true;
+            }
+            return false;
+          }
+          if (/webp/i.test(m[1])) return bin.indexOf('ANIM') !== -1;
+          if (/png/i.test(m[1])) return bin.indexOf('acTL') !== -1;
+          return false;
+        }
+
         function usePhoto(dataUrl, name) {
           return new Promise((resolve) => {
             const img = new Image();
@@ -872,7 +907,16 @@ ${pattern(recipe.pattern, lightBase)}
                 cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
                 preview = cv.toDataURL('image/jpeg', 0.92);
               }
-              photo = { img, name: name || '自己的图', dataUrl: preview, tone: toneOfImage(img), w: img.naturalWidth, h: img.naturalHeight };
+              const anim = isAnimated(dataUrl);
+              photo = {
+                img,
+                name: name || '自己的图',
+                dataUrl: anim ? dataUrl : preview,
+                tone: toneOfImage(img),
+                w: img.naturalWidth,
+                h: img.naturalHeight,
+                anim,
+              };
               source = 'photo';
               $('tabs').querySelectorAll('button').forEach((b) => b.setAttribute('data-on', b.dataset.src === 'photo' ? '1' : '0'));
               $('tiles').hidden = true;
@@ -1018,7 +1062,7 @@ ${pattern(recipe.pattern, lightBase)}
             } catch {
               continue;
             }
-            const isPhoto = v.kind === 'photo' && typeof v.image === 'string';
+            const isPhoto = (v.kind === 'photo' || v.kind === 'anim') && typeof v.image === 'string';
             const r = RECIPES.find((x) => x.id === v.recipe) || RECIPES[0];
             const chip = document.createElement('span');
             chip.className = 'chip';
@@ -1064,7 +1108,25 @@ ${pattern(recipe.pattern, lightBase)}
           $('btn-set').disabled = true;
           try {
             let payload;
-            if (source === 'photo' && photo) {
+            if (source === 'photo' && photo && photo.anim) {
+              /* 动图没法重压（重压就是重编码，动画没了）。原样量一次，
+                 进得去就存，进不去就明说，别偷偷换一张静帧。 */
+              payload = JSON.stringify({
+                kind: 'anim',
+                image: photo.dataUrl,
+                w: photo.w,
+                h: photo.h,
+                tone: photo.tone,
+                name: init.chatName || id,
+                file: photo.name,
+                at: new Date().toISOString(),
+              });
+              const size = byteLen(payload);
+              if (size > BYTE_LIMIT - 64) {
+                showToast(`动图整条 ${Math.round(size / 1024)} KB，抽屉单值只有 32 KiB——用「导出」`);
+                return;
+              }
+            } else if (source === 'photo' && photo) {
               /* 抽屉单个值上限 32 KiB：先烘 30 KB 以内的 JPEG，再量一次整条 JSON。
                  压到不行就明说，不假装存下来了。 */
               let budget = 28 * 1024;
@@ -1127,13 +1189,17 @@ ${pattern(recipe.pattern, lightBase)}
         /** 导出：配方是那段 SVG；照片是「SVG 包着一张图」，拖回来能还原。 */
         function exportedSVG() {
           if (!(source === 'photo' && photo)) return wallpaperSVG(recipe, spec);
+          if (photo.anim) {
+            /* 浏览器里 <image> 引一张动图是会动的，所以这一段还是「活」的 */
+            return `<svg xmlns="http://www.w3.org/2000/svg" width="${photo.w}" height="${photo.h}" viewBox="0 0 ${photo.w} ${photo.h}" preserveAspectRatio="xMidYMid slice"><image href="${photo.dataUrl}" width="${photo.w}" height="${photo.h}" preserveAspectRatio="xMidYMid slice"/></svg>`;
+          }
           const out = bakePhoto(900 * 1024, 1800, 0.88);
           return `<svg xmlns="http://www.w3.org/2000/svg" width="${out.w}" height="${out.h}" viewBox="0 0 ${out.w} ${out.h}" preserveAspectRatio="xMidYMid slice"><image href="${out.dataUrl}" width="${out.w}" height="${out.h}" preserveAspectRatio="xMidYMid slice"/></svg>`;
         }
 
         $('btn-export').addEventListener('click', async () => {
           const text = exportedSVG();
-          const slug = source === 'photo' && photo ? 'photo' : recipe.id;
+          const slug = source === 'photo' && photo ? (photo.anim ? 'anim' : 'photo') : recipe.id;
           if (demo) {
             const blob = new Blob([text], { type: 'image/svg+xml' });
             const a = document.createElement('a');
@@ -1195,7 +1261,7 @@ ${pattern(recipe.pattern, lightBase)}
                 $('k-light').value = String(Math.round(spec.light * 100));
                 $('k-sat').value = String(Math.round(spec.sat * 100));
                 $('k-grain').value = String(spec.grain);
-                if (v.kind === 'photo' && typeof v.image === 'string') {
+                if ((v.kind === 'photo' || v.kind === 'anim') && typeof v.image === 'string') {
                   await usePhoto(v.image, v.file || v.name || '自己的图');
                 } else {
                   const r = RECIPES.find((x) => x.id === v.recipe);
