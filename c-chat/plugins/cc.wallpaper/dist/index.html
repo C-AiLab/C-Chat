@@ -33,6 +33,9 @@
 
       * { box-sizing: border-box; }
 
+      /* display:flex/grid 会盖掉 hidden，显式压住——否则切来源时两块同时露出来 */
+      [hidden] { display: none !important; }
+
       html,
       body {
         margin: 0;
@@ -267,6 +270,72 @@
           0 8px 18px -12px rgba(10, 16, 34, 0.5);
       }
 
+      /* 来源切换 + 拖图区 ------------------------------------------------ */
+      .tabs {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 999px;
+        background: color-mix(in srgb, var(--ink) 8%, transparent);
+        justify-self: start;
+      }
+      .tabs button {
+        border: none;
+        background: transparent;
+        padding: 4px 13px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        color: var(--ink-soft);
+      }
+      .tabs button[data-on='1'] {
+        background: var(--card);
+        color: var(--ink);
+        box-shadow: 0 1px 3px rgba(10, 16, 32, 0.14);
+      }
+
+      .drop {
+        display: grid;
+        place-items: center;
+        gap: 4px;
+        padding: 24px 14px;
+        border-radius: 14px;
+        border: 1px dashed color-mix(in srgb, var(--accent) 48%, var(--line));
+        background: color-mix(in srgb, var(--accent) 5%, transparent);
+        text-align: center;
+        cursor: pointer;
+        transition: background 0.2s ease, border-color 0.2s ease;
+      }
+      .drop b { font-size: 12.5px; font-weight: 600; }
+      .drop span { font-size: 11px; color: var(--ink-soft); }
+      .drop[data-over='1'] {
+        background: color-mix(in srgb, var(--accent) 16%, transparent);
+        border-color: var(--accent);
+      }
+
+      .photo-row { display: flex; align-items: center; gap: 8px; }
+      .photo-row .pname {
+        flex: 1;
+        min-width: 0;
+        font-size: 11.5px;
+        color: var(--ink-soft);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .photo-row button { padding: 5px 10px; font-size: 11.5px; }
+
+      /* 照片模式那层颗粒：和烘焙时用的同一张噪点瓦片 */
+      .grain {
+        position: absolute;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        opacity: 0;
+        background-repeat: repeat;
+        background-size: 140px 140px;
+        transition: opacity 0.18s ease;
+      }
+
       /* -------------------------------------------------------------- knobs */
       .knobs { display: grid; gap: 9px; }
       .knob { display: grid; grid-template-columns: 44px 1fr 46px; gap: 10px; align-items: center; }
@@ -366,6 +435,7 @@
 
       <section class="preview">
         <div class="wp" id="wp"></div>
+        <i class="grain" id="grain"></i>
         <div class="chat">
           <div class="chat-top">
             <span class="av" id="mock-av">群</span>
@@ -386,7 +456,20 @@
           <h3>壁纸</h3>
           <span class="hint" id="hint">选一张，本会话马上用</span>
         </div>
+        <div class="tabs" id="tabs">
+          <button data-src="recipe" data-on="1">配方</button>
+          <button data-src="photo">我的图</button>
+        </div>
         <div class="tiles" id="tiles"></div>
+        <div class="drop" id="drop" hidden>
+          <b>拖一张图进来</b>
+          <span>或点这里选 · jpg / png / webp · 也能拖回之前导出的 .svg</span>
+        </div>
+        <div class="photo-row" id="photo-row" hidden>
+          <span class="pname" id="pname"></span>
+          <button class="ghost" id="btn-swap">换一张</button>
+        </div>
+        <input type="file" id="file" accept="image/*,.svg" hidden />
       </section>
 
       <section class="section knobs">
@@ -418,9 +501,10 @@
       </section>
 
       <p class="note">
-        <b>它能做什么、不能做什么：</b>这张图存在扩展自己的抽屉里，按会话分开，导出的是同一段 SVG。
-        聊天栏那一层背景由宿主画（<code>canvas-wash</code>），插件碰不到——宿主读一次
-        <code>bg:&lt;chatId&gt;</code> 里的 <code>svg</code> 铺上去，它才真的在聊天后面。那一步不在这个包里。
+        <b>两个来源：</b>配方是算出来的，几 KB，随便存；我的图是你自己的照片，抽屉单个值上限
+        <b>32 KiB</b>，所以存进抽屉时会压到 30 KB 以内（画质一般），要高清就用「导出」拿一张
+        自带图的 SVG，下次拖回来即可还原。聊天栏那一层背景仍由宿主画（<code>canvas-wash</code>）——
+        宿主读一次 <code>bg:&lt;chatId&gt;</code> 里的 <code>svg</code>（配方）或 <code>image</code>（照片）就够了。
       </p>
     </div>
 
@@ -642,6 +726,12 @@ ${pattern(recipe.pattern, lightBase)}
         let recipe = RECIPES[0];
         let spec = { light: 1, sat: 1, grain: 5 };
 
+        /* 两个来源：配方（算出来的 SVG）和我的图（用户拖进来的照片）。
+           照片不能直接进抽屉——单个值上限 32 KiB——所以存的时候压到 30 KB，
+           要高清走「导出」。 */
+        let source = 'recipe';
+        let photo = null; // { img, name, dataUrl, tone, w, h }
+
         function showToast(text) {
           toast.querySelector('.beat').textContent = text;
           toast.setAttribute('data-show', '1');
@@ -663,13 +753,178 @@ ${pattern(recipe.pattern, lightBase)}
         }
 
         function render() {
-          const svg = wallpaperSVG(recipe, spec);
-          document.querySelector('.preview').setAttribute('data-tone', toneOf());
-          wp.style.backgroundImage = toCss(svg);
-          [...tiles.children].forEach((t) => t.setAttribute('data-on', t.dataset.id === recipe.id ? '1' : '0'));
+          const preview = document.querySelector('.preview');
+          const usingPhoto = source === 'photo' && photo;
+          if (usingPhoto) {
+            preview.setAttribute('data-tone', photo.tone);
+            wp.style.backgroundImage = `url("${photo.dataUrl}")`;
+            wp.style.filter = `brightness(${spec.light}) saturate(${spec.sat})`;
+            $('grain').style.opacity = String((spec.grain / 100).toFixed(3));
+          } else {
+            preview.setAttribute('data-tone', toneOf());
+            wp.style.backgroundImage = toCss(wallpaperSVG(recipe, spec));
+            wp.style.filter = 'none';
+            $('grain').style.opacity = '0';
+          }
+          [...tiles.children].forEach((t) =>
+            t.setAttribute('data-on', !usingPhoto && t.dataset.id === recipe.id ? '1' : '0')
+          );
           $('o-light').textContent = Math.round(spec.light * 100) + '%';
           $('o-sat').textContent = Math.round(spec.sat * 100) + '%';
           $('o-grain').textContent = String(spec.grain);
+          $('btn-set').textContent = usingPhoto ? '用这张' : '设为本会话';
+          $('hint').textContent = usingPhoto
+            ? '这张只归本会话'
+            : currentChat()
+              ? '选一张，本会话马上用'
+              : '没拿到会话，先当预览';
+        }
+
+        /* ------------------------------------------------------ 照片这一侧 */
+        const noise = (() => {
+          let tile = null;
+          return function () {
+            if (tile) return tile;
+            const n = document.createElement('canvas');
+            n.width = n.height = 140;
+            const c = n.getContext('2d');
+            const im = c.createImageData(140, 140);
+            for (let i = 0; i < im.data.length; i += 4) {
+              const v = 190 + Math.floor(Math.random() * 66);
+              im.data[i] = im.data[i + 1] = im.data[i + 2] = v;
+              im.data[i + 3] = Math.floor(Math.random() * 210);
+            }
+            c.putImageData(im, 0, 0);
+            tile = n;
+            return tile;
+          };
+        })();
+
+        function grainOver(ctx, w, h, amount) {
+          const t = noise();
+          ctx.save();
+          ctx.globalAlpha = Math.min(0.9, (amount / 100) * 1.1);
+          for (let y = 0; y < h; y += t.height) {
+            for (let x = 0; x < w; x += t.width) ctx.drawImage(t, x, y);
+          }
+          ctx.restore();
+        }
+
+        /** 把照片按当前的明暗/饱和/颗粒烤成一张 JPEG。budget 是字符数上限。 */
+        function bakePhoto(budget, maxEdge, qStart) {
+          const img = photo.img;
+          const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+          let w = Math.max(2, Math.round(img.naturalWidth * scale));
+          let h = Math.max(2, Math.round(img.naturalHeight * scale));
+          const cv = document.createElement('canvas');
+          const ctx = cv.getContext('2d');
+          let q = qStart;
+          let last = '';
+          /* 同样 30 KB 里，宁可小一点也别把 q 压到 0.4——那样是块，不是糊。 */
+          for (let i = 0; i < 18; i++) {
+            cv.width = w;
+            cv.height = h;
+            ctx.clearRect(0, 0, w, h);
+            ctx.filter = `brightness(${spec.light}) saturate(${spec.sat})`;
+            ctx.drawImage(img, 0, 0, w, h);
+            ctx.filter = 'none';
+            if (spec.grain > 0) grainOver(ctx, w, h, spec.grain);
+            last = cv.toDataURL('image/jpeg', q);
+            if (last.length <= budget) return { dataUrl: last, w, h, ok: true };
+            if (q > 0.62) q = Math.max(0.62, q - 0.06);
+            else {
+              w = Math.round(w * 0.8);
+              h = Math.round(h * 0.8);
+              if (Math.min(w, h) < 240) return { dataUrl: last, w, h, ok: false };
+            }
+          }
+          return { dataUrl: last, w, h, ok: last.length <= budget };
+        }
+
+        function toneOfImage(img) {
+          const n = 24;
+          const cv = document.createElement('canvas');
+          cv.width = n;
+          cv.height = n;
+          const c = cv.getContext('2d');
+          c.drawImage(img, 0, 0, n, n);
+          const px = c.getImageData(0, 0, n, n).data;
+          let sum = 0;
+          for (let i = 0; i < px.length; i += 4) {
+            sum += (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255;
+          }
+          return sum / (px.length / 4) > 0.62 ? 'light' : 'dark';
+        }
+
+        function usePhoto(dataUrl, name) {
+          return new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              /* 预览用压到 1600 长边的版本，别把一张十几 MB 的原图塞进 CSS；
+                 烘焙仍然从原图取像素。 */
+              const maxEdge = 1600;
+              const sc = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+              let preview = dataUrl;
+              if (sc < 1) {
+                const cv = document.createElement('canvas');
+                cv.width = Math.round(img.naturalWidth * sc);
+                cv.height = Math.round(img.naturalHeight * sc);
+                cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+                preview = cv.toDataURL('image/jpeg', 0.92);
+              }
+              photo = { img, name: name || '自己的图', dataUrl: preview, tone: toneOfImage(img), w: img.naturalWidth, h: img.naturalHeight };
+              source = 'photo';
+              $('tabs').querySelectorAll('button').forEach((b) => b.setAttribute('data-on', b.dataset.src === 'photo' ? '1' : '0'));
+              $('tiles').hidden = true;
+              $('drop').hidden = true;
+              $('photo-row').hidden = false;
+              $('pname').textContent = `${photo.name} · ${photo.w}×${photo.h}`;
+              render();
+              resolve(true);
+            };
+            img.onerror = () => {
+              showToast('这张图打不开');
+              resolve(false);
+            };
+            img.src = dataUrl;
+          });
+        }
+
+        function readAs(file, how) {
+          return new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(fr.result);
+            fr.onerror = () => reject(fr.error || new Error('read failed'));
+            if (how === 'text') fr.readAsText(file);
+            else fr.readAsDataURL(file);
+          });
+        }
+
+        async function takeFile(file) {
+          if (!file) return;
+          const isSvg = /svg/i.test(file.type) || /\.svg$/i.test(file.name);
+          try {
+            if (isSvg) {
+              /* 导出的壁纸是「SVG 包着一张图」，拖回来等于还原，不用再选参数 */
+              const text = await readAs(file, 'text');
+              const m = text.match(/href="(data:image\/[^"]+)"/);
+              if (!m) {
+                showToast('这张 SVG 里没有图，配方请在「配方」里选');
+                return;
+              }
+              await usePhoto(m[1], file.name.replace(/\.svg$/i, ''));
+              showToast('从 SVG 还原了');
+              return;
+            }
+            if (!/^image\//.test(file.type)) {
+              showToast('这不是图片');
+              return;
+            }
+            const url = await readAs(file, 'data');
+            await usePhoto(url, file.name);
+          } catch (e) {
+            showToast('读不出来：' + String(e.message || e));
+          }
         }
 
         function buildTiles() {
@@ -687,6 +942,49 @@ ${pattern(recipe.pattern, lightBase)}
             tiles.appendChild(b);
           });
         }
+
+        /* ---------------------------------------------------------- 来源切换 */
+        function setSource(next) {
+          source = next;
+          $('tabs').querySelectorAll('button').forEach((b) => b.setAttribute('data-on', b.dataset.src === next ? '1' : '0'));
+          const isPhoto = next === 'photo';
+          $('tiles').hidden = isPhoto;
+          $('drop').hidden = !(isPhoto && !photo);
+          $('photo-row').hidden = !(isPhoto && photo);
+          render();
+        }
+
+        $('tabs').addEventListener('click', (ev) => {
+          const b = ev.target.closest('button[data-src]');
+          if (b) setSource(b.dataset.src);
+        });
+
+        $('drop').addEventListener('click', () => $('file').click());
+        $('btn-swap').addEventListener('click', () => $('file').click());
+        $('file').addEventListener('change', async (ev) => {
+          const f = ev.target.files && ev.target.files[0];
+          ev.target.value = '';
+          await takeFile(f);
+        });
+
+        ['dragenter', 'dragover'].forEach((t) =>
+          window.addEventListener(t, (ev) => {
+            ev.preventDefault();
+            $('drop').setAttribute('data-over', '1');
+          })
+        );
+        window.addEventListener('dragleave', (ev) => {
+          if (ev.relatedTarget) return;
+          $('drop').setAttribute('data-over', '0');
+        });
+        window.addEventListener('drop', async (ev) => {
+          ev.preventDefault();
+          $('drop').setAttribute('data-over', '0');
+          const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+          if (!f) return;
+          setSource('photo');
+          await takeFile(f);
+        });
 
         /* ------------------------------------------------------------ 会话 */
         const key = (id) => 'bg:' + id;
@@ -720,12 +1018,13 @@ ${pattern(recipe.pattern, lightBase)}
             } catch {
               continue;
             }
+            const isPhoto = v.kind === 'photo' && typeof v.image === 'string';
             const r = RECIPES.find((x) => x.id === v.recipe) || RECIPES[0];
             const chip = document.createElement('span');
             chip.className = 'chip';
             const sw = document.createElement('i');
             sw.className = 'sw';
-            sw.style.backgroundImage = toCss(wallpaperSVG(r, v.spec || spec));
+            sw.style.backgroundImage = isPhoto ? `url("${v.image}")` : toCss(wallpaperSVG(r, v.spec || spec));
             const label = document.createElement('span');
             label.textContent = v.name || k.slice(3);
             const del = document.createElement('button');
@@ -737,13 +1036,18 @@ ${pattern(recipe.pattern, lightBase)}
               showToast('这个会话用回默认');
             });
             chip.append(sw, label, del);
-            chip.addEventListener('click', (ev) => {
+            chip.addEventListener('click', async (ev) => {
               if (ev.target === del) return;
-              recipe = r;
-              spec = { ...spec, ...(v.spec || {}) };
+              spec = { ...spec, ...(v.spec || { light: 1, sat: 1, grain: 5 }) };
               $('k-light').value = String(Math.round(spec.light * 100));
               $('k-sat').value = String(Math.round(spec.sat * 100));
               $('k-grain').value = String(spec.grain);
+              if (isPhoto) {
+                await usePhoto(v.image, v.name || v.file || '自己的图');
+              } else {
+                recipe = r;
+                setSource('recipe');
+              }
               render();
             });
             saved.appendChild(chip);
@@ -751,24 +1055,62 @@ ${pattern(recipe.pattern, lightBase)}
         }
 
         /* ----------------------------------------------------------- actions */
+        const BYTE_LIMIT = 32 * 1024;
+        const byteLen = (s) => new TextEncoder().encode(s).length;
+
         $('btn-set').addEventListener('click', async () => {
           const id = currentChat();
           if (!id) return;
-          /* svg 也一起存：宿主想把这层铺到聊天后面时，不必会画图，
-             读出来直接当 background-image 用就行。 */
-          const payload = JSON.stringify({
-            recipe: recipe.id,
-            spec,
-            name: init.chatName || id,
-            svg: wallpaperSVG(recipe, spec),
-            at: new Date().toISOString(),
-          });
-          const r = await store.set(key(id), payload);
-          if (demo || r.ok) {
-            showToast(`「${recipe.name}」已设为「${init.chatName || id}」`);
-            await loadSaved();
-          } else {
-            showToast('存不下：' + (r.error || '宿主没回话'));
+          $('btn-set').disabled = true;
+          try {
+            let payload;
+            if (source === 'photo' && photo) {
+              /* 抽屉单个值上限 32 KiB：先烘 30 KB 以内的 JPEG，再量一次整条 JSON。
+                 压到不行就明说，不假装存下来了。 */
+              let budget = 28 * 1024;
+              let out = bakePhoto(budget, 1400, 0.82);
+              let body = () =>
+                JSON.stringify({
+                  kind: 'photo',
+                  image: out.dataUrl,
+                  w: out.w,
+                  h: out.h,
+                  tone: photo.tone,
+                  name: init.chatName || id,
+                  file: photo.name,
+                  spec,
+                  at: new Date().toISOString(),
+                });
+              while (byteLen(body()) > BYTE_LIMIT - 64 && out.ok) {
+                budget = Math.floor(budget * 0.75);
+                out = bakePhoto(budget, 1400, 0.7);
+              }
+              payload = body();
+              if (byteLen(payload) > BYTE_LIMIT - 64) {
+                showToast('这张压不进 32 KB，用「导出」留底吧');
+                return;
+              }
+            } else {
+              /* 配方：几 KB，顺手把 svg 也存进去，宿主不用会画图 */
+              payload = JSON.stringify({
+                kind: 'recipe',
+                recipe: recipe.id,
+                spec,
+                name: init.chatName || id,
+                svg: wallpaperSVG(recipe, spec),
+                at: new Date().toISOString(),
+              });
+            }
+            const r = await store.set(key(id), payload);
+            if (demo || r.ok) {
+              const what = source === 'photo' && photo ? `「${photo.name}」` : `「${recipe.name}」`;
+              showToast(`${what}已设为「${init.chatName || id}」`);
+              await loadSaved();
+            } else {
+              showToast('存不下：' + (r.error || '宿主没回话'));
+            }
+          } finally {
+            $('btn-set').disabled = !currentChat();
           }
         });
 
@@ -776,24 +1118,35 @@ ${pattern(recipe.pattern, lightBase)}
           const id = currentChat();
           if (!id) return;
           await store.del(key(id));
+          photo = null;
+          setSource('recipe');
           await loadSaved();
           showToast('这个会话用回默认');
         });
 
+        /** 导出：配方是那段 SVG；照片是「SVG 包着一张图」，拖回来能还原。 */
+        function exportedSVG() {
+          if (!(source === 'photo' && photo)) return wallpaperSVG(recipe, spec);
+          const out = bakePhoto(900 * 1024, 1800, 0.88);
+          return `<svg xmlns="http://www.w3.org/2000/svg" width="${out.w}" height="${out.h}" viewBox="0 0 ${out.w} ${out.h}" preserveAspectRatio="xMidYMid slice"><image href="${out.dataUrl}" width="${out.w}" height="${out.h}" preserveAspectRatio="xMidYMid slice"/></svg>`;
+        }
+
         $('btn-export').addEventListener('click', async () => {
+          const text = exportedSVG();
+          const slug = source === 'photo' && photo ? 'photo' : recipe.id;
           if (demo) {
-            const blob = new Blob([wallpaperSVG(recipe, spec)], { type: 'image/svg+xml' });
+            const blob = new Blob([text], { type: 'image/svg+xml' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
-            a.download = `wallpaper-${recipe.id}.svg`;
+            a.download = `wallpaper-${slug}.svg`;
             a.click();
             URL.revokeObjectURL(a.href);
             showToast('演示模式：直接下载了');
             return;
           }
           const r = await send('cc:file.save', {
-            text: wallpaperSVG(recipe, spec),
-            suggestedName: `wallpaper-${currentChat() || recipe.id}.svg`,
+            text,
+            suggestedName: `wallpaper-${currentChat() || slug}.svg`,
           });
           if (r.ok) showToast('已保存');
           else if (r.cancelled) showToast('取消了');
@@ -811,6 +1164,8 @@ ${pattern(recipe.pattern, lightBase)}
         /* -------------------------------------------------------------- boot */
         buildTiles();
         applyContext(init);
+        setSource('recipe');
+        $('grain').style.backgroundImage = `url("${noise().toDataURL()}")`;
         render();
 
         window.addEventListener('message', async (ev) => {
@@ -825,26 +1180,31 @@ ${pattern(recipe.pattern, lightBase)}
             const raw = await store.get(key(currentChat()));
             /* 换到一个没设过壁纸的会话时回到默认那张——上一个会话的选择不能
                跟过来，否则「设为本会话」会悄悄复制别人的图。 */
+            photo = null;
             if (!raw) {
               recipe = RECIPES[0];
               spec = { light: 1, sat: 1, grain: 5 };
               $('k-light').value = '100';
               $('k-sat').value = '100';
               $('k-grain').value = '5';
-              render();
-            }
-            if (raw) {
+              setSource('recipe');
+            } else {
               try {
                 const v = JSON.parse(raw);
-                const r = RECIPES.find((x) => x.id === v.recipe);
-                if (r) recipe = r;
                 if (v.spec) spec = { ...spec, ...v.spec };
                 $('k-light').value = String(Math.round(spec.light * 100));
                 $('k-sat').value = String(Math.round(spec.sat * 100));
                 $('k-grain').value = String(spec.grain);
-                render();
+                if (v.kind === 'photo' && typeof v.image === 'string') {
+                  await usePhoto(v.image, v.file || v.name || '自己的图');
+                } else {
+                  const r = RECIPES.find((x) => x.id === v.recipe);
+                  if (r) recipe = r;
+                  setSource('recipe');
+                }
               } catch {
                 /* 存坏了就当没设过，不挡人 */
+                setSource('recipe');
               }
             }
             await loadSaved();
