@@ -1630,7 +1630,16 @@ function onFrame(ev) {
   }
   if (!f || f.v !== 1 || f.game !== S.gameId) return;
   const from = ev.from;
-  if (from) S.peers.set(from, { name: f.by || '', at: Date.now(), side: f.side ?? null });
+  if (from) {
+    // 合并而不是覆盖：走子帧不带 side，整条替换会把已知座位抹掉，
+    // 对面于是被算成旁观者（显示「旁观 1」）直到下一次 hello。
+    const prev = S.peers.get(from);
+    S.peers.set(from, {
+      name: f.by || prev?.name || '',
+      at: Date.now(),
+      side: f.side ?? prev?.side ?? null,
+    });
+  }
 
   switch (f.type) {
     case 'hello':
@@ -1642,6 +1651,15 @@ function onFrame(ev) {
         // 先到先得：已被别人占着就不改
         if (!S.sides[f.side] || S.sides[f.side] === f.by) {
           S.sides[f.side] = f.by || sideLabel(f.side);
+          // 顺手把这个人的座位记进 peers：不然要等下一次 hello 心跳
+          // （最长 20 秒）才不再把对面的棋手算成旁观。
+          if (from) {
+            const peer = S.peers.get(from);
+            if (peer) {
+              peer.side = f.side;
+              peer.at = Date.now();
+            }
+          }
           renderAll();
           save();
         }
