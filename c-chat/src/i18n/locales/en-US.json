@@ -17,7 +17,17 @@
     "deleteActiveWarning": "This is the active account: deleting it switches to another account and shows its login page",
     "deleteDone": "Account deleted"
   },
-  "app": {
+  "assistant": {
+    "tasksTitle": "Some tasks were missed",
+    "tasksHint": "Runs missed while the app was closed are not caught up automatically — one is a guess, many is spam. Pick what to do.",
+    "missedRuns": "{{count}} runs missed",
+    "runNow": "Run now",
+    "skipOne": "Skip this one",
+    "skipAll": "Skip all",
+    "later": "Later",
+    "inviteToGroup": "Add the assistant",
+    "joinedGroup": "Assistant joined the group"
+  },  "app": {
     "name": "C-Chat",
     "tagline": "Decentralized Encrypted Communication"
   },

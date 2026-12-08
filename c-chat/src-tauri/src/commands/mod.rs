@@ -1022,3 +1022,77 @@ pub fn finish_restore(app: tauri::AppHandle) {
     // reopened), so restart the application to complete the restore.
     app.restart();
 }
+
+// ---------------------------------------------------------------------------
+// Local assistant (卡 A / 卡 B)
+// ---------------------------------------------------------------------------
+
+/// 把助手拉进群。名字里的 assistant 是主语：这条 Join op 用助手自己的密钥签，
+/// 不是用户代签——名单校验签名的 issuer，代签就是伪造。
+#[tauri::command]
+pub fn assistant_join_group(
+    mgr: State<'_, Arc<AccountManager>>,
+    group_id: i64,
+) -> Result<(), String> {
+    let state = mgr.current();
+    crate::assistant::join_group(&state, group_id)
+}
+
+/// 全部定时任务（含「待处理」的），前端据此决定要不要弹窗。
+#[tauri::command]
+pub fn get_assistant_tasks(mgr: State<'_, Arc<AccountManager>>) -> Vec<crate::assistant::tasks::Task> {
+    let state = mgr.current();
+    crate::assistant::tasks::list(&state.db)
+}
+
+#[tauri::command]
+pub fn create_assistant_task(
+    mgr: State<'_, Arc<AccountManager>>,
+    title: String,
+    chat_id: String,
+    chat_type: String,
+    prompt: String,
+    schedule: String,
+) -> Result<crate::assistant::tasks::Task, String> {
+    let state = mgr.current();
+    crate::assistant::tasks::create(
+        &state.db,
+        &title,
+        &chat_id,
+        &chat_type,
+        &prompt,
+        &schedule,
+        chrono::Local::now(),
+    )
+}
+
+/// 用户对待处理任务的动作：run / skip / pause / resume / delete。
+#[tauri::command]
+pub fn assistant_task_action(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    task_id: String,
+    action: String,
+) -> Result<(), String> {
+    let act = crate::assistant::tasks::Action::parse(&action)?;
+    let state = mgr.current();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::assistant::tasks::act(&state, &app, &task_id, act).await {
+            tracing::warn!(task = %task_id, error = %e, "assistant task action failed");
+        }
+    });
+    Ok(())
+}
+
+/// 「全部跳过」——弹窗上必须有这一个，否则欠三个任务就要点三次。
+#[tauri::command]
+pub fn assistant_skip_all_tasks(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let state = mgr.current();
+    tauri::async_runtime::spawn(async move {
+        crate::assistant::tasks::skip_all_pending(&state, &app).await;
+    });
+    Ok(())
+}

@@ -89,7 +89,11 @@ export default function Setup() {
       const profile = await api.setupUser(username.trim(), password, avatarType, avatarData);
       setProfile(profile);
       const store = useAppStore.getState();
-      await Promise.all([store.refreshFriends(), store.refreshGroups()]);
+      await Promise.all([
+        store.refreshFriends(),
+        store.refreshGroups(),
+        store.refreshAssistantTasks(),
+      ]);
       setStage('main');
     } catch (e) {
       setError(String(e));

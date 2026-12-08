@@ -12,6 +12,7 @@ import GroupPanel from '../components/GroupPanel';
 import GlobalSearchBar from '../components/GlobalSearchBar';
 import SettingsModal from '../components/SettingsModal';
 import SafetyCodeDialog from '../components/SafetyCodeDialog';
+import AssistantTasksDialog from '../components/AssistantTasksDialog';
 import AccountSwitcher from '../components/AccountSwitcher';
 import ExtensionSidebar, { type SidebarViewItem } from '../components/ExtensionSidebar';
 import ExtensionFrame from '../components/ExtensionFrame';
@@ -292,6 +293,7 @@ export default function Main() {
       {/* Overlays */}
       <SettingsModal />
       <SafetyCodeDialog />
+      <AssistantTasksDialog />
       {toast && (
         <div
           className={`fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl text-sm text-white shadow-lg z-50 cursor-pointer select-none ${

@@ -27,6 +27,9 @@ export default function GroupSettingsModal({
 }) {
   const { t } = useTranslation();
   const profile = useAppStore((s) => s.profile);
+  const assistantPeer = useAppStore(
+    (s) => s.friends.find((f) => f.kind === 'assistant')?.peer_id,
+  );
   const refreshGroups = useAppStore((s) => s.refreshGroups);
   const showToast = useAppStore((s) => s.showToast);
 
@@ -253,9 +256,23 @@ export default function GroupSettingsModal({
                 );
               })}
             </div>
+            {/* The assistant joins as itself (its own key signs the Join op), so
+                it shows up as an ordinary member that simply never comes
+                online. Only offered while it is not already in the roster. */}
+            {assistantPeer && !members.some((m) => m.peer_id === assistantPeer) && (
+              <button
+                className="mt-2 text-[11px] text-primary hover:underline"
+                onClick={() =>
+                  run(
+                    () => api.assistantJoinGroup(group.id),
+                    t('assistant.joinedGroup'),
+                  )
+                }
+              >
+                {t('assistant.inviteToGroup')}
+              </button>
+            )}
           </div>
-
-          {/* History sync policy (admin+) */}
           {isAdmin && (
             <div className="flex items-center justify-between">
               <div>

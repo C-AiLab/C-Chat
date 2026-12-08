@@ -12,6 +12,7 @@ import {
   EVENTS,
   listenEvent,
   type AccountSwitchPhase,
+  type AssistantTask,
   type DiscoveredPeer,
   type FileProgress,
   type FileStatusInfo,
@@ -117,6 +118,8 @@ interface AppStore {
   friends: FriendRow[];
   discovered: DiscoveredPeer[];
   groups: GroupRow[];
+  /** Assistant scheduled tasks (卡 B). Refreshed on login and after any action. */
+  assistantTasks: AssistantTask[];
   activeChat: ActiveChat | null;
   /** chat id -> messages in ascending order */
   messages: Record<string, MessageRow[]>;
@@ -193,6 +196,11 @@ interface AppStore {
   refreshFriends: () => Promise<void>;
   refreshDiscovered: () => Promise<void>;
   refreshGroups: () => Promise<void>;
+  refreshAssistantTasks: () => Promise<void>;
+  /** Act on one pending task, then re-read the list. `run` posts a message. */
+  assistantTaskAction: (taskId: string, action: 'run' | 'skip' | 'pause' | 'resume' | 'delete') => Promise<void>;
+  /** 「全部跳过」——清零所有待处理任务。 */
+  assistantSkipAllTasks: () => Promise<void>;
   openChat: (chat: ActiveChat) => Promise<void>;
   loadMessages: (chatId: string) => Promise<void>;
   /** Prepend one older history page to a chat (infinite scroll upward). */
@@ -285,6 +293,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   friends: [],
   discovered: [],
   groups: [],
+  assistantTasks: [],
   activeChat: null,
   messages: {},
   unread: {},
@@ -448,6 +457,35 @@ export const useAppStore = create<AppStore>((set, get) => ({
       set({ groups });
     } catch (e) {
       console.error(e);
+    }
+  },
+
+  refreshAssistantTasks: async () => {
+    try {
+      const assistantTasks = await api.getAssistantTasks();
+      set({ assistantTasks });
+    } catch (e) {
+      console.error(e);
+    }
+  },
+
+  assistantTaskAction: async (taskId, action) => {
+    try {
+      await api.assistantTaskAction(taskId, action);
+      // The backend runs the action in the background; the message it may post
+      // arrives through NEW_MESSAGE. Only the task list needs re-reading.
+      await get().refreshAssistantTasks();
+    } catch (e) {
+      get().showToast(String(e), 'err');
+    }
+  },
+
+  assistantSkipAllTasks: async () => {
+    try {
+      await api.assistantSkipAllTasks();
+      await get().refreshAssistantTasks();
+    } catch (e) {
+      get().showToast(String(e), 'err');
     }
   },
 
@@ -791,7 +829,11 @@ function registerEventHandlers(
           switching: false,
           unread: loadPersistedUnread(profile.peer_id),
         }));
-        Promise.all([get().refreshFriends(), get().refreshGroups()])
+        Promise.all([
+          get().refreshFriends(),
+          get().refreshGroups(),
+          get().refreshAssistantTasks(),
+        ])
           .then(() => {
             set(() => ({ stage: 'main' }));
             get().refreshDiscovered();

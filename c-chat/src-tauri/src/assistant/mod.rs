@@ -24,6 +24,9 @@ use crate::db::Database;
 use crate::messaging;
 use crate::{events, AppState};
 
+/// 定时任务（卡 B）：表、调度循环、冷启动补偿。
+pub mod tasks;
+
 /// 好友栏里显示的默认名字（可被 `assistant_name` 设置覆盖）。
 pub const DEFAULT_NAME: &str = "本地助手";
 
@@ -119,7 +122,7 @@ fn pixel_avatar() -> String {
 
 /// 用户给助手发了一条消息：生成回复并落库。
 ///
-/// 卡 A 只回显。要接模型（卡 B），只改这个函数体，签名和调用点都不动。
+/// 卡 A 只回显。要接模型（卡 C），只改 `respond` 这个函数体，签名和调用点都不动。
 pub async fn on_user_message<R: Runtime>(
     state: &Arc<AppState>,
     app: &tauri::AppHandle<R>,
@@ -129,24 +132,65 @@ pub async fn on_user_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
+    let reply = respond(text);
+    deliver(&state.db, app, &peer, "direct", &peer, &name, &reply);
+}
 
+/// 群里有人（就是用户本人）发了一条消息，而助手在这个群里：本地回一条。
+///
+/// 群聊的 `chat_id` 是 topic 而不是 peer id，这是 GroupPayload 定下的口径，
+/// 所以落库时要显式带上 `chat_type = "group"`，否则会话按单聊去查，消息会
+/// 出现在一个不存在的好友会话里。
+pub async fn on_group_message<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    topic: &str,
+    text: &str,
+) {
+    let Some(peer) = peer_of(&state.db) else {
+        return;
+    };
+    let name = display_name(&state.db);
+    let reply = respond(text);
+    deliver(&state.db, app, topic, "group", &peer, &name, &reply);
+}
+
+/// 到点执行的定时任务：把任务正文当成一条"用户发来的指令"跑一遍。
+pub async fn on_scheduled<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    chat_id: &str,
+    chat_type: &str,
+    prompt: &str,
+) {
+    let Some(peer) = peer_of(&state.db) else {
+        return;
+    };
+    let name = display_name(&state.db);
+    let reply = respond(prompt);
+    deliver(&state.db, app, chat_id, chat_type, &peer, &name, &reply);
+}
+
+/// 唯一的"说什么"的地方。卡 C 把这里换成模型调用，落库/事件/路由都不用动。
+fn respond(text: &str) -> String {
     let trimmed = text.trim();
-    let reply = if trimmed.is_empty() {
+    if trimmed.is_empty() {
         "（你发了个空消息）".to_string()
     } else {
         format!("收到：{trimmed}")
-    };
-    deliver_reply(&state.db, app, &peer, &name, &reply);
+    }
 }
 
-/// 把助手的回复写成一条普通收件消息。
+/// 把助手的一条发言写成普通消息行。
 ///
 /// 走 `insert_message_with_mentions`（可指定 sender）+ `NEW_MESSAGE` 事件，
 /// 于是未读角标、引用、转发、搜索、渲染全部天然可用——前端不需要认识"助手"。
-fn deliver_reply<R: Runtime>(
+fn deliver<R: Runtime>(
     db: &Database,
     app: &tauri::AppHandle<R>,
-    peer: &str,
+    chat_id: &str,
+    chat_type: &str,
+    sender: &str,
     name: &str,
     reply: &str,
 ) {
@@ -154,9 +198,9 @@ fn deliver_reply<R: Runtime>(
     let msg_id = uuid::Uuid::new_v4().to_string();
     let row = messaging::insert_message_with_mentions(
         db,
-        peer,
-        "direct",
-        peer,
+        chat_id,
+        chat_type,
+        sender,
         name,
         "text",
         reply,
@@ -166,6 +210,55 @@ fn deliver_reply<R: Runtime>(
         &[],
     );
     events::emit_event(app, events::NEW_MESSAGE, &row);
+}
+
+/// 助手是不是这个群的成员。是就返回它的 peer id。
+///
+/// 认群成员表，不认"主题里带没带助手"之类的约定：它要么是按签名名单加进去
+/// 的正规成员，要么根本不在，中间没有模糊状态。
+pub fn in_group(db: &Database, group_id: i64) -> Option<String> {
+    let peer = peer_of(db)?;
+    crate::groups::role_of(db, group_id, &peer).map(|_| peer)
+}
+
+/// 把助手拉进群。
+///
+/// 关键点：这条 Join 用**助手自己的密钥**签（issuer = 助手 peer id），不是
+/// 以用户名义代签。名单是签名的，别人校验的是 issuer 的签名，所以助手在群里
+/// 就是一个合法的、独立的成员——只不过它永远不上线，也收不到别人的消息。
+/// 代价是别的成员只看到一个"一直离线"的人，好处是不用改名单格式、不用升
+/// roster 协议版本，旧客户端也能正常校验。
+pub fn join_group(state: &Arc<AppState>, group_id: i64) -> Result<(), String> {
+    let group = crate::groups::get_group(&state.db, group_id).ok_or("group not found")?;
+    if group.disbanded {
+        return Err("group is disbanded".into());
+    }
+    let peer = peer_of(&state.db).ok_or("assistant not available")?;
+    if crate::groups::role_of(&state.db, group_id, &peer).is_some() {
+        return Ok(());
+    }
+    let identity = crate::crypto::Identity::load_or_generate(&state.data_dir.join(KEY_FILE))
+        .map_err(|e| format!("assistant identity unavailable: {e}"))?;
+    let op = crate::groups::sign_op(
+        &identity,
+        &peer,
+        &group.topic,
+        (group.roster_version + 1) as u64,
+        crate::groups::OpKind::Join {
+            username: display_name(&state.db),
+            founder: false,
+        },
+    );
+    crate::groups::apply_op(&state.db, &op, &state.peer_id_str)?;
+    if let Some(op_key) = messaging::group_op_key(state, group_id) {
+        messaging::publish_group_op(state, &group.topic, &op_key, &op);
+    }
+    info!(
+        group = group_id,
+        peer = %crate::logging::redact_peer_id(&peer),
+        "Local assistant joined the group roster"
+    );
+    Ok(())
 }
 
 #[cfg(test)]
@@ -328,5 +421,153 @@ mod route_tests {
         assert!(!reply.is_sent, "对用户来说是收到的");
         assert_eq!(reply.sender_username, DEFAULT_NAME);
         assert_eq!(reply.chat_type, "direct");
+    }
+
+    /// 卡 B：群里只有自己和助手时，消息不该往 gossip 上发（没人能回执，
+    /// 只会挂到超时再被判失败），助手的回复也落在群会话里。
+    #[tokio::test]
+    async fn a_group_with_only_the_assistant_is_delivered_locally() {
+        let (state, mut net_rx) = isolated_state();
+        ensure(&state).expect("助手身份");
+
+        let (info, _genesis) = crate::groups::create_group(
+            &state.db,
+            &state.identity,
+            &state.peer_id_str,
+            "我",
+            "只有助手",
+        )
+        .expect("建群");
+        let group_id = info.row.id;
+        let topic = info.row.topic.clone();
+
+        join_group(&state, group_id).expect("拉助手进群");
+        assert!(in_group(&state.db, group_id).is_some());
+        // 进群那条 Join 会广播，先把广播抽干，免得干扰下面"没出网"的断言。
+        while net_rx.try_recv().is_ok() {}
+
+        let app = tauri::test::mock_app();
+        let sent = crate::messaging::send_group_typed(
+            &state,
+            app.handle(),
+            &topic,
+            "text",
+            "群里有人吗",
+            vec![],
+        )
+        .await
+        .expect("发群消息");
+        assert_eq!(
+            sent.delivery_state, "sent",
+            "没有远端成员就不该等回执"
+        );
+        assert!(
+            net_rx.try_recv().is_err(),
+            "只有自己和助手的群不该往 gossip 上发消息"
+        );
+
+        let rows = crate::messaging::get_messages(&state.db, &topic, 20, 0);
+        let reply = rows
+            .iter()
+            .find(|m| m.chat_type == "group" && m.sender_peer_id != state.peer_id_str)
+            .expect("助手要在群里回一条");
+        assert_eq!(reply.content, "收到：群里有人吗");
+        assert_eq!(reply.chat_id, topic);
+    }
+
+    /// 卡 B：到点跑一班；再 tick 一次不能重复发（run key 幂等）。
+    #[tokio::test]
+    async fn a_due_task_fires_once_and_never_twice() {
+        let (state, _net_rx) = isolated_state();
+        let peer = ensure(&state).expect("助手身份");
+        let task = super::tasks::create(
+            &state.db,
+            "早报",
+            &peer,
+            "direct",
+            "早报正文",
+            "daily:09:00",
+            chrono::Local::now(),
+        )
+        .expect("建任务");
+
+        // 把下一班拨到过去，模拟"到点了没人管"。
+        let past = (chrono::Local::now() - chrono::Duration::minutes(5)).to_rfc3339();
+        state
+            .db
+            .execute(
+                "UPDATE assistant_tasks SET next_run_at = ?2 WHERE task_id = ?1",
+                &[&task.task_id, &past],
+            )
+            .unwrap();
+
+        let app = tauri::test::mock_app();
+        super::tasks::tick(&state, app.handle()).await;
+        super::tasks::tick(&state, app.handle()).await;
+
+        let rows = crate::messaging::get_messages(&state.db, &peer, 50, 0);
+        let fired = rows
+            .iter()
+            .filter(|m| m.sender_peer_id == peer && m.content == "收到：早报正文")
+            .count();
+        assert_eq!(fired, 1, "同一班只能发一次");
+
+        let next: String = state
+            .db
+            .query_row(
+                "SELECT next_run_at FROM assistant_tasks WHERE task_id = ?1",
+                &[&task.task_id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let next = chrono::DateTime::parse_from_rfc3339(&next).unwrap();
+        assert!(next > chrono::Local::now(), "下一班必须落在未来");
+    }
+
+    /// 卡 B：错过不止一班时不自动补，转「待处理」且持久化，聊天里一条都不发。
+    #[tokio::test]
+    async fn missed_runs_turn_pending_instead_of_flooding_the_chat() {
+        let (state, _net_rx) = isolated_state();
+        let peer = ensure(&state).expect("助手身份");
+        let task = super::tasks::create(
+            &state.db,
+            "早报",
+            &peer,
+            "direct",
+            "早报正文",
+            "daily:09:00",
+            chrono::Local::now(),
+        )
+        .expect("建任务");
+
+        let three_days_ago =
+            (chrono::Local::now() - chrono::Duration::days(3)).to_rfc3339();
+        state
+            .db
+            .execute(
+                "UPDATE assistant_tasks SET last_run_at = ?2, next_run_at = ?2 WHERE task_id = ?1",
+                &[&task.task_id, &three_days_ago],
+            )
+            .unwrap();
+
+        let app = tauri::test::mock_app();
+        super::tasks::resume(&state, app.handle()).await;
+
+        let row: (String, i64) = state
+            .db
+            .query_row(
+                "SELECT state, missed FROM assistant_tasks WHERE task_id = ?1",
+                &[&task.task_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "pending", "欠了不止一班要转待处理");
+        assert!(row.1 >= 2, "欠的班数要记下来，实际 {}", row.1);
+
+        let rows = crate::messaging::get_messages(&state.db, &peer, 50, 0);
+        assert!(
+            !rows.iter().any(|m| m.sender_peer_id == peer),
+            "待处理期间不该往聊天里灌消息"
+        );
     }
 }

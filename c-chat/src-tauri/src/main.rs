@@ -849,6 +849,9 @@ fn run_app() -> Result<(), String> {
                 network::run_network(state_for_setup, handle_for_network, net_rx).await;
                 error!("Network loop exited");
             });
+            // 定时任务的心跳。它自己读「当前账户状态」，所以切账号不用重启它；
+            // 换账户时第一次 tick 会先对新状态做一次冷启动补偿。
+            assistant::tasks::spawn(handle.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -865,6 +868,11 @@ fn run_app() -> Result<(), String> {
             commands::global_search,
             commands::remove_friend,
             commands::get_discovered_peers,
+            commands::assistant_join_group,
+            commands::get_assistant_tasks,
+            commands::create_assistant_task,
+            commands::assistant_task_action,
+            commands::assistant_skip_all_tasks,
             commands::create_group,
             commands::issue_invite_code,
             commands::revoke_invite_code,

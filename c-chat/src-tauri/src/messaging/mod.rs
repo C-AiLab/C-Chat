@@ -980,10 +980,22 @@ pub async fn send_group_typed<R: Runtime>(
     };
     network::sign_group_payload(&state.identity, &mut payload);
 
+    // 助手在群里：它没有对端进程，gossip 上的消息永远到不了它，所以在宿主内
+    // 直接分叉。这一步跟网络状态无关——离线时助手照样该回。
+    if crate::assistant::in_group(&state.db, group_id).is_some() {
+        crate::assistant::on_group_message(state, app, topic, content).await;
+    }
+
     // A group consisting only of us is trivially delivered; otherwise wait for
-    // a receipt from at least one member.
-    let member_count = groups::get_members(&state.db, group_id).len();
-    if member_count <= 1 {
+    // a receipt from at least one member. The local assistant is a roster
+    // member but not a remote peer: counting it would publish to nobody, wait
+    // out the receipt timeout and end up marked failed.
+    let remote_members = groups::get_members(&state.db, group_id)
+        .into_iter()
+        .filter(|m| m.peer_id != state.peer_id_str)
+        .filter(|m| !crate::assistant::is_local(&state.db, &m.peer_id))
+        .count();
+    if remote_members == 0 {
         mark_message_sent(state, app, row.id);
         return Ok(get_message(&state.db, row.id).unwrap_or(row));
     }

@@ -152,6 +152,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("014_permission_layers", PERMISSION_LAYERS_SQL),
     ("015_extension_folders", EXTENSION_FOLDERS_SQL),
     ("016_friend_kind", FRIEND_KIND_SQL),
+    ("017_assistant_tasks", ASSISTANT_TASKS_SQL),
 ];
 
 // Migration 013 (card 6): per-extension key/value storage.
@@ -432,6 +433,42 @@ CREATE INDEX IF NOT EXISTS idx_plugin_audit_plugin ON plugin_audit(plugin_id, at
 const FRIEND_KIND_SQL: &str = r#"
 ALTER TABLE friends ADD COLUMN kind TEXT NOT NULL DEFAULT 'friend'
     CHECK (kind IN ('friend', 'assistant'));
+"#;
+
+// Migration 017 (卡 B): assistant scheduled tasks.
+//
+// Two tables, because they answer two different questions:
+//   * assistant_tasks     — "下一次该在什么时候、现在是什么状态"（可变，一行一个任务）
+//   * assistant_task_runs — "这一班到底处理过没有"（只增不改，run_key 主键）
+//
+// The run log is what makes catch-up idempotent: a crash between "message sent"
+// and "next_run_at advanced" replays into a primary-key conflict instead of a
+// duplicate message. `state` carries the persisted 待处理 flag (`pending`) plus
+// how many runs were missed, so a restart still shows the same pending work.
+const ASSISTANT_TASKS_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS assistant_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL DEFAULT '',
+    chat_id TEXT NOT NULL,
+    chat_type TEXT NOT NULL DEFAULT 'direct',
+    prompt TEXT NOT NULL,
+    schedule TEXT NOT NULL,
+    next_run_at TEXT NOT NULL,
+    last_run_at TEXT,
+    state TEXT NOT NULL DEFAULT 'active'
+        CHECK (state IN ('active', 'pending', 'paused', 'done')),
+    missed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_tasks_state ON assistant_tasks(state, next_run_at);
+CREATE TABLE IF NOT EXISTS assistant_task_runs (
+    run_key TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    planned_at TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('sent', 'skipped')),
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 "#;
 
 // ---------------------------------------------------------------------------

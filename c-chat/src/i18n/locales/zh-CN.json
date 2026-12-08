@@ -17,7 +17,17 @@
     "deleteActiveWarning": "这是当前登录的账号：删除后会立刻切到另一个账号，并显示它的登录页",
     "deleteDone": "账号已删除"
   },
-  "app": {
+  "assistant": {
+    "tasksTitle": "有任务错过了执行",
+    "tasksHint": "应用关着的时候错过的班次不会自动补——补一次是猜，补一串是灌水。选一个处理方式。",
+    "missedRuns": "错过 {{count}} 次",
+    "runNow": "现在补",
+    "skipOne": "跳过这次",
+    "skipAll": "全部跳过",
+    "later": "稍后处理",
+    "inviteToGroup": "把助手拉进群",
+    "joinedGroup": "助手已进群"
+  },  "app": {
     "name": "C-Chat",
     "tagline": "去中心化加密通信"
   },

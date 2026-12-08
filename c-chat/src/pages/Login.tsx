@@ -110,7 +110,11 @@ export default function Login() {
       const profile = await api.login(password);
       setProfile(profile);
       const store = useAppStore.getState();
-      await Promise.all([store.refreshFriends(), store.refreshGroups()]);
+      await Promise.all([
+        store.refreshFriends(),
+        store.refreshGroups(),
+        store.refreshAssistantTasks(),
+      ]);
       setStage('main');
     } catch (e) {
       setError(String(e).includes('wrong') ? t('login.wrongPassword') : String(e));

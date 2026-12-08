@@ -45,6 +45,29 @@ export interface FriendRow {
   kind: 'friend' | 'assistant';
 }
 
+/** A scheduled request to the local assistant (卡 B). */
+export interface AssistantTask {
+  id: number;
+  task_id: string;
+  title: string;
+  /** peer id for direct chats, topic for groups — same id `messages.chat_id` uses. */
+  chat_id: string;
+  chat_type: 'direct' | 'group';
+  prompt: string;
+  /** `daily:HH:MM` or `once:<RFC3339>`. */
+  schedule: string;
+  next_run_at: string;
+  last_run_at: string | null;
+  /**
+   * `pending` is the persisted "missed more than one run while the app was
+   * closed" state: nothing is auto-caught-up, the user decides. It survives a
+   * restart, which is exactly why the modal can be shown on launch.
+   */
+  state: 'active' | 'pending' | 'paused' | 'done';
+  /** How many runs were missed while pending. */
+  missed: number;
+}
+
 export interface GroupRow {
   id: number;
   name: string;
@@ -568,6 +591,23 @@ export const api = {
     invoke<GlobalSearchResults>('global_search', { query }),
   removeFriend: (peerId: string) => invoke<void>('remove_friend', { peerId }),
   getDiscoveredPeers: () => invoke<DiscoveredPeer[]>('get_discovered_peers'),
+
+  // Local assistant (卡 A/B). The assistant is a normal accepted friend row with
+  // `kind: 'assistant'`, so nothing here is about identity — only about the
+  // pieces that genuinely live outside the message table.
+  assistantJoinGroup: (groupId: number) =>
+    invoke<void>('assistant_join_group', { groupId }),
+  getAssistantTasks: () => invoke<AssistantTask[]>('get_assistant_tasks'),
+  createAssistantTask: (args: {
+    title: string;
+    chatId: string;
+    chatType: 'direct' | 'group';
+    prompt: string;
+    schedule: string;
+  }) => invoke<AssistantTask>('create_assistant_task', args),
+  assistantTaskAction: (taskId: string, action: 'run' | 'skip' | 'pause' | 'resume' | 'delete') =>
+    invoke<void>('assistant_task_action', { taskId, action }),
+  assistantSkipAllTasks: () => invoke<void>('assistant_skip_all_tasks'),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>
