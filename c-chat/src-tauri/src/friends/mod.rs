@@ -29,15 +29,25 @@ pub struct FriendRow {
     /// in the database would be a lie the moment the app starts.
     #[serde(default = "default_link")]
     pub link: String,
+    /// What this contact is: `friend` (a real peer) or `assistant` (the
+    /// account's own local AI assistant). Read-only classification — the
+    /// frontend only uses it to badge the row and to skip actions that make no
+    /// sense for a peer that never goes on the wire (e.g. "remove friend").
+    #[serde(default = "default_kind")]
+    pub kind: String,
 }
 
 fn default_link() -> String {
     "offline".to_string()
 }
 
+fn default_kind() -> String {
+    "friend".to_string()
+}
+
 fn row_from_db(db: &Database, peer_id: String) -> Option<FriendRow> {
     db.query_row(
-        "SELECT peer_id, username, avatar_type, avatar_data, is_accepted, is_incoming
+        "SELECT peer_id, username, avatar_type, avatar_data, is_accepted, is_incoming, kind
          FROM friends WHERE peer_id = ?1",
         &[&peer_id],
         |r| Ok(FriendRow {
@@ -49,6 +59,7 @@ fn row_from_db(db: &Database, peer_id: String) -> Option<FriendRow> {
             is_incoming: r.get::<_, i64>(5)? != 0,
             online: false,
             link: default_link(),
+            kind: r.get::<_, Option<String>>(6)?.unwrap_or_else(default_kind),
         }),
     )
     .ok()
@@ -136,13 +147,19 @@ pub fn update_seen_profile(db: &Database, profile: &Profile, peer_id: String) {
 }
 
 pub fn remove_friend(db: &Database, peer_id: String) {
+    // 本地助手不是"对端删除我"能发生的关系，也不会因为删行消失（下一次建
+    // AppState 会重新种回来）。与其留下一个"删了又回来"的鬼影，直接拒绝。
+    if crate::assistant::is_local(db, &peer_id) {
+        info!("Refusing to remove the local assistant from the contact list");
+        return;
+    }
     let _ = db.execute("DELETE FROM friends WHERE peer_id = ?1", &[&peer_id]);
 }
 
 /// All friends (accepted) plus pending requests.
 pub fn get_friends(db: &Database) -> Vec<FriendRow> {
     db.query_all(
-        "SELECT peer_id, username, avatar_type, avatar_data, is_accepted, is_incoming
+        "SELECT peer_id, username, avatar_type, avatar_data, is_accepted, is_incoming, kind
          FROM friends ORDER BY added_at DESC",
         &[],
         |r| Ok(FriendRow {
@@ -154,6 +171,7 @@ pub fn get_friends(db: &Database) -> Vec<FriendRow> {
             is_incoming: r.get::<_, i64>(5)? != 0,
             online: false,
             link: default_link(),
+            kind: r.get::<_, Option<String>>(6)?.unwrap_or_else(default_kind),
         }),
     )
     .unwrap_or_default()
@@ -192,6 +210,25 @@ mod tests {
             ed_pub: "AAAA".to_string(),
             x_pub: "BBBB".to_string(),
         }
+    }
+
+    /// 助手行删不掉：它不是一个可能"删了还回来"的对端，而是一个会在下次
+    /// 建 AppState 时被重新种回来的本地联系人。删行只会让人以为成功了。
+    #[test]
+    fn the_local_assistant_cannot_be_removed() {
+        let db = temp_db("assistant-immutable");
+        let peer = crate::network::peer_id_from_ed_secret(&[21u8; 32]);
+        db.execute(
+            "INSERT INTO friends (peer_id, username, public_key, is_accepted, is_incoming, kind)
+             VALUES (?1, '本地助手', X'', 1, 0, 'assistant')",
+            &[&peer],
+        )
+        .unwrap();
+        crate::user::set_setting(&db, "assistant_peer", &peer);
+
+        remove_friend(&db, peer.clone());
+        assert!(is_friend(&db, &peer), "助手必须还在通讯录里");
+        assert_eq!(get_friends(&db)[0].kind, "assistant");
     }
 
     #[test]
@@ -278,8 +315,10 @@ mod link_tests {
             is_incoming: false,
             online: false,
             link: default_link(),
+            kind: default_kind(),
         };
         let json = serde_json::to_string(&row).unwrap();
         assert!(json.contains("\"link\":\"offline\""), "{json}");
+        assert!(json.contains("\"kind\":\"friend\""), "{json}");
     }
 }

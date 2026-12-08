@@ -385,7 +385,8 @@
     "linkDirect": "直连（打洞成功）",
     "linkRelay": "经中继（打洞失败，走第三方或自定义中继）",
     "linkFailed": "连接失败（之前能连上，这次没连上）",
-    "linkOffline": "对方不在线"
+    "linkOffline": "对方不在线",
+    "assistantBadge": "AI"
   },
   "groups": {
     "alreadyJoined": "你已经在这个群里了",

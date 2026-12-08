@@ -151,6 +151,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("013_extension_storage", EXTENSION_STORAGE_SQL),
     ("014_permission_layers", PERMISSION_LAYERS_SQL),
     ("015_extension_folders", EXTENSION_FOLDERS_SQL),
+    ("016_friend_kind", FRIEND_KIND_SQL),
 ];
 
 // Migration 013 (card 6): per-extension key/value storage.
@@ -419,6 +420,18 @@ CREATE TABLE IF NOT EXISTS plugin_audit (
     at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_plugin_audit_plugin ON plugin_audit(plugin_id, at);
+"#;
+
+// Migration 016 (卡 A): contact kind. The local assistant is stored as an
+// ordinary accepted friend row — that is what makes the whole chat surface
+// (session, wallpaper, quoting, search, unread) work without a single special
+// case. `kind` is the only marker that separates it from a real peer, and it
+// is a persisted classification, not a lookup of the "assistant peer" setting:
+// the frontend must be able to badge a row that arrives in a friend list
+// snapshot, without knowing any account-level secret.
+const FRIEND_KIND_SQL: &str = r#"
+ALTER TABLE friends ADD COLUMN kind TEXT NOT NULL DEFAULT 'friend'
+    CHECK (kind IN ('friend', 'assistant'));
 "#;
 
 // ---------------------------------------------------------------------------

@@ -35,6 +35,14 @@ export interface FriendRow {
    * the last dial failed) or `offline`. Read from the transport, never stored.
    */
   link: 'direct' | 'relay' | 'failed' | 'offline';
+  /**
+   * `friend` for a real peer, `assistant` for the account's own local AI
+   * assistant. The assistant is a real accepted friend row (that is what makes
+   * every chat feature work on it), so this field is the only thing that tells
+   * the two apart — it drives the badge and hides actions that would need a
+   * remote process to answer.
+   */
+  kind: 'friend' | 'assistant';
 }
 
 export interface GroupRow {

@@ -131,6 +131,10 @@ pub fn build_account_state(dir: &Path) -> anyhow::Result<(Arc<AppState>, mpsc::U
         net_status: std::sync::Mutex::new("connecting".to_string()),
         telemetry,
     });
+    // 本地助手：身份文件 + friends 行。幂等，切账号时跟着新 AppState 走。
+    // 放在这里而不是登录流程里，是因为助手属于"账户状态"而不是"会话状态"。
+    let _ = crate::assistant::ensure(&state);
+
     info!(account = %account_id, "Account state built");
     Ok((state, net_rx))
 }

@@ -223,6 +223,12 @@ pub fn get_friends(mgr: State<'_, Arc<AccountManager>>) -> Vec<friends::FriendRo
     let mut list = friends::get_friends(&state.db);
     let online = state.online.lock().expect("online mutex");
     for f in list.iter_mut() {
+        // 本地助手没有对端连接，但永远可用：别让它在好友栏里显示成灰的离线条目。
+        if crate::assistant::is_local(&state.db, &f.peer_id) {
+            f.online = true;
+            f.link = "direct".to_string();
+            continue;
+        }
         f.online = online.contains(&f.peer_id);
         let kind = state.link_of(&f.peer_id);
         f.link = match (f.online, kind) {

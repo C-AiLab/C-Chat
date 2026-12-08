@@ -385,7 +385,8 @@
     "linkDirect": "Direct (hole punch worked)",
     "linkRelay": "Via relay (punch failed; third-party or custom relay)",
     "linkFailed": "Connection failed (they were reachable before)",
-    "linkOffline": "Offline"
+    "linkOffline": "Offline",
+    "assistantBadge": "AI"
   },
   "groups": {
     "alreadyJoined": "You are already in this group",

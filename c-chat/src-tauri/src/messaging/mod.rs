@@ -606,6 +606,17 @@ pub async fn send_direct_typed<R: Runtime>(
     );
     events::emit_event(app, events::NEW_MESSAGE, &row);
 
+    // 本地助手：本账户自己人，不出网。
+    //
+    // 必须卡在 ensure_session 之前——助手没有对端进程，握手等不到任何回应，
+    // is_online 也永远为假（消息会掉进离线队列重试）。这里直接转向宿主内的
+    // 助手运行时，回包走同一条落库 + NEW_MESSAGE 事件路径。
+    if crate::assistant::is_local(&state.db, peer_id) {
+        mark_message_sent(state, app, row.id);
+        crate::assistant::on_user_message(state, app, content).await;
+        return Ok(get_message(&state.db, row.id).unwrap_or(row));
+    }
+
     let privacy = state.is_privacy_mode();
     match ensure_session(state, peer.clone()).await {
         Ok(session) => {

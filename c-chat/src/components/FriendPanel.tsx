@@ -230,6 +230,14 @@ export default function FriendPanel() {
             >
               <Avatar type={f.avatar_type} data={f.avatar_data} name={f.username} size={36} />
               <span className="text-sm flex-1 truncate">{f.username}</span>
+              {f.kind === 'assistant' && (
+                <span
+                  className="shrink-0 text-[10px] px-1 rounded bg-primary/10 text-primary"
+                  title={t('friends.assistantBadge')}
+                >
+                  {t('friends.assistantBadge')}
+                </span>
+              )}
               {(unread[f.peer_id] ?? 0) > 0 && (
                 <span className="min-w-5 h-5 px-1 rounded-full bg-primary text-white text-[11px] flex items-center justify-center">
                   {unread[f.peer_id]}
@@ -242,16 +250,21 @@ export default function FriendPanel() {
                 title={t(LINK_KEY[f.link] ?? LINK_KEY.offline)}
                 aria-label={t(LINK_KEY[f.link] ?? LINK_KEY.offline)}
               />
-              <button
-                className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md hover:bg-red-500/10 text-text-secondary hover:text-red-500 text-xs transition-all"
-                title={t('friends.removeFriend')}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  remove(f.peer_id);
-                }}
-              >
-                ✕
-              </button>
+              {/* The assistant has no remote process: a "remove friend" would
+                  send a request nobody answers, and the row is reseeded on the
+                  next launch anyway. Badge it, don't let it be deleted. */}
+              {f.kind !== 'assistant' && (
+                <button
+                  className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md hover:bg-red-500/10 text-text-secondary hover:text-red-500 text-xs transition-all"
+                  title={t('friends.removeFriend')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    remove(f.peer_id);
+                  }}
+                >
+                  ✕
+                </button>
+              )}
             </div>
           ))
         )}
