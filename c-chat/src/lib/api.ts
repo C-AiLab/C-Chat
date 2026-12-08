@@ -45,6 +45,14 @@ export interface FriendRow {
   kind: 'friend' | 'assistant';
 }
 
+/** Public half of the assistant's model config (卡 C). The key itself never
+ *  leaves the backend: `has_key` only says whether one is sealed on disk. */
+export interface AssistantConfig {
+  base_url: string;
+  model: string;
+  has_key: boolean;
+}
+
 /** A scheduled request to the local assistant (卡 B). */
 export interface AssistantTask {
   id: number;
@@ -608,6 +616,11 @@ export const api = {
   assistantTaskAction: (taskId: string, action: 'run' | 'skip' | 'pause' | 'resume' | 'delete') =>
     invoke<void>('assistant_task_action', { taskId, action }),
   assistantSkipAllTasks: () => invoke<void>('assistant_skip_all_tasks'),
+  getAssistantConfig: () => invoke<AssistantConfig>('get_assistant_config'),
+  /** `apiKey: null` keeps the stored key; `''` clears it. */
+  setAssistantConfig: (baseUrl: string, model: string, apiKey: string | null) =>
+    invoke<void>('set_assistant_config', { baseUrl, model, apiKey }),
+  clearAssistantKey: () => invoke<void>('clear_assistant_key'),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>

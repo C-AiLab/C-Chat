@@ -26,7 +26,14 @@
     "skipAll": "全部跳过",
     "later": "稍后处理",
     "inviteToGroup": "把助手拉进群",
-    "joinedGroup": "助手已进群"
+    "joinedGroup": "助手已进群",
+    "modelSection": "AI 助手 · 模型",
+    "modelHint": "填 OpenAI 兼容接口地址即可，例如 https://api.deepseek.com/v1。Key 只以密文存在本账户目录，不进设置、不进配置导出。",
+    "baseUrlPlaceholder": "接口地址，如 https://api.deepseek.com/v1",
+    "modelPlaceholder": "模型名，如 deepseek-chat",
+    "keySaved": "已保存 key（留空则保持不变）",
+    "keyPlaceholder": "API Key",
+    "clearKey": "清除 key"
   },  "app": {
     "name": "C-Chat",
     "tagline": "去中心化加密通信"

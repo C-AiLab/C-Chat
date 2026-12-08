@@ -613,7 +613,14 @@ pub async fn send_direct_typed<R: Runtime>(
     // 助手运行时，回包走同一条落库 + NEW_MESSAGE 事件路径。
     if crate::assistant::is_local(&state.db, peer_id) {
         mark_message_sent(state, app, row.id);
-        crate::assistant::on_user_message(state, app, content).await;
+        // 回复不在这条发送路径上等：配了模型之后它可能跑几十秒，而用户按回车
+        // 后应该立刻看到自己那句话，而不是盯着一个不动的输入框。
+        let st = state.clone();
+        let handle = app.clone();
+        let text = content.to_string();
+        tokio::spawn(async move {
+            crate::assistant::on_user_message(&st, &handle, &text).await;
+        });
         return Ok(get_message(&state.db, row.id).unwrap_or(row));
     }
 
@@ -983,7 +990,14 @@ pub async fn send_group_typed<R: Runtime>(
     // 助手在群里：它没有对端进程，gossip 上的消息永远到不了它，所以在宿主内
     // 直接分叉。这一步跟网络状态无关——离线时助手照样该回。
     if crate::assistant::in_group(&state.db, group_id).is_some() {
-        crate::assistant::on_group_message(state, app, topic, content).await;
+        // 同样不阻塞发送：群消息先出网，助手的回复晚一点落库也没关系。
+        let st = state.clone();
+        let handle = app.clone();
+        let topic = topic.to_string();
+        let text = content.to_string();
+        tokio::spawn(async move {
+            crate::assistant::on_group_message(&st, &handle, &topic, &text).await;
+        });
     }
 
     // A group consisting only of us is trivially delivered; otherwise wait for

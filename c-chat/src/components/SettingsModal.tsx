@@ -78,6 +78,14 @@ export default function SettingsModal() {
     }
   };
 
+  // 卡 C：助手模型配置。key 只在"用户这次要改"的时候才进 React state，
+  // 读回来的永远只有 has_key —— 后端不回传 key，前端也就没机会把它打日志。
+  const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiModel, setAiModel] = useState('');
+  const [aiKey, setAiKey] = useState('');
+  const [aiHasKey, setAiHasKey] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+
   const [backupPw, setBackupPw] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
   // Card 1: optionally carry the environment (.ccconfig) inside the backup.
@@ -105,9 +113,46 @@ export default function SettingsModal() {
           setRelay(addr ?? '');
         })
         .catch(() => {});
+      api
+        .getAssistantConfig()
+        .then((cfg) => {
+          setAiBaseUrl(cfg.base_url);
+          setAiModel(cfg.model);
+          setAiHasKey(cfg.has_key);
+          setAiKey('');
+        })
+        .catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
+
+  const saveAssistant = async () => {
+    setAiBusy(true);
+    try {
+      // `null` = 保留原 key（用户这次没打算改它）；只有真敲了东西才覆盖。
+      // 想清空走旁边的「清除 key」，避免"保存一下地址"顺手把 key 抹掉。
+      await api.setAssistantConfig(aiBaseUrl.trim(), aiModel.trim(), aiKey.trim() || null);
+      const cfg = await api.getAssistantConfig();
+      setAiHasKey(cfg.has_key);
+      setAiKey('');
+      showToast(t('settings.saved'), 'ok');
+    } catch (e) {
+      showToast(String(e), 'err');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const clearAssistantKey = async () => {
+    try {
+      await api.clearAssistantKey();
+      setAiHasKey(false);
+      setAiKey('');
+      showToast(t('settings.saved'), 'ok');
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
 
   if (!open_ || !profile) return null;
 
@@ -264,6 +309,47 @@ export default function SettingsModal() {
               >
                 {t('settings.languageEn')}
               </button>
+            </div>
+          </div>
+
+          {/* Local assistant: model endpoint (卡 C) */}
+          <div>
+            <h3 className="text-sm font-medium mb-1">{t('assistant.modelSection')}</h3>
+            <p className="text-[11px] text-text-secondary mb-2">{t('assistant.modelHint')}</p>
+            <div className="space-y-2">
+              <input
+                className="input-field text-xs w-full"
+                value={aiBaseUrl}
+                onChange={(e) => setAiBaseUrl(e.target.value)}
+                placeholder={t('assistant.baseUrlPlaceholder')}
+                spellCheck={false}
+              />
+              <input
+                className="input-field text-xs w-full"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder={t('assistant.modelPlaceholder')}
+                spellCheck={false}
+              />
+              <input
+                className="input-field text-xs w-full"
+                type="password"
+                autoComplete="off"
+                value={aiKey}
+                onChange={(e) => setAiKey(e.target.value)}
+                placeholder={aiHasKey ? t('assistant.keySaved') : t('assistant.keyPlaceholder')}
+                spellCheck={false}
+              />
+              <div className="flex gap-2 pt-1">
+                <button className="btn-secondary text-xs" disabled={aiBusy} onClick={saveAssistant}>
+                  {t('settings.save')}
+                </button>
+                {aiHasKey && (
+                  <button className="btn-secondary text-xs" onClick={clearAssistantKey}>
+                    {t('assistant.clearKey')}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

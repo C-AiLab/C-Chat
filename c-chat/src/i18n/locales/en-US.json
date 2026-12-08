@@ -26,7 +26,14 @@
     "skipAll": "Skip all",
     "later": "Later",
     "inviteToGroup": "Add the assistant",
-    "joinedGroup": "Assistant joined the group"
+    "joinedGroup": "Assistant joined the group",
+    "modelSection": "Assistant · model",
+    "modelHint": "Any OpenAI-compatible endpoint works, e.g. https://api.openai.com/v1. The key is stored encrypted in this account's folder — never in settings, never in config export.",
+    "baseUrlPlaceholder": "Endpoint, e.g. https://api.openai.com/v1",
+    "modelPlaceholder": "Model, e.g. gpt-4o-mini",
+    "keySaved": "Key saved (leave blank to keep it)",
+    "keyPlaceholder": "API key",
+    "clearKey": "Clear key"
   },  "app": {
     "name": "C-Chat",
     "tagline": "Decentralized Encrypted Communication"

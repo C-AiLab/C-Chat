@@ -27,6 +27,9 @@ use crate::{events, AppState};
 /// 定时任务（卡 B）：表、调度循环、冷启动补偿。
 pub mod tasks;
 
+/// 模型接入（卡 C）：key 密封存储 + OpenAI 兼容调用。
+pub mod llm;
+
 /// 好友栏里显示的默认名字（可被 `assistant_name` 设置覆盖）。
 pub const DEFAULT_NAME: &str = "本地助手";
 
@@ -132,7 +135,7 @@ pub async fn on_user_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(text);
+    let reply = respond(state, text).await;
     deliver(&state.db, app, &peer, "direct", &peer, &name, &reply);
 }
 
@@ -151,7 +154,7 @@ pub async fn on_group_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(text);
+    let reply = respond(state, text).await;
     deliver(&state.db, app, topic, "group", &peer, &name, &reply);
 }
 
@@ -167,17 +170,38 @@ pub async fn on_scheduled<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(prompt);
+    let reply = respond(state, prompt).await;
     deliver(&state.db, app, chat_id, chat_type, &peer, &name, &reply);
 }
 
-/// 唯一的"说什么"的地方。卡 C 把这里换成模型调用，落库/事件/路由都不用动。
-fn respond(text: &str) -> String {
+/// 唯一的"说什么"的地方。
+///
+/// 配好 key 就走模型；没配就回显 —— 回显不是敷衍，是"装完就能对话"的底线：
+/// 设置页还没填东西的时候，用户至少应该看到自己说的话被收到了，而不是一个
+/// 永远不回的空白会话。
+async fn respond(state: &Arc<AppState>, text: &str) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        "（你发了个空消息）".to_string()
-    } else {
-        format!("收到：{trimmed}")
+        return "（你发了个空消息）".to_string();
+    }
+
+    let Some((base_url, model, key)) =
+        llm::ready(&state.db, &state.data_dir, &state.identity)
+    else {
+        return format!("收到：{trimmed}");
+    };
+
+    let prompt = trimmed.to_string();
+    // 阻塞客户端不能占 tokio 的工作线程：一次模型调用可能几十秒。
+    let joined = tokio::task::spawn_blocking(move || {
+        llm::complete(&base_url, &key, &model, &prompt)
+    })
+    .await;
+
+    match joined {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(e)) => format!("（模型调用失败：{e}）"),
+        Err(e) => format!("（模型调用被中断：{e}）"),
     }
 }
 
@@ -382,6 +406,23 @@ mod route_tests {
         (state, net_rx)
     }
 
+    /// 回复是异步落库的（发送路径不等模型），所以断言前要等它出现。
+    async fn wait_for<F>(mut pred: F, timeout_ms: u64) -> bool
+    where
+        F: FnMut() -> bool,
+    {
+        let start = std::time::Instant::now();
+        loop {
+            if pred() {
+                return true;
+            }
+            if start.elapsed().as_millis() as u64 > timeout_ms {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
+
     #[tokio::test]
     async fn a_message_to_the_assistant_is_answered_inside_the_host() {
         let (state, mut net_rx) = isolated_state();
@@ -412,11 +453,21 @@ mod route_tests {
             "助手消息不能出现在出网队列里"
         );
 
+        let replied = wait_for(
+            || {
+                crate::messaging::get_messages(&state.db, &peer, 20, 0)
+                    .iter()
+                    .any(|m| m.sender_peer_id == peer)
+            },
+            3000,
+        )
+        .await;
+        assert!(replied, "助手要回一条");
         let rows = crate::messaging::get_messages(&state.db, &peer, 20, 0);
         let reply = rows
             .iter()
             .find(|m| m.sender_peer_id == peer)
-            .expect("助手要回一条");
+            .unwrap();
         assert_eq!(reply.content, "收到：你好");
         assert!(!reply.is_sent, "对用户来说是收到的");
         assert_eq!(reply.sender_username, DEFAULT_NAME);
@@ -466,11 +517,21 @@ mod route_tests {
             "只有自己和助手的群不该往 gossip 上发消息"
         );
 
+        let replied = wait_for(
+            || {
+                crate::messaging::get_messages(&state.db, &topic, 20, 0)
+                    .iter()
+                    .any(|m| m.chat_type == "group" && m.sender_peer_id != state.peer_id_str)
+            },
+            3000,
+        )
+        .await;
+        assert!(replied, "助手要在群里回一条");
         let rows = crate::messaging::get_messages(&state.db, &topic, 20, 0);
         let reply = rows
             .iter()
             .find(|m| m.chat_type == "group" && m.sender_peer_id != state.peer_id_str)
-            .expect("助手要在群里回一条");
+            .unwrap();
         assert_eq!(reply.content, "收到：群里有人吗");
         assert_eq!(reply.chat_id, topic);
     }
@@ -505,6 +566,16 @@ mod route_tests {
         super::tasks::tick(&state, app.handle()).await;
         super::tasks::tick(&state, app.handle()).await;
 
+        let delivered = wait_for(
+            || {
+                crate::messaging::get_messages(&state.db, &peer, 50, 0)
+                    .iter()
+                    .any(|m| m.sender_peer_id == peer)
+            },
+            3000,
+        )
+        .await;
+        assert!(delivered, "到点的任务要发一条");
         let rows = crate::messaging::get_messages(&state.db, &peer, 50, 0);
         let fired = rows
             .iter()

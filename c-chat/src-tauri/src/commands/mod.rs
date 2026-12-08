@@ -1096,3 +1096,37 @@ pub fn assistant_skip_all_tasks(
     });
     Ok(())
 }
+
+/// 助手模型配置的"可公开部分"：地址、模型名、有没有 key。key 本身永不回传。
+#[tauri::command]
+pub fn get_assistant_config(
+    mgr: State<'_, Arc<AccountManager>>,
+) -> crate::assistant::llm::Config {
+    let state = mgr.current();
+    crate::assistant::llm::config(&state.db, &state.data_dir)
+}
+
+/// 保存配置。`api_key` 传 None = 只改地址/模型，保留已有 key；传空串 = 清掉。
+#[tauri::command]
+pub fn set_assistant_config(
+    mgr: State<'_, Arc<AccountManager>>,
+    base_url: String,
+    model: String,
+    api_key: Option<String>,
+) -> Result<(), String> {
+    let state = mgr.current();
+    crate::assistant::llm::set_config(
+        &state.db,
+        &state.data_dir,
+        &state.identity,
+        &base_url,
+        &model,
+        api_key.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn clear_assistant_key(mgr: State<'_, Arc<AccountManager>>) {
+    let state = mgr.current();
+    crate::assistant::llm::clear_key(&state.data_dir);
+}

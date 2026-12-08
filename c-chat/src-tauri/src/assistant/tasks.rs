@@ -286,7 +286,18 @@ async fn run_occurrence<R: Runtime>(
         debug!(task = %task.task_id, "Scheduled run already recorded; skipping duplicate");
         return;
     }
-    crate::assistant::on_scheduled(state, app, &task.chat_id, &task.chat_type, &task.prompt).await;
+    // 交付放到后台：一次模型调用可能几十秒，调度循环不能陪着它卡住。
+    // 这一班已经占住了 run key，所以即便进程随后崩掉，重启也不会重发。
+    {
+        let st = state.clone();
+        let handle = app.clone();
+        let chat_id = task.chat_id.clone();
+        let chat_type = task.chat_type.clone();
+        let prompt = task.prompt.clone();
+        tokio::spawn(async move {
+            crate::assistant::on_scheduled(&st, &handle, &chat_id, &chat_type, &prompt).await;
+        });
+    }
     let _ = state.db.execute(
         "UPDATE assistant_tasks SET last_run_at = ?2 WHERE task_id = ?1",
         &[&task.task_id, &planned.to_rfc3339()],
