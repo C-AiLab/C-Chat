@@ -69,6 +69,8 @@ export default function SettingsModal() {
   const [suggestions, setSuggestions] = useState<
     { name: string; reason: string }[]
   >([]);
+  /** 多包建议时默认折起来：一行计数，点开才看是谁在说话。 */
+  const [suggestOpen, setSuggestOpen] = useState(false);
   /** 卡 G：包贡献到设置页的整块内容。门没开、包没开，这里就不会有东西。 */
   const [sections, setSections] = useState<
     { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
@@ -451,22 +453,44 @@ export default function SettingsModal() {
               />
             </button>
           </div>
-          {/* 建议行：一个包就点名道姓说清理由，多个包只数个数。开关就在上面，
-              按钮等于用户自己拨一下 —— 它不是安装流程的一部分，也不弹窗。 */}
+          {/* 建议行：一个包就点名道姓说清理由；多个包先给个数，点开再看到底是谁
+              在劝、劝的理由。开关就在上面，按钮等于用户自己拨一下 —— 它不是
+              安装流程的一部分，也不弹窗。 */}
           {suggestions.length > 0 && (
-            <div className="-mt-1 ml-0 text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
-              <span className="truncate">
-                {suggestions.length === 1
-                  ? t('settings.resideSuggestOne', {
+            <div className="-mt-1 ml-0 text-[11px] text-text-secondary">
+              <div className="flex items-center gap-2 flex-wrap">
+                {suggestions.length === 1 ? (
+                  <span className="truncate">
+                    {t('settings.resideSuggestOne', {
                       name: suggestions[0].name,
                       reason: suggestions[0].reason,
-                    })
-                  : t('settings.resideSuggestMany', { count: suggestions.length })}
-              </span>
-              {!reside && (
-                <button className="btn-chip text-[10px] !px-2 !py-0.5" onClick={toggleReside}>
-                  {t('settings.resideSuggestTurnOn')}
-                </button>
+                    })}
+                  </span>
+                ) : (
+                  <button
+                    className="flex items-center gap-1 hover:text-text-primary transition-colors"
+                    aria-expanded={suggestOpen}
+                    onClick={() => setSuggestOpen((v) => !v)}
+                  >
+                    <span>{t('settings.resideSuggestMany', { count: suggestions.length })}</span>
+                    <span className="text-[9px] opacity-70">{suggestOpen ? '▾' : '▸'}</span>
+                  </button>
+                )}
+                {!reside && (
+                  <button className="btn-chip text-[10px] !px-2 !py-0.5" onClick={toggleReside}>
+                    {t('settings.resideSuggestTurnOn')}
+                  </button>
+                )}
+              </div>
+              {suggestions.length > 1 && suggestOpen && (
+                <ul className="mt-1 space-y-0.5 pl-1">
+                  {suggestions.map((s) => (
+                    <li key={s.name} className="flex gap-1.5">
+                      <span className="text-text-primary shrink-0">{s.name}</span>
+                      <span className="truncate">{s.reason}</span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           )}
