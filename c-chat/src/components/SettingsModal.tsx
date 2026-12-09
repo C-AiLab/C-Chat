@@ -181,6 +181,27 @@ export default function SettingsModal() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
 
+  // 这三个输入框的 Ctrl+V 由宿主自己读剪贴板，而不是交给 WebView。
+  // 原因很具体：WebView 的粘贴偶尔会交出一份旧快照，于是"刚复制的 URL"
+  // 粘出来是"上一个复制的 API key"。自己读，至少读的是此刻剪贴板里的字。
+  const pasteInto =
+    (setter: (v: string) => void) => async (e: React.ClipboardEvent<HTMLInputElement>) => {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      try {
+        const text = await api.readClipboard();
+        setter(el.value.slice(0, start) + text + el.value.slice(end));
+        requestAnimationFrame(() => {
+          const caret = start + text.length;
+          el.setSelectionRange(caret, caret);
+        });
+      } catch (err) {
+        showToast(String(err), 'err');
+      }
+    };
+
   const saveAssistant = async () => {
     setAiBusy(true);
     try {
@@ -394,6 +415,7 @@ export default function SettingsModal() {
                 className="input-field text-xs w-full"
                 value={aiBaseUrl}
                 onChange={(e) => setAiBaseUrl(e.target.value)}
+                onPaste={pasteInto(setAiBaseUrl)}
                 placeholder={t('assistant.baseUrlPlaceholder')}
                 spellCheck={false}
               />
@@ -401,6 +423,7 @@ export default function SettingsModal() {
                 className="input-field text-xs w-full"
                 value={aiModel}
                 onChange={(e) => setAiModel(e.target.value)}
+                onPaste={pasteInto(setAiModel)}
                 placeholder={t('assistant.modelPlaceholder')}
                 spellCheck={false}
               />
@@ -410,6 +433,7 @@ export default function SettingsModal() {
                 autoComplete="off"
                 value={aiKey}
                 onChange={(e) => setAiKey(e.target.value)}
+                onPaste={pasteInto(setAiKey)}
                 placeholder={aiHasKey ? t('assistant.keySaved') : t('assistant.keyPlaceholder')}
                 spellCheck={false}
               />

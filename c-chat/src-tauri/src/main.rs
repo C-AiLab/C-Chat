@@ -881,6 +881,7 @@ fn run_app() -> Result<(), String> {
             commands::test_assistant_connection,
             commands::set_close_to_tray,
             commands::copy_text,
+            commands::read_clipboard,
             commands::create_group,
             commands::issue_invite_code,
             commands::revoke_invite_code,

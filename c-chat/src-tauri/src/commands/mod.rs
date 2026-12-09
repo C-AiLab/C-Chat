@@ -1165,3 +1165,13 @@ pub fn copy_text(text: String) -> Result<usize, String> {
     let mut board = crate::ext::clipboard::System;
     crate::ext::clipboard::write_host(&mut board, &text)
 }
+
+/// 宿主自己界面上的"粘贴"：把用户按 Ctrl+V 时剪贴板里**此刻**的文字交回来。
+///
+/// WebView 的粘贴有时会交出一份旧快照（我们复现不了，但用户能看见），所以
+/// 设置页那几个输入框改成自己读。这是用户按下粘贴键的当场授权，不需要票据。
+#[tauri::command]
+pub fn read_clipboard() -> Result<String, String> {
+    let mut board = crate::ext::clipboard::System;
+    crate::ext::clipboard::read_host(&mut board)
+}

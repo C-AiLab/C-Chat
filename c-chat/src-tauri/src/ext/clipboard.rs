@@ -262,6 +262,16 @@ pub fn write_host(board: &mut dyn Board, text: &str) -> Result<usize, String> {
     Ok(text.chars().count())
 }
 
+/// 宿主界面上的"粘贴"读哪一份文字。
+///
+/// 和插件那条 read 的区别只有一个：没有票据。用户是亲手按下 Ctrl+V 的，
+/// 这一次读取就是他自己的动作，不需要再问一遍。
+pub fn read_host(board: &mut dyn Board) -> Result<String, String> {
+    board
+        .get()
+        .ok_or_else(|| "the clipboard holds no text right now".to_string())
+}
+
 /// True when the clipboard still holds exactly what the package put there.
 /// Anything else — a newer write, another app, a manual copy — means hands off.
 pub fn should_take_back(current: Option<&str>, written: &str) -> bool {

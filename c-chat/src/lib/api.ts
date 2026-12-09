@@ -654,6 +654,8 @@ export const api = {
   setCloseToTray: (on: boolean) => invoke<void>('set_close_to_tray', { on }),
   /** 宿主自己的复制。走 Rust 的剪贴板，不走 WebView 的 —— 后者会静默失败。 */
   copyText: (text: string) => invoke<number>('copy_text', { text }),
+  /** 宿主自己的粘贴：读剪贴板此刻的文字（用户按 Ctrl+V 就是授权）。 */
+  readClipboard: () => invoke<string>('read_clipboard'),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>
