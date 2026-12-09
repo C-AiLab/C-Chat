@@ -120,6 +120,19 @@ pub struct PermissionInfo {
     pub each_time: bool,
 }
 
+/// 卡 G：一个贡献点，宿主侧的样子。`url` 由宿主拼，`reachable` 说实话：
+/// 包没开、门没给，chip 就不该出现（而不是出现了点开一片空白）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ContributionInfo {
+    pub slot: String,
+    pub view: String,
+    pub title: String,
+    pub url: String,
+    pub reachable: bool,
+    /// `not-enabled` | `needs-grant` | ""
+    pub blocked: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandInfo {
     pub id: String,
@@ -219,6 +232,8 @@ pub struct ExtensionEntry {
     pub fault_note: String,
     pub views: Vec<ViewInfo>,
     pub permissions: Vec<PermissionInfo>,
+    /// 卡 G：这个包往宿主界面上放的入口。
+    pub contributions: Vec<ContributionInfo>,
     /// Present only when the package ships a wasm logic module.
     pub logic: Option<LogicInfo>,
     /// Rooms the package declared for the realtime band (empty = no channel).
@@ -256,6 +271,7 @@ impl ExtensionEntry {
             fault_note: note,
             views: Vec::new(),
             permissions: Vec::new(),
+            contributions: Vec::new(),
             logic: None,
             realtime: Vec::new(),
             rooms: Vec::new(),
@@ -515,6 +531,39 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
         "not-enabled".to_string()
     };
 
+    let contributions = manifest
+        .contributions
+        .iter()
+        .filter_map(|c| {
+            let view = manifest.views.iter().find(|v| v.id == c.view)?;
+            let gate = manifest::slot_permission(&c.slot)?;
+            let granted = stored
+                .iter()
+                .find(|(p, _)| p == gate)
+                .map(|(_, s)| s == "allow")
+                .unwrap_or(false);
+            let (reachable, blocked) = if !is_enabled {
+                (false, "not-enabled".to_string())
+            } else if !granted {
+                (false, "needs-grant".to_string())
+            } else {
+                (true, String::new())
+            };
+            Some(ContributionInfo {
+                slot: c.slot.clone(),
+                view: c.view.clone(),
+                title: if c.title.trim().is_empty() {
+                    view.title.clone()
+                } else {
+                    c.title.clone()
+                },
+                url: serve::view_url(&manifest.id, &view.entry),
+                reachable,
+                blocked,
+            })
+        })
+        .collect();
+
     ExtensionEntry {
         id: manifest.id.clone(),
         name: manifest.name.clone(),
@@ -539,6 +588,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             })
             .collect(),
         permissions,
+        contributions,
         logic: manifest.logic.as_ref().map(|l| LogicInfo {
             entry: l.entry.clone(),
             events: l.events.clone(),
@@ -1444,6 +1494,75 @@ mod tests {
                 "views":[{{"id":"main","title":"Notes","container":"sidebar","entry":"panel.html"}}],
                 "permissions":[{perms}]}}"#
         )
+    }
+
+    /// 卡 G：贡献点是入口，不是权限。它出现与否，取决于包开着、门给了。
+    #[test]
+    fn a_contribution_appears_only_when_its_package_and_door_allow_it() {
+        let fx = fixture("contrib");
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""ui:canvas""#).replace(
+                r#""permissions":["ui:canvas"]}"#,
+                r#""permissions":["ui:canvas"],"contributions":[{"slot":"chat.header","view":"main","title":"笔记"}]}"#,
+            ),
+        );
+
+        // 装好但没开：入口不该出现——一个点开是空白的 chip 比没有更糟。
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].contributions.len(), 1);
+        assert!(!list[0].contributions[0].reachable);
+        assert_eq!(list[0].contributions[0].blocked, "not-enabled");
+        assert_eq!(list[0].contributions[0].title, "笔记");
+        assert!(list[0].contributions[0].url.contains("ccasset"));
+
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(
+            list[0].contributions[0].reachable,
+            "ui:canvas 是 L1，装好即开"
+        );
+
+        set_permission(&fx.db, "cc.notes", "ui:canvas", "deny").unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(!list[0].contributions[0].reachable);
+        assert_eq!(list[0].contributions[0].blocked, "needs-grant");
+    }
+
+    /// 写错一个槽位、指错一个视图、或者没声明背后的门，都要在装的时候说清楚。
+    #[test]
+    fn a_contribution_must_name_a_real_slot_a_real_view_and_its_door() {
+        let cases = [
+            (
+                r#""ui:canvas","ui:sidebar""#,
+                r#"{"slot":"chat.toolbar","view":"main"}"#,
+                "unknown slot",
+            ),
+            (
+                r#""ui:canvas","ui:sidebar""#,
+                r#"{"slot":"chat.header","view":"nope"}"#,
+                "does not declare",
+            ),
+            (
+                r#""ui:sidebar""#,
+                r#"{"slot":"chat.header","view":"main"}"#,
+                "needs the `ui:canvas` permission",
+            ),
+        ];
+        for (perms, contrib, expected) in cases {
+            let fx = fixture("contrib-bad");
+            let manifest = notes_manifest(perms).replace(
+                r#""permissions":["# ,
+                &format!(r#""contributions":[{contrib}],"permissions":["#),
+            );
+            install(&fx, "cc.notes", &manifest);
+            let err = scan_at(&fx.db, &fx.root)[0].fault_note.clone();
+            assert!(
+                err.contains(expected),
+                "expected `{expected}` in `{err}` for {contrib}"
+            );
+        }
     }
 
     /// 卡 E：`restricted` 是"开着，但只在你圈的范围里"。

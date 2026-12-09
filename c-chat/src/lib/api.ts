@@ -410,6 +410,17 @@ export interface ExtensionPermissionInfo {
   scopes?: string[];
 }
 
+/** 卡 G：一个 UI 贡献点（宿主已解析好的样子）。 */
+export interface ExtensionContributionInfo {
+  slot: 'chat.header' | 'settings.section' | string;
+  view: string;
+  title: string;
+  url: string;
+  reachable: boolean;
+  /** not-enabled | needs-grant | '' */
+  blocked: string;
+}
+
 export interface ExtensionCommandInfo {
   id: string;
   title: string;
@@ -456,6 +467,7 @@ export interface ExtensionInfo {
   fault_note: string;
   views: ExtensionViewInfo[];
   permissions: ExtensionPermissionInfo[];
+  contributions?: ExtensionContributionInfo[];
   logic: ExtensionLogicInfo | null;
   /** Rooms this package declared for the realtime band (empty = no channel). */
   realtime?: string[];

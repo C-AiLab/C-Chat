@@ -12,6 +12,8 @@ import Avatar from './Avatar';
 import PixelArtEditor from './PixelArtEditor';
 import ConfigPortability, { collectUiPrefs } from './ConfigPortability';
 import ExtensionsSection from './ExtensionsSection';
+import ExtensionFrame from './ExtensionFrame';
+import type { ExtensionInfo, ExtensionViewInfo } from '../lib/api';
 import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
@@ -63,6 +65,10 @@ export default function SettingsModal() {
   const [privacyMode, setPrivacyMode] = useState(false);
   /** 卡 F：关窗收进托盘，而不是退出。默认开，和后端的缺省一致。 */
   const [reside, setReside] = useState(true);
+  /** 卡 G：包贡献到设置页的整块内容。门没开、包没开，这里就不会有东西。 */
+  const [sections, setSections] = useState<
+    { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
+  >([]);
   const [relayError, setRelayError] = useState('');
 
   // Validate a custom relay address before it is persisted: must be a valid
@@ -121,6 +127,21 @@ export default function SettingsModal() {
           setReside(tray !== '0');
         })
         .catch(() => {});
+      api
+        .listExtensions()
+        .then((list) => {
+          setSections(
+            list.flatMap((e) =>
+              (e.contributions ?? [])
+                .filter((c) => c.slot === 'settings.section' && c.reachable)
+                .flatMap((c) => {
+                  const view = e.views.find((v) => v.id === c.view);
+                  return view ? [{ ext: e, title: c.title || view.title, view }] : [];
+                }),
+            ),
+          );
+        })
+        .catch(() => setSections([]));
       api
         .getAssistantConfig()
         .then((cfg) => {
@@ -580,6 +601,28 @@ export default function SettingsModal() {
 
           {/* v2 extensions (card 2): list + per-permission switches */}
           <ExtensionsSection />
+
+          {/* 卡 G：包贡献到设置页的区块。宿主给外壳，包只给内容；门关了
+              这里就是空的，而不是一个写着"不可用"的空盒子。 */}
+          {sections.map((s) => (
+            <div key={`${s.ext.id}:${s.view.id}`}>
+              <div className="flex items-baseline justify-between gap-2 mb-1">
+                <h3 className="text-sm font-medium">{s.title}</h3>
+                <span className="text-[10px] text-text-secondary">{s.ext.name}</span>
+              </div>
+              <div className="rounded-xl overflow-hidden border border-black/5 dark:border-white/10 h-72">
+                <ExtensionFrame
+                  extensionId={s.ext.id}
+                  viewId={s.view.id}
+                  src={s.view.url}
+                  title={s.view.title}
+                  fill
+                  rooms={s.ext.realtime}
+                  services={s.ext.services}
+                />
+              </div>
+            </div>
+          ))}
 
           {/* Config portability (B1): .ccconfig environment packages */}
           <ConfigPortability />

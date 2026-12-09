@@ -300,6 +300,56 @@ pub struct Manifest {
     /// reach the network at all; present = exactly these hosts and no others.
     #[serde(default)]
     pub http: Option<HttpDecl>,
+    /// Optional UI contribution points (卡 G). Absent = the package's views
+    /// stay in their own containers and appear nowhere else.
+    #[serde(default)]
+    pub contributions: Vec<ContributionDecl>,
+}
+
+// ---------------------------------------------------------------------------
+// UI contributions (卡 G)
+// ---------------------------------------------------------------------------
+//
+// A contribution is one sentence: "this view of mine also belongs *there*".
+// The host owns the chrome — the chip in a conversation header, the block in
+// settings — and the package only says which of its views fills it.
+//
+// No new permission is introduced. Every slot is gated by a door that already
+// exists, because a contribution is host chrome, and host chrome is what
+// `ui:sidebar` / `ui:canvas` already mean:
+//
+//   chat.header      → ui:canvas   (a surface tied to one conversation)
+//   settings.section → ui:sidebar  (a panel the user opens beside the window)
+//
+// A slot list that could grow without a door behind it would be a second
+// permission system wearing a friendlier name.
+
+pub const SLOT_CHAT_HEADER: &str = "chat.header";
+pub const SLOT_SETTINGS_SECTION: &str = "settings.section";
+pub const KNOWN_SLOTS: &[&str] = &[SLOT_CHAT_HEADER, SLOT_SETTINGS_SECTION];
+
+/// Hard cap: a header with nine chips is a toolbar, and this host is not one.
+const MAX_CONTRIBUTIONS: usize = 6;
+
+/// Which existing door makes a slot something the user can see.
+pub fn slot_permission(slot: &str) -> Option<&'static str> {
+    match slot {
+        SLOT_CHAT_HEADER => Some("ui:canvas"),
+        SLOT_SETTINGS_SECTION => Some("ui:sidebar"),
+        _ => None,
+    }
+}
+
+/// `{ "slot": "chat.header", "view": "main", "title": "笔记" }`
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContributionDecl {
+    pub slot: String,
+    /// View id this entry opens. Must be declared in `views`.
+    pub view: String,
+    /// Label on the entry. Empty = the view's own title.
+    #[serde(default)]
+    pub title: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -764,6 +814,48 @@ impl Manifest {
             return Err(
                 "the `http` permission needs `http.hosts` — say which hosts, exactly".to_string(),
             );
+        }
+        // 卡 G：贡献点是"我的视图也属于那里"。三件事必须成立：槽位真实存在、
+        // 视图真实存在、槽位背后的门被声明过。否则作者写下的是一句永远不会
+        // 兑现的话，而他会在界面上找半天。
+        if self.contributions.len() > MAX_CONTRIBUTIONS {
+            return Err(format!(
+                "too many contribution points ({} > {MAX_CONTRIBUTIONS})",
+                self.contributions.len()
+            ));
+        }
+        let mut seen_points = std::collections::HashSet::new();
+        for c in &self.contributions {
+            let Some(perm) = slot_permission(&c.slot) else {
+                return Err(format!(
+                    "unknown slot `{}` (this host draws: {})",
+                    c.slot,
+                    KNOWN_SLOTS.join(", ")
+                ));
+            };
+            if !self.views.iter().any(|v| v.id == c.view) {
+                return Err(format!(
+                    "contribution to `{}` names view `{}`, which this manifest does not declare",
+                    c.slot, c.view
+                ));
+            }
+            if !perms.contains(perm) {
+                return Err(format!(
+                    "slot `{}` needs the `{perm}` permission declared in `permissions`",
+                    c.slot
+                ));
+            }
+            if c.title.chars().count() > MAX_COMMAND_TITLE {
+                return Err(format!(
+                    "contribution title is longer than {MAX_COMMAND_TITLE} chars — it prints inside a chip"
+                ));
+            }
+            if !seen_points.insert((c.slot.as_str(), c.view.as_str())) {
+                return Err(format!(
+                    "`{}` is contributed to `{}` twice",
+                    c.view, c.slot
+                ));
+            }
         }
         if let Some(t) = &self.theme {
             // A theme pack is two colours. Validate them at install time, and

@@ -555,6 +555,10 @@ export default function ChatWindow() {
   // it reaches another person. Leaving it buried in settings made the most
   // exclusive thing in the product invisible, so the reachable ones are drawn
   // right here, next to the conversation they belong to.
+  /** 卡 G：包往会话头部放的入口。入口只在自己那扇门开着时出现。 */
+  const [headerContribs, setHeaderContribs] = useState<
+    { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
+  >([]);
   const [roomChips, setRoomChips] = useState<
     { ext: ExtensionInfo; room: { id: string; title: string; seats: number }; view?: ExtensionViewInfo }[]
   >([]);
@@ -571,6 +575,16 @@ export default function ChatWindow() {
         setCanvasViews(
           canvased.flatMap((e) =>
             e.views.filter((v) => v.container === 'canvas').map((v) => ({ ext: e, view: v })),
+          ),
+        );
+        setHeaderContribs(
+          enabled.flatMap((e) =>
+            (e.contributions ?? [])
+              .filter((c) => c.slot === 'chat.header' && c.reachable)
+              .flatMap((c) => {
+                const view = e.views.find((v) => v.id === c.view);
+                return view ? [{ ext: e, title: c.title || view.title, view }] : [];
+              }),
           ),
         );
         setRoomChips(
@@ -593,8 +607,14 @@ export default function ChatWindow() {
     };
   }, []);
 
+  // 面板能画的东西：画布视图 + 贡献点指向的视图。后者可能是个 sidebar 视图，
+  // 但在这个抽屉里它同样是"一页"，何必为容器再分一套开关。
+  const panelViews = [
+    ...canvasViews,
+    ...headerContribs.map((h) => ({ ext: h.ext, view: h.view })),
+  ];
   const canvasShown =
-    canvasViews.find((i) => `${i.ext.id}:${i.view.id}` === canvasPick) ?? canvasViews[0];
+    panelViews.find((i) => `${i.ext.id}:${i.view.id}` === canvasPick) ?? panelViews[0];
 
   const sendErrorText = (e: unknown) => {    const msg = String(e);
     if (msg === 'not_friend') return t('friends.notFriend');
@@ -1482,6 +1502,20 @@ export default function ChatWindow() {
               🖼 {t('extensions.canvas')}
             </button>
           )}
+          {/* 卡 G：贡献点。宿主画按钮，包只提供视图；点了就在下面那块面板里打开。 */}
+          {headerContribs.slice(0, 4).map((c) => (
+            <button
+              key={`${c.ext.id}:${c.view.id}`}
+              className="btn-chip text-[11px] !px-2 !py-1"
+              title={`${c.ext.name} · ${c.view.title}`}
+              onClick={() => {
+                setCanvasPick(`${c.ext.id}:${c.view.id}`);
+                setCanvasOpen(true);
+              }}
+            >
+              ⧉ {c.title}
+            </button>
+          ))}
           {/* Card 19: rooms, in the open. One chip per reachable room; the
               package that owns it decides nothing about this row — the host
               drew it from the registry it built. */}
