@@ -470,6 +470,37 @@ impl HostRule {
             host == self.host
         }
     }
+
+    /// Is every request `inner` would allow also allowed by `self`?
+    ///
+    /// This is what makes a `restricted` circle *narrowing*: the user may pick a
+    /// rule smaller than the manifest's own (one host inside `*.example.com`),
+    /// never a rule that reaches further than what the package declared.
+    pub fn subsumes(&self, inner: &HostRule) -> bool {
+        // Scheme: a pinned outer pins the inner; an unpinned outer accepts both.
+        if let Some(pinned) = &self.scheme {
+            match &inner.scheme {
+                Some(s) if s == pinned => {}
+                _ => return false,
+            }
+        }
+        // Port: a pinned outer only holds a rule pinned to the same port — an
+        // inner without a port means "any port", which is wider.
+        if let Some(want) = self.port {
+            if inner.port != Some(want) {
+                return false;
+            }
+        }
+        if self.wildcard {
+            // `*.d` holds `*.h` and `h` only when the tail is a real subdomain
+            // of `d` (the bare `d` itself is not covered by `*.d`).
+            inner.host.len() > self.host.len()
+                && inner.host.ends_with(&self.host)
+                && inner.host[..inner.host.len() - self.host.len()].ends_with('.')
+        } else {
+            !inner.wildcard && inner.host == self.host
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -942,6 +973,33 @@ fn valid_rel_path(p: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// `subsumes` is the rule behind "restricting can only narrow": the user may
+    /// circle one host inside a declared wildcard, never a domain that reaches
+    /// wider than what the package asked for.
+    #[test]
+    fn a_declared_rule_can_hold_a_smaller_one_but_never_a_wider_one() {
+        let outer = parse_host_entry("https://*.example.com").unwrap();
+        assert!(outer.subsumes(&parse_host_entry("https://api.example.com").unwrap()));
+        assert!(outer.subsumes(&parse_host_entry("https://a.b.example.com").unwrap()));
+        // The bare domain is not a subdomain of itself.
+        assert!(!outer.subsumes(&parse_host_entry("https://example.com").unwrap()));
+        // Wider in any dimension is refused.
+        assert!(!outer.subsumes(&parse_host_entry("http://api.example.com").unwrap()));
+        assert!(!outer.subsumes(&parse_host_entry("https://api.example.org").unwrap()));
+        assert!(!outer.subsumes(&parse_host_entry("https://*.example.com").unwrap()));
+
+        // A pinned port cannot hold an unpinned (any-port) rule.
+        let ported = parse_host_entry("https://api.example.com:8443").unwrap();
+        assert!(ported.subsumes(&parse_host_entry("https://api.example.com:8443").unwrap()));
+        assert!(!ported.subsumes(&parse_host_entry("https://api.example.com").unwrap()));
+        assert!(!ported.subsumes(&parse_host_entry("https://api.example.com:9443").unwrap()));
+
+        // An unpinned outer holds whatever is inside it, including a wildcard.
+        let any = parse_host_entry("api.example.com").unwrap();
+        assert!(any.subsumes(&parse_host_entry("https://api.example.com").unwrap()));
+        assert!(!any.subsumes(&parse_host_entry("https://*.api.example.com").unwrap()));
+    }
     use super::*;
 
     fn base(id: &str) -> String {

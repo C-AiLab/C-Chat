@@ -1056,7 +1056,9 @@ pub fn set_scope(
             ScopeKind::Host => {
                 let parsed = parse_host_entry(scope).map_err(|e| format!("`{scope}`: {e}"))?;
                 let rules = net::rules_of(db, id);
-                if !rules.iter().any(|r| r == &parsed) {
+                // Narrowing only: a rule the manifest declared, or a smaller one
+                // inside it (one host of a declared wildcard).
+                if !rules.iter().any(|r| r.subsumes(&parsed)) {
                     let allowed = rules
                         .iter()
                         .map(|r| r.render())
