@@ -876,6 +876,7 @@ fn run_app() -> Result<(), String> {
             commands::get_assistant_config,
             commands::set_assistant_config,
             commands::clear_assistant_key,
+            commands::test_assistant_connection,
             commands::create_group,
             commands::issue_invite_code,
             commands::revoke_invite_code,

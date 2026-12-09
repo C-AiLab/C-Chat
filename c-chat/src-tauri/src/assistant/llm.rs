@@ -156,16 +156,48 @@ pub fn ready(db: &Database, dir: &Path, identity: &Identity) -> Option<(String, 
     Some((cfg.base_url, cfg.model, key))
 }
 
-/// 调一次模型。阻塞实现，调用方负责丢进 `spawn_blocking`。
+/// 送进 `messages` 数组的一条。`role` 只有 `user` / `assistant` 两种 ——
+/// `system` 由本模块自己加，不让调用方覆盖（否则上下文里的某条消息就能改写
+/// 助手的身份）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Turn {
+    pub role: String,
+    pub content: String,
+}
+
+impl Turn {
+    pub fn user(content: impl Into<String>) -> Self {
+        Self { role: "user".into(), content: content.into() }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self { role: "assistant".into(), content: content.into() }
+    }
+}
+
+/// 单轮调用：只有这一句话。留给"测试连通性"这类不需要上下文的地方。
 pub fn complete(base_url: &str, key: &str, model: &str, prompt: &str) -> Result<String, String> {
+    complete_chat(base_url, key, model, &[Turn::user(prompt)])
+}
+
+/// 调一次模型。阻塞实现，调用方负责丢进 `spawn_blocking`。
+pub fn complete_chat(
+    base_url: &str,
+    key: &str,
+    model: &str,
+    turns: &[Turn],
+) -> Result<String, String> {
     validate_base_url(base_url)?;
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    // 系统提示永远是我们这条，且永远排第一。
+    let mut messages: Vec<serde_json::Value> = Vec::with_capacity(turns.len() + 1);
+    messages.push(serde_json::json!({"role": "system", "content": SYSTEM_PROMPT}));
+    for turn in turns {
+        messages.push(serde_json::json!({"role": turn.role, "content": turn.content}));
+    }
     let body = serde_json::json!({
         "model": model,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt},
-        ],
+        "messages": messages,
         "stream": false,
     });
 
@@ -341,6 +373,48 @@ mod tests {
 
         let out = complete(&format!("http://127.0.0.1:{port}/v1"), "sk-test", "m1", "在吗").unwrap();
         assert_eq!(out, "你好，我在。", "两侧空白要去掉");
+        server.join().unwrap();
+    }
+
+    /// 卡 D：多轮进来时，`messages` 必须是 system 打头、按顺序排列的一串。
+    #[test]
+    fn complete_chat_sends_the_whole_thread_under_one_system_prompt() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 16384];
+            let n = sock.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let body = req.split("\r\n\r\n").nth(1).expect("要有请求体");
+            let json: serde_json::Value = serde_json::from_str(body).unwrap();
+            let msgs = json["messages"].as_array().unwrap();
+            assert_eq!(msgs.len(), 4, "system + 三轮: {msgs:?}");
+            assert_eq!(msgs[0]["role"], "system");
+            assert_eq!(msgs[1]["role"], "user");
+            assert_eq!(msgs[1]["content"], "第一句");
+            assert_eq!(msgs[2]["role"], "assistant");
+            assert_eq!(msgs[3]["role"], "user");
+            // 调用方只能给 user/assistant，system 不许被顶替。
+            assert!(json["messages"].as_array().unwrap()[1..].iter().all(|m| m["role"] != "system"));
+
+            let reply = r#"{"choices":[{"message":{"content":"好的"}}]}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                reply.len(),
+                reply
+            );
+            sock.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let turns = [
+            Turn::user("第一句"),
+            Turn::assistant("第一句的回答"),
+            Turn::user("第二句"),
+        ];
+        let out = complete_chat(&format!("http://127.0.0.1:{port}/v1"), "sk-test", "m1", &turns)
+            .unwrap();
+        assert_eq!(out, "好的");
         server.join().unwrap();
     }
 }

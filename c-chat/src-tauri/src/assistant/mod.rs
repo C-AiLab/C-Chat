@@ -30,6 +30,9 @@ pub mod tasks;
 /// 模型接入（卡 C）：key 密封存储 + OpenAI 兼容调用。
 pub mod llm;
 
+/// 会话上下文（卡 D）：把最近的对话读回来，让助手记得上一句。
+pub mod context;
+
 /// 好友栏里显示的默认名字（可被 `assistant_name` 设置覆盖）。
 pub const DEFAULT_NAME: &str = "本地助手";
 
@@ -135,7 +138,7 @@ pub async fn on_user_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, text).await;
+    let reply = respond(state, &peer, "direct", &peer, text, true).await;
     deliver(&state.db, app, &peer, "direct", &peer, &name, &reply);
 }
 
@@ -154,7 +157,7 @@ pub async fn on_group_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, text).await;
+    let reply = respond(state, &peer, "group", topic, text, true).await;
     deliver(&state.db, app, topic, "group", &peer, &name, &reply);
 }
 
@@ -170,7 +173,7 @@ pub async fn on_scheduled<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, prompt).await;
+    let reply = respond(state, &peer, chat_type, chat_id, prompt, false).await;
     deliver(&state.db, app, chat_id, chat_type, &peer, &name, &reply);
 }
 
@@ -179,7 +182,14 @@ pub async fn on_scheduled<R: Runtime>(
 /// 配好 key 就走模型；没配就回显 —— 回显不是敷衍，是"装完就能对话"的底线：
 /// 设置页还没填东西的时候，用户至少应该看到自己说的话被收到了，而不是一个
 /// 永远不回的空白会话。
-async fn respond(state: &Arc<AppState>, text: &str) -> String {
+async fn respond(
+    state: &Arc<AppState>,
+    assistant_peer: &str,
+    chat_type: &str,
+    chat_id: &str,
+    text: &str,
+    already_stored: bool,
+) -> String {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return "（你发了个空消息）".to_string();
@@ -191,10 +201,24 @@ async fn respond(state: &Arc<AppState>, text: &str) -> String {
         return format!("收到：{trimmed}");
     };
 
-    let prompt = trimmed.to_string();
+    // 卡 D：这段对话的最近若干轮 + 当轮这一句。当轮那句话已经落库了（发送路径
+    // 先 insert 再分叉到本地），所以读回来本身就是完整的一串，不需要再接一次。
+    let mut turns = context::build(
+        &state.db,
+        chat_id,
+        chat_type,
+        assistant_peer,
+        &state.peer_id_str,
+    );
+    if !already_stored {
+        // 定时任务的指令不是用户手打的，`messages` 里没有这一行，得自己补上。
+        // 私聊/群聊则相反：那句话已经落库、已经在 `turns` 的末尾，再补一次
+        // 同一句话模型会以为自己被连问了两遍。
+        turns.push(llm::Turn::user(trimmed));
+    }
     // 阻塞客户端不能占 tokio 的工作线程：一次模型调用可能几十秒。
     let joined = tokio::task::spawn_blocking(move || {
-        llm::complete(&base_url, &key, &model, &prompt)
+        llm::complete_chat(&base_url, &key, &model, &turns)
     })
     .await;
 
@@ -203,6 +227,23 @@ async fn respond(state: &Arc<AppState>, text: &str) -> String {
         Ok(Err(e)) => format!("（模型调用失败：{e}）"),
         Err(e) => format!("（模型调用被中断：{e}）"),
     }
+}
+
+/// 设置页的"测试连通性"：拿**已保存的**三件套发一句最短的请求。
+///
+/// 不用输入框里还没保存的值 —— 那等于在测一段配置，而不是测这台机器上真的
+/// 会怎么发请求。返回里带耗时，是因为"能用但慢到 40 秒"和"不能用"对用户
+/// 是两件不同的事。
+pub fn ping(state: &AppState) -> Result<String, String> {
+    let Some((base_url, model, key)) = llm::ready(&state.db, &state.data_dir, &state.identity)
+    else {
+        return Err("还没配齐：接口地址、模型名、key 三样都要有".to_string());
+    };
+    let started = std::time::Instant::now();
+    let reply = llm::complete(&base_url, &key, &model, "只回复两个字：可用")?;
+    let ms = started.elapsed().as_millis();
+    let head: String = reply.chars().take(80).collect();
+    Ok(format!("{head}（{ms} ms）"))
 }
 
 /// 把助手的一条发言写成普通消息行。

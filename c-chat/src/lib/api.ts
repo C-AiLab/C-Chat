@@ -621,6 +621,8 @@ export const api = {
   setAssistantConfig: (baseUrl: string, model: string, apiKey: string | null) =>
     invoke<void>('set_assistant_config', { baseUrl, model, apiKey }),
   clearAssistantKey: () => invoke<void>('clear_assistant_key'),
+  /** 卡 D：拿已保存的配置真发一次请求，回来的是一行"回复 + 耗时"。 */
+  testAssistantConnection: () => invoke<string>('test_assistant_connection'),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>

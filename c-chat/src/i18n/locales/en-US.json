@@ -33,7 +33,10 @@
     "modelPlaceholder": "Model, e.g. gpt-4o-mini",
     "keySaved": "Key saved (leave blank to keep it)",
     "keyPlaceholder": "API key",
-    "clearKey": "Clear key"
+    "clearKey": "Clear key",
+    "test": "Test connection",
+    "testing": "Testing…",
+    "contextHint": "The assistant sends this conversation's recent messages along with your line."
   },  "app": {
     "name": "C-Chat",
     "tagline": "Decentralized Encrypted Communication"

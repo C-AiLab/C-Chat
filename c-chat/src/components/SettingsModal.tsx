@@ -143,6 +143,18 @@ export default function SettingsModal() {
     }
   };
 
+  const testAssistant = async () => {
+    setAiBusy(true);
+    try {
+      const result = await api.testAssistantConnection();
+      showToast(result, 'ok');
+    } catch (e) {
+      showToast(String(e), 'err');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const clearAssistantKey = async () => {
     try {
       await api.clearAssistantKey();
@@ -349,7 +361,15 @@ export default function SettingsModal() {
                     {t('assistant.clearKey')}
                   </button>
                 )}
+                <button
+                  className="btn-secondary text-xs"
+                  disabled={aiBusy || !aiHasKey}
+                  onClick={testAssistant}
+                >
+                  {aiBusy ? t('assistant.testing') : t('assistant.test')}
+                </button>
               </div>
+              <p className="text-[11px] text-text-secondary">{t('assistant.contextHint')}</p>
             </div>
           </div>
 

@@ -33,7 +33,10 @@
     "modelPlaceholder": "模型名，如 deepseek-chat",
     "keySaved": "已保存 key（留空则保持不变）",
     "keyPlaceholder": "API Key",
-    "clearKey": "清除 key"
+    "clearKey": "清除 key",
+    "test": "测试连通性",
+    "testing": "测试中…",
+    "contextHint": "助手会带上这个会话最近的消息一起发出去。"
   },  "app": {
     "name": "C-Chat",
     "tagline": "去中心化加密通信"

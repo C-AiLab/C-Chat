@@ -1125,6 +1125,17 @@ pub fn set_assistant_config(
     )
 }
 
+/// 设置页按钮：真的发一次请求。阻塞调用挪到后台线程，UI 靠 await 等结果。
+#[tauri::command]
+pub async fn test_assistant_connection(
+    mgr: State<'_, Arc<AccountManager>>,
+) -> Result<String, String> {
+    let state = mgr.current();
+    tauri::async_runtime::spawn_blocking(move || crate::assistant::ping(&state))
+        .await
+        .map_err(|e| format!("测试请求被打断：{e}"))?
+}
+
 #[tauri::command]
 pub fn clear_assistant_key(mgr: State<'_, Arc<AccountManager>>) {
     let state = mgr.current();
