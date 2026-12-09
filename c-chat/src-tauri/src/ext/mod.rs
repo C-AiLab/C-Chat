@@ -584,10 +584,10 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
     let recommendations = manifest
         .recommendations
         .iter()
-        .filter(|r| is_enabled && r.key.trim() == manifest::REC_CLOSE_TO_TRAY)
+        .filter(|r| is_enabled && manifest::KNOWN_RECOMMENDATIONS.contains(&r.key.trim()))
         .filter(|r| seen_rec.insert(r.key.trim().to_string()))
         .map(|r| RecommendationInfo {
-            key: manifest::REC_CLOSE_TO_TRAY.to_string(),
+            key: r.key.trim().to_string(),
             reason: if r.reason.trim().is_empty() {
                 "这个插件的后台任务要靠进程活着才能跑".to_string()
             } else {
