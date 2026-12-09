@@ -135,6 +135,29 @@ UPDATE messages SET delivery_state = 'pending' WHERE is_sent = 0;
 
 /// Each entry is (name, sql). Migrations are applied in order, skipping any
 /// whose `name` already appears in the `_migrations` table.
+
+// Migration 019 (card H): attribution for messages sent on the user's behalf.
+// `sender_peer_id` still names the conversation owner — the bubble lands on the
+// right side and receipts/recalls keep working — while `via` says who drafted
+// it: '' = the human, 'assistant' = the built-in assistant, 'ext:<id>' = an
+// extension. Older clients ignore the extra wire field, so nothing breaks.
+//
+// `assistant_actions` is the audit trail: one row per act the user did not type
+// himself, written when the act happens, so "who asked for this message" stays
+// answerable after the fact.
+const MESSAGE_VIA_SQL: &str = r#"
+ALTER TABLE messages ADD COLUMN via TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS assistant_actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    peer_id TEXT NOT NULL DEFAULT '',
+    msg_id TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_actions_at ON assistant_actions(at);
+"#;
+
 const MIGRATIONS: &[(&str, &str)] = &[
     ("001_initial_schema", SCHEMA_SQL),
     ("002_groups_v2", GROUPS_V2_SQL),
@@ -154,6 +177,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("016_friend_kind", FRIEND_KIND_SQL),
     ("017_assistant_tasks", ASSISTANT_TASKS_SQL),
     ("018_perm_scopes", PERM_SCOPES_SQL),
+    ("019_message_via", MESSAGE_VIA_SQL),
 ];
 
 // Migration 018 (卡 E): the circled subset.

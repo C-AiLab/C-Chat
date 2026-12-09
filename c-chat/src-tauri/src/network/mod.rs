@@ -109,6 +109,12 @@ pub struct ChatPayload {
     /// clients while the array is empty (signature stays cross-compatible).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<String>,
+    /// Who drafted the message when it was not typed by the sender:
+    /// `None`/absent = the human, `"assistant"`, `"ext:<id>"`.
+    /// Absent on the wire for ordinary messages, so older clients see the
+    /// exact same bytes they always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// Inner requests, always E2E encrypted between friends.

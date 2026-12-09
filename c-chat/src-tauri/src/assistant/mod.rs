@@ -15,7 +15,8 @@
 //! `is_online` 也永远为假——所以 `send_direct_typed` 在 `ensure_session`
 //! 之前就要分叉到本地，不能让它进离线队列。
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use tauri::Runtime;
 use tracing::info;
@@ -64,6 +65,127 @@ pub fn display_name(db: &Database) -> String {
 /// 但派生不出同一个 id（ed25519 公钥不可伪造）。
 pub fn is_local(db: &Database, peer: &str) -> bool {
     peer_of(db).as_deref() == Some(peer)
+}
+
+// ---------------------------------------------------------------------------
+// 代发（卡 H）：助手以账户本人身份给白名单里的好友发消息
+// ---------------------------------------------------------------------------
+//
+// 与"助手回你"是两条完全不同的路径：回你是它以自己的身份说话，代发是它替
+// 你说话。后者一旦无人值守，就等于把你的通讯录交给了一个模型，所以这里的
+// 门是三道，缺一条都不发：
+//   1. 收件人白名单（空 = 不许发给任何人，不是"发给所有人"）；
+//   2. 频率（2 s/条、20 条/分，比插件那套更保守）；
+//   3. 审计（每一条都留一行，记录发给了谁、哪条消息、说了什么）。
+// 归属不靠前缀，靠 `via` 字段：消息仍然是你发的，但事后能查出是谁起草的。
+
+/// 白名单，JSON 数组，存 peer id。
+const RECIPIENTS_SETTING: &str = "assistant_recipients";
+const MIN_GAP: Duration = Duration::from_secs(2);
+const MAX_PER_MINUTE: usize = 20;
+const SUMMARY_CHARS: usize = 80;
+
+fn send_log() -> &'static Mutex<Vec<Instant>> {
+    static LOG: std::sync::OnceLock<Mutex<Vec<Instant>>> = std::sync::OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// 当前允许代发的收件人。空列表意味着谁都不许。
+pub fn recipients(db: &Database) -> Vec<String> {
+    crate::user::get_setting(db, RECIPIENTS_SETTING)
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_recipients(db: &Database, list: &[String]) -> Result<(), String> {
+    // 去重、去掉助手自己、去掉空串——存进去的东西必须是能真的发出去的人。
+    let me = peer_of(db);
+    let mut clean: Vec<String> = Vec::new();
+    for p in list {
+        let p = p.trim();
+        if p.is_empty() || Some(p) == me.as_deref() || clean.iter().any(|x| x == p) {
+            continue;
+        }
+        clean.push(p.to_string());
+    }
+    let json = serde_json::to_string(&clean).map_err(|e| e.to_string())?;
+    crate::user::set_setting(db, RECIPIENTS_SETTING, &json);
+    Ok(())
+}
+
+pub fn is_recipient(db: &Database, peer: &str) -> bool {
+    recipients(db).iter().any(|p| p == peer)
+}
+
+fn rate_check() -> Result<(), String> {
+    let mut log = send_log().lock().expect("assistant send log");
+    let now = Instant::now();
+    if let Some(last) = log.last() {
+        if now.duration_since(*last) < MIN_GAP {
+            return Err("rate_limited".into());
+        }
+    }
+    log.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+    if log.len() >= MAX_PER_MINUTE {
+        return Err("rate_limited".into());
+    }
+    log.push(now);
+    Ok(())
+}
+
+/// 审计行：谁让它发的、发给谁、哪条消息、说了什么。写失败不影响发送，
+/// 但会留下一条 warn——审计是事后唯一的抓手，不能因为它失败就假装没发生。
+fn audit(db: &Database, kind: &str, peer: &str, msg_id: &str, summary: &str) {
+    if let Err(e) = db.execute(
+        "INSERT INTO assistant_actions (kind, peer_id, msg_id, summary) VALUES (?1, ?2, ?3, ?4)",
+        &[&kind, &peer, &msg_id, &summary],
+    ) {
+        tracing::warn!(error = %e, "assistant audit row failed");
+    }
+}
+
+/// 助手代你给某个好友发一条文本。
+///
+/// 三道门都在这里，不依赖调用方自觉：白名单、频率、审计。成功返回落库后的
+/// 消息行（`via = "assistant"`）。
+pub async fn send_as_user<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    peer: &str,
+    text: &str,
+) -> Result<messaging::MessageRow, String> {
+    if !is_enabled(&state.db) {
+        return Err("assistant_disabled".into());
+    }
+    let Some(me) = peer_of(&state.db) else {
+        return Err("assistant_not_initialized".into());
+    };
+    if peer == me {
+        return Err("cannot_message_self".into());
+    }
+    if !is_recipient(&state.db, peer) {
+        return Err("recipient_not_allowed".into());
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("empty_message".into());
+    }
+    rate_check()?;
+
+    let row = messaging::send_direct_typed_via(
+        state,
+        app,
+        peer,
+        "text",
+        text,
+        Vec::new(),
+        "assistant",
+    )
+    .await?;
+
+    let summary: String = text.chars().take(SUMMARY_CHARS).collect();
+    audit(&state.db, "send", peer, &row.msg_id, &summary);
+    Ok(row)
 }
 
 /// 账户级初始化：生成/读取助手密钥，写一条 accepted 的好友行。
@@ -681,5 +803,107 @@ mod route_tests {
             !rows.iter().any(|m| m.sender_peer_id == peer),
             "待处理期间不该往聊天里灌消息"
         );
+    }
+
+    // -----------------------------------------------------------------
+    // 卡 H：代发的三道门 + via 归因
+    // -----------------------------------------------------------------
+
+    fn a_friend(db: &crate::db::Database, peer: &str) {
+        db.execute(
+            "INSERT INTO friends (peer_id, username, public_key, avatar_type, avatar_data,
+                                  is_accepted, is_incoming, kind)
+             VALUES (?1, '棋友', X'', 'pixel', '', 1, 0, 'friend')",
+            &[&peer],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_message_keeps_the_name_of_whoever_drafted_it() {
+        let (state, _rx) = isolated_state();
+        let me = super::ensure(&state).expect("assistant");
+
+        let agent_row = crate::messaging::insert_message_with_via(
+            &state.db,
+            &me,
+            "direct",
+            &me,
+            "本地助手",
+            "text",
+            "收到：你好",
+            "2026-12-09T00:00:00Z",
+            false,
+            "m-via-1",
+            &[],
+            "assistant",
+        );
+        assert_eq!(agent_row.via, "assistant");
+        let stored = crate::messaging::get_messages(&state.db, &me, 10, 0);
+        let stored = stored.iter().find(|m| m.msg_id == "m-via-1").unwrap();
+        assert_eq!(stored.via, "assistant", "via 必须落库");
+        assert_eq!(stored.sender_peer_id, me, "归属仍然是会话这一侧");
+
+        // 人打的字不带归因。
+        let human = crate::messaging::insert_message_with_mentions(
+            &state.db, &me, "direct", &me, "我", "text", "我自己打的",
+            "2026-12-09T00:00:01Z", true, "m-via-2", &[],
+        );
+        assert_eq!(human.via, "", "普通消息的 via 必须为空");
+        let stored = crate::messaging::get_messages(&state.db, &me, 10, 0);
+        let stored = stored.iter().find(|m| m.msg_id == "m-via-2").unwrap();
+        assert_eq!(stored.via, "");
+    }
+
+    #[tokio::test]
+    async fn no_whitelist_no_message() {
+        let (state, _rx) = isolated_state();
+        let _me = super::ensure(&state).expect("assistant");
+        let friend = crate::network::peer_id_from_ed_secret(&[21u8; 32]);
+        a_friend(&state.db, &friend);
+
+        // 空名单：门在出网之前就关上，不会去握手，也不会进离线队列。
+        let app = tauri::test::mock_app();
+        let refused = super::send_as_user(&state, app.handle(), &friend, "在吗").await;
+        assert_eq!(refused.err().as_deref(), Some("recipient_not_allowed"), "空名单不许发");
+
+        // 助手不能给自己发。
+        let me = super::peer_of(&state.db).unwrap();
+        assert_eq!(
+            super::send_as_user(&state, app.handle(), &me, "自言自语").await.err().as_deref(),
+            Some("cannot_message_self")
+        );
+
+        super::set_recipients(&state.db, &[friend.clone()]).unwrap();
+        assert!(super::is_recipient(&state.db, &friend));
+
+        // 频率：同一秒内的第二次必须被挡下。
+        super::rate_check().expect("第一次放行");
+        assert_eq!(super::rate_check().err().as_deref(), Some("rate_limited"));
+
+        // 审计：代发成功时写一行，事后能查出是谁让它发的。
+        super::audit(&state.db, "send", &friend, "m-audit-1", "在吗");
+        let audited: i64 = state
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM assistant_actions WHERE kind = 'send' AND peer_id = ?1",
+                &[&friend],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(audited, 1, "每条代发都要留一行审计");
+    }
+
+    #[test]
+    fn the_whitelist_never_contains_the_assistant_or_duplicates() {
+        let (state, _rx) = isolated_state();
+        let me = super::ensure(&state).expect("assistant");
+        let friend = crate::network::peer_id_from_ed_secret(&[22u8; 32]);
+        super::set_recipients(
+            &state.db,
+            &[me.clone(), friend.clone(), friend.clone(), "  ".into()],
+        )
+        .unwrap();
+        assert_eq!(super::recipients(&state.db), vec![friend]);
     }
 }

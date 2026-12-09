@@ -72,6 +72,12 @@ pub struct MessageRow {
     /// RFC3339 stamp of when the message was recalled (None while live).
     #[serde(default)]
     pub recalled_at: Option<String>,
+    /// Who drafted this message when it was sent on the user's behalf:
+    /// `""` = the human, `"assistant"` = the built-in assistant, `"ext:<id>"` =
+    /// an extension. `sender_peer_id` still names the conversation owner, so
+    /// the bubble side, receipts and recall are untouched by this field.
+    #[serde(default)]
+    pub via: String,
     /// Transient send-time hint (never persisted, DB reads always None):
     /// Some(true) when a direct message was dispatched while the peer was
     /// unreachable — it sits in the offline queue and is delivered once the
@@ -166,6 +172,43 @@ pub fn insert_message_with_transfer(
     )
 }
 
+/// Stamp the attribution of a row that was already inserted. Kept out of
+/// `insert_message_inner` on purpose: the column is additive and most insert
+/// paths (recall notices, transfers, legacy callers) never set it, so a
+/// separate write keeps every existing signature untouched.
+pub fn set_message_via(db: &Database, id: i64, via: &str) {
+    if via.is_empty() {
+        return;
+    }
+    let _ = db.execute("UPDATE messages SET via = ?1 WHERE id = ?2", &[&via, &id]);
+}
+
+/// Insert a message the user did not type himself (assistant / extension).
+/// Same row shape as `insert_message_with_mentions`, plus attribution.
+#[allow(clippy::too_many_arguments)]
+pub fn insert_message_with_via(
+    db: &Database,
+    chat_id: &str,
+    chat_type: &str,
+    sender_peer_id: &str,
+    sender_username: &str,
+    content_type: &str,
+    content: &str,
+    timestamp: &str,
+    is_sent: bool,
+    msg_id: &str,
+    mentions: &[String],
+    via: &str,
+) -> MessageRow {
+    let mut row = insert_message_with_mentions(
+        db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
+        timestamp, is_sent, msg_id, mentions,
+    );
+    set_message_via(db, row.id, via);
+    row.via = via.to_string();
+    row
+}
+
 fn insert_message_inner(
     db: &Database,
     chat_id: &str,
@@ -236,6 +279,7 @@ fn insert_message_inner(
         recalled_at: None,
         queued: None,
         mentions: mentions.to_vec(),
+        via: String::new(),
     }
 }
 
@@ -252,7 +296,7 @@ pub fn store_incoming_direct(db: &Database, msg: &ChatPayload) -> MessageRow {
     // of the conversation). Store under the SENDER's peer id so it matches
     // the local conversation key used by the UI. File/image payloads keep
     // their meta fields; text payloads carry the @-mentions array.
-    insert_message_inner(
+    let mut row = insert_message_inner(
         db,
         &msg.sender_peer_id,
         "direct",
@@ -268,7 +312,10 @@ pub fn store_incoming_direct(db: &Database, msg: &ChatPayload) -> MessageRow {
         &msg.msg_id,
         "",
         &msg.mentions,
-    )
+    );
+    set_message_via(db, row.id, msg.via.as_deref().unwrap_or(""));
+    row.via = msg.via.clone().unwrap_or_default();
+    row
 }
 
 /// Conversation type ("direct" | "group") the file transfer belongs to, looked
@@ -286,7 +333,8 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
     db.query_all(
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
-                m.delivery_state, ft.status, ft.file_path, m.is_folded, m.is_recalled, m.recalled_at, m.mentions
+                m.delivery_state, ft.status, ft.file_path, m.is_folded, m.is_recalled, m.recalled_at, m.mentions,
+                m.via
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
          WHERE m.chat_id = ?1
@@ -314,6 +362,7 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
             is_recalled: r.get::<_, i64>(18)? != 0,
             recalled_at: r.get(19)?,
             mentions: parse_mentions(r.get(20)?),
+            via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
             queued: None,
         }),
     )
@@ -338,7 +387,7 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
                 m.delivery_state, ft.status, ft.file_path,
-                m.is_folded, m.is_recalled, m.recalled_at, m.mentions
+                m.is_folded, m.is_recalled, m.recalled_at, m.mentions, m.via
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
          WHERE m.id = ?1",
@@ -365,6 +414,7 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
             is_recalled: r.get::<_, i64>(18)? != 0,
             recalled_at: r.get(19)?,
             mentions: parse_mentions(r.get(20)?),
+            via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
             queued: None,
         }),
     )
@@ -560,6 +610,8 @@ pub async fn send_direct<R: Runtime>(
 /// side renders it through the plugin renderer without any schema change.
 /// `mentions` is the `metadata.mentions` array (@-mentioned Peer IDs and/or
 /// the "all" sentinel); it rides inside the E2E-encrypted payload.
+/// Send a direct message authored by the human. Thin wrapper over
+/// [`send_direct_typed_via`] with no attribution.
 pub async fn send_direct_typed<R: Runtime>(
     state: &Arc<AppState>,
     app: &tauri::AppHandle<R>,
@@ -567,6 +619,22 @@ pub async fn send_direct_typed<R: Runtime>(
     content_type: &str,
     content: &str,
     mentions: Vec<String>,
+) -> Result<MessageRow, String> {
+    send_direct_typed_via(state, app, peer_id, content_type, content, mentions, "").await
+}
+
+/// Same send path, but the row and the wire payload record who drafted the
+/// message (`"assistant"`, `"ext:<id>"`). Attribution never changes the sender:
+/// the message still belongs to this account, so receipts, recall, unread
+/// counts and the offline queue behave exactly as before.
+pub async fn send_direct_typed_via<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    peer_id: &str,
+    content_type: &str,
+    content: &str,
+    mentions: Vec<String>,
+    via: &str,
 ) -> Result<MessageRow, String> {
     let peer = network::canonical_hex(peer_id).ok_or_else(|| "invalid peer id".to_string())?;
     // Captured BEFORE delivery spawns: the authoritative online flag decides
@@ -591,7 +659,7 @@ pub async fn send_direct_typed<R: Runtime>(
     // the recall feature every outgoing direct message carries one.
     let msg_id = uuid::Uuid::new_v4().to_string();
 
-    let row = insert_message_with_mentions(
+    let mut row = insert_message_with_mentions(
         &state.db,
         peer_id,
         "direct",
@@ -604,7 +672,11 @@ pub async fn send_direct_typed<R: Runtime>(
         &msg_id,
         &mentions,
     );
-    events::emit_event(app, events::NEW_MESSAGE, &row);
+        if !via.is_empty() {
+        set_message_via(&state.db, row.id, via);
+        row.via = via.to_string();
+    }
+events::emit_event(app, events::NEW_MESSAGE, &row);
 
     // 本地助手：本账户自己人，不出网。
     //
@@ -640,6 +712,7 @@ pub async fn send_direct_typed<R: Runtime>(
                 timestamp,
                 msg_id,
                 mentions,
+                via: if via.is_empty() { None } else { Some(via.to_string()) },
             };
             if privacy {
                 // Privacy mode forbids the N0 relay fallback, so a send that
@@ -834,6 +907,7 @@ pub async fn resend_direct_message<R: Runtime>(
         timestamp: row.timestamp.clone(),
         msg_id: row.msg_id.clone(),
         mentions: row.mentions.clone(),
+        via: None,
     };
     if privacy {
         if let Err(e) = deliver_encrypted_strict(state, peer, session, payload).await {
@@ -900,6 +974,7 @@ pub fn flush_queue<R: Runtime>(
                 timestamp,
                 msg_id: payload_msg_id,
                 mentions,
+                via: None,
             };
             deliver_encrypted(&state, &app, peer.clone(), session.clone(), payload, msg_id).await;
         }
@@ -1278,6 +1353,7 @@ pub async fn send_plugin_frame(
         timestamp,
         msg_id,
         mentions: Vec::new(),
+        via: None,
     };
     let session = ensure_session(state, peer.clone()).await?;
     // Outbound pipeline seam — identical walk to every other direct send.
@@ -1683,6 +1759,7 @@ async fn send_direct_recall_payload<R: Runtime>(
         // JSON body. Never stored as a message, so it can never collide.
         msg_id: uuid::Uuid::new_v4().to_string(),
         mentions: Vec::new(),
+        via: None,
     };
     deliver_encrypted(state, app, peer, session, payload, 0).await;
     Ok(())
@@ -1767,6 +1844,7 @@ mod tests {
             timestamp: "2026-08-29T00:00:00Z".into(),
             msg_id: String::new(),
             mentions: Vec::new(),
+            via: None,
         };
         let row = store_incoming_direct(&db, &payload);
         // Bob's UI opens the conversation keyed by Alice's peer id.
@@ -2023,6 +2101,7 @@ mod tests {
             timestamp: "2026-08-29T00:00:00Z".into(),
             msg_id: "uuid-late".into(),
             mentions: Vec::new(),
+            via: None,
         };
         let row = store_incoming_direct(&db, &payload);
         let row = reconcile_pending_recall(&db, &row);

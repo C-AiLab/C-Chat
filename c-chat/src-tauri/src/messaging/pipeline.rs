@@ -219,6 +219,7 @@ mod tests {
             timestamp: "2026-11-16T00:00:00Z".into(),
             msg_id: msg_id.into(),
             mentions: Vec::new(),
+            via: None,
         }
     }
 

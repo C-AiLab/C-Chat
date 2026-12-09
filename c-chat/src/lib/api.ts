@@ -122,6 +122,8 @@ export interface MessageRow {
   is_sent: boolean;
   /** "pending" | "sent" | "failed" */
   delivery_state?: string;
+  /** Who drafted it: "" (the human) · "assistant" · "ext:<id>". */
+  via?: string;
   msg_id?: string;
   transfer_id?: string;
   file_status?: string | null;
