@@ -7,6 +7,7 @@ import { open, save } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api } from '../lib/api';
+import { useScrimClose } from '../lib/scrim';
 import { useAppStore, type ThemeColor } from '../stores/appStore';
 import Avatar from './Avatar';
 import PixelArtEditor from './PixelArtEditor';
@@ -58,6 +59,9 @@ export default function SettingsModal() {
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const showToast = useAppStore((s) => s.showToast);
+
+  // 点空白处关掉，但拖选文字不算 —— 在设置里选一段话不该把人送回主界面。
+  const scrim = useScrimClose(() => setOpen(false));
 
   const [tab, setTab] = useState<'pixel' | 'upload'>('pixel');
   const [pixel, setPixel] = useState<string>('');
@@ -326,7 +330,7 @@ export default function SettingsModal() {
   return (
     <div
       className="scrim fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-40"
-      onClick={() => setOpen(false)}
+      {...scrim}
     >
       <div
         className="card w-full max-w-md max-h-[85vh] overflow-y-auto"

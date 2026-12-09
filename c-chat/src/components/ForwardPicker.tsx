@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type MessageRow } from '../lib/api';
+import { useScrimClose } from '../lib/scrim';
 import { useAppStore } from '../stores/appStore';
 import Avatar from './Avatar';
 
@@ -33,6 +34,8 @@ export default function ForwardPicker({
   const friends = useAppStore((s) => s.friends);
   const groups = useAppStore((s) => s.groups);
   const showToast = useAppStore((s) => s.showToast);
+  // 拖选会话名/预览不该把转发框关掉，只有真的点在空白处才关。
+  const scrim = useScrimClose(onClose);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -91,7 +94,7 @@ export default function ForwardPicker({
   return (
     <div
       className="scrim fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-40"
-      onClick={onClose}
+      {...scrim}
     >
       <div
         className="card w-full max-w-sm max-h-[75vh] flex flex-col overflow-hidden"

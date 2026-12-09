@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type GroupRow, type InviteCodeRow, type MemberRow } from '../lib/api';
+import { useScrimClose } from '../lib/scrim';
 import { useAppStore } from '../stores/appStore';
 
 function RoleBadge({ role }: { role: MemberRow['role'] }) {
@@ -32,6 +33,8 @@ export default function GroupSettingsModal({
   );
   const refreshGroups = useAppStore((s) => s.refreshGroups);
   const showToast = useAppStore((s) => s.showToast);
+  // 选成员名、复制邀请码都不该关掉这个框；只有点在空白处才算。
+  const scrim = useScrimClose(onClose);
 
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [codes, setCodes] = useState<InviteCodeRow[]>([]);
@@ -96,7 +99,7 @@ export default function GroupSettingsModal({
   return (
     <div
       className="scrim fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-40"
-      onClick={onClose}
+      {...scrim}
     >
       <div
         className="card w-full max-w-lg max-h-[85vh] overflow-y-auto"
