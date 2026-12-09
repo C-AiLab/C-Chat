@@ -41,6 +41,12 @@ export interface ExtensionViewProps {
   /** Services the host will actually honour under the user's current grants
    *  (`storage`, `realtime`). A view can degrade instead of failing loudly. */
   services?: string[];
+  /** Facts about the host itself the view may need to explain its own limits
+   *  (卡 F 修正): today `{ closeToTray }`. Sent in `cc:init.host`, and again as
+   *  `cc:host` whenever it changes while the frame is open — a package that
+   *  only works resident must be able to say so, and must stop saying it the
+   *  moment the user flips the switch. */
+  host?: Record<string, unknown>;
 }
 
 /** What the backend emits for one inbound frame. */
@@ -70,6 +76,7 @@ export default function ExtensionFrame({
   fill,
   rooms,
   services,
+  host,
 }: ExtensionViewProps) {
   const { t, i18n } = useTranslation();
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -436,6 +443,43 @@ export default function ExtensionFrame({
     return () => window.removeEventListener('message', onMessage);
   }, [extensionId, context?.chatId, context?.chatType, t]);
 
+  // 调用方没给 host 事实的时候，自己问一次：插件在哪儿被打开都得读到同一个
+  // 答案，不能因为宿主容器偷懒就让它以为"未驻留"。
+  const [hostFacts, setHostFacts] = useState<Record<string, unknown> | undefined>(host);
+  useEffect(() => {
+    if (host) {
+      setHostFacts(host);
+      return;
+    }
+    let alive = true;
+    api
+      .getSetting('close_to_tray')
+      .then((v) => {
+        if (alive) setHostFacts({ closeToTray: v === '1' || v === 'true' });
+      })
+      .catch(() => {
+        if (alive) setHostFacts({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [host]);
+
+  // 驻留开关被拨动之后，已经打开的视图不该还停在旧答案上。`cc:host` 是
+  // `cc:init.host` 的增量版本：同样的字段，来得及。
+  const hostJson = JSON.stringify(hostFacts ?? {});
+  const hostRef = useRef(hostFacts);
+  hostRef.current = hostFacts;
+  const sentHost = useRef(hostJson);
+  useEffect(() => {
+    if (!ready || sentHost.current === hostJson) return;
+    sentHost.current = hostJson;
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'cc:host', host: hostRef.current ?? {} },
+      '*',
+    );
+  }, [hostJson, ready]);
+
   const sendInit = () => {
     frameRef.current?.contentWindow?.postMessage(
       {
@@ -446,6 +490,7 @@ export default function ExtensionFrame({
         locale: i18n.language,
         rooms: rooms ?? [],
         services: services ?? [],
+        host: hostFacts ?? {},
         ...(context ?? {}),
       },
       '*', // the frame is an opaque origin; '* ' is the only target that works

@@ -10,8 +10,12 @@
 //!   2. 托盘菜单里能看见这个行为，并且能关掉（有人要的就是"叉掉就退出"）；
 //!   3. 左键点托盘图标把窗口叫回来 —— 收起来的东西必须有个明显的方式拿回来。
 //!
-//! 设置键 `close_to_tray` 默认 `1`。它不是导出项：`config_portability` 只带
-//! 白名单里的三个键，这份"这台机器怎么用窗口"的偏好留在本机。
+//! 设置键 `close_to_tray` 默认关。叉掉就是退出 —— 默认行为必须是一个人闭着
+//! 眼睛也知道的那个。想常驻的人（比如装了靠定时任务干活的插件）自己开一次，
+//! 或者点插件在设置页递的那句建议。
+//!
+//! 它不是导出项：`config_portability` 只带白名单里的三个键，这份"这台机器
+//! 怎么用窗口"的偏好留在本机。
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -19,7 +23,7 @@ use tauri::{Manager, Runtime, WindowEvent};
 
 use crate::db::Database;
 
-/// 关窗口时驻留托盘。`"1"`/缺省 = 驻留，`"0"` = 直接退出。
+/// 关窗口时驻留托盘。只有 `"1"` / `"true"` 算开，缺省与其它任何值都算关。
 pub const SETTING: &str = "close_to_tray";
 
 const TRAY_ID: &str = "cc-main";
@@ -29,11 +33,24 @@ const RESIDE_ID: &str = "reside";
 static RESIDE_ITEM: std::sync::OnceLock<CheckMenuItem<tauri::Wry>> = std::sync::OnceLock::new();
 
 pub fn enabled(db: &Database) -> bool {
-    crate::user::get_setting(db, SETTING).as_deref() != Some("0")
+    // 只认两个明确的"开"。空串、缺失、`"0"`、以及任何看不懂的值都是关：
+    // 一个读不懂的开关不该替用户把进程留在后台。
+    matches!(
+        crate::user::get_setting(db, SETTING).as_deref(),
+        Some("1") | Some("true")
+    )
 }
 
 pub fn set_enabled(db: &Database, on: bool) {
     let _ = crate::user::set_setting(db, SETTING, if on { "1" } else { "0" });
+}
+
+fn resident_tip(on: bool) -> &'static str {
+    if on {
+        "C-Chat（关窗后驻留）"
+    } else {
+        "C-Chat"
+    }
 }
 
 fn show_main<R: Runtime>(app: &tauri::AppHandle<R>) {
@@ -59,7 +76,7 @@ pub fn build(app: &tauri::AppHandle) -> Result<(), String> {
         RESIDE_ID,
         "关闭窗口时驻留后台",
         true,
-        setting_now(app).unwrap_or(true),
+        setting_now(app).unwrap_or(false),
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
@@ -79,7 +96,7 @@ pub fn build(app: &tauri::AppHandle) -> Result<(), String> {
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("C-Chat")
+        .tooltip(resident_tip(setting_now(app).unwrap_or(false)))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -101,11 +118,7 @@ pub fn build(app: &tauri::AppHandle) -> Result<(), String> {
                     let now = !enabled(&state.db);
                     set_enabled(&state.db, now);
                     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-                        let _ = tray.set_tooltip(Some(if now {
-                            "C-Chat（关窗后驻留）"
-                        } else {
-                            "C-Chat"
-                        }));
+                        let _ = tray.set_tooltip(Some(resident_tip(now)));
                     }
                 }
             }
@@ -124,7 +137,7 @@ pub fn build(app: &tauri::AppHandle) -> Result<(), String> {
 pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event {
         let app = window.app_handle();
-        if setting_now(app).unwrap_or(true) {
+        if setting_now(app).unwrap_or(false) {
             api.prevent_close();
             let _ = window.hide();
         }
@@ -134,11 +147,7 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
 /// 前端把设置改了之后，让托盘菜单的勾跟着变（两边读同一张表，这里只补界面）。
 pub fn sync_menu<R: Runtime>(app: &tauri::AppHandle<R>, on: bool) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(if on {
-        "C-Chat（关窗后驻留）"
-        } else {
-            "C-Chat"
-        }));
+        let _ = tray.set_tooltip(Some(resident_tip(on)));
     }
     // 勾选状态也得跟着走：菜单里的勾是"现在是不是这样"的唯一可见答案。
     if let Some(item) = RESIDE_ITEM.get() {
@@ -157,21 +166,26 @@ mod tests {
     }
 
     #[test]
-    fn residency_is_on_unless_the_user_turns_it_off() {
+    fn residency_is_off_until_the_user_turns_it_on() {
         let db = db();
-        assert!(enabled(&db), "默认驻留：关窗不该把在线状态关掉");
-        set_enabled(&db, false);
-        assert!(!enabled(&db));
+        assert!(!enabled(&db), "默认不驻留：叉就是退出");
         set_enabled(&db, true);
         assert!(enabled(&db));
+        set_enabled(&db, false);
+        assert!(!enabled(&db));
     }
 
     #[test]
-    fn garbage_in_the_setting_reads_as_resident() {
-        // 值不是 `0` 就按驻留算：宁可多留一个窗口，也不要因为一个坏值让
-        // 用户以为"我明明开着"的程序已经不在了。
+    fn only_an_explicit_yes_counts_as_resident() {
         let db = db();
-        crate::user::set_setting(&db, SETTING, "maybe");
-        assert!(enabled(&db));
+        for raw in ["1", "true"] {
+            crate::user::set_setting(&db, SETTING, raw);
+            assert!(enabled(&db), "{raw} should mean on");
+        }
+        // 缺失之外的一切都是关：空串、`0`、看不清的字。
+        for raw in ["0", "", "false", "maybe", " 1 "] {
+            crate::user::set_setting(&db, SETTING, raw);
+            assert!(!enabled(&db), "{raw:?} should mean off");
+        }
     }
 }

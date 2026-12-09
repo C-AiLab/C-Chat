@@ -304,6 +304,11 @@ pub struct Manifest {
     /// stay in their own containers and appear nowhere else.
     #[serde(default)]
     pub contributions: Vec<ContributionDecl>,
+    /// Optional host-preference suggestions (卡 F 修正). A package that only
+    /// works while the host stays resident may say so — it may not say what the
+    /// setting *is*. Absent = it asks for nothing.
+    #[serde(default)]
+    pub recommendations: Vec<RecommendationDecl>,
 }
 
 // ---------------------------------------------------------------------------
@@ -350,6 +355,49 @@ pub struct ContributionDecl {
     /// Label on the entry. Empty = the view's own title.
     #[serde(default)]
     pub title: String,
+}
+
+// ---------------------------------------------------------------------------
+// Recommendations (卡 F 修正)
+// ---------------------------------------------------------------------------
+//
+// A recommendation is *advice about a host preference*, never a requirement and
+// never a write. The host prints it beside the switch and then forgets it: no
+// dialog, no install-time change, no default flipped on the user's behalf.
+//
+// Only keys this host actually knows are surfaced. An unknown key is not a
+// typo to reject at install — it may be a package written for a later host, and
+// failing the install over a *suggestion* would be absurd.
+
+/// The one preference a package may currently have an opinion about.
+pub const REC_CLOSE_TO_TRAY: &str = "close_to_tray";
+pub const KNOWN_RECOMMENDATIONS: &[&str] = &[REC_CLOSE_TO_TRAY];
+
+/// A reason prints inside one line of the settings card, next to a switch.
+pub const MAX_REASON_LEN: usize = 60;
+
+/// `{ "key": "close_to_tray", "reason": "定时任务要靠进程活着才能跑" }`
+///
+/// No `deny_unknown_fields`: a future attribute on a suggestion must not turn
+/// an installable package into a broken one.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RecommendationDecl {
+    pub key: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// A package with an opinion about eight preferences is lobbying, not helping.
+const MAX_RECOMMENDATIONS: usize = 4;
+
+/// Trim a reason to the one line the card can hold, cutting on a char boundary.
+pub fn clamp_reason(raw: &str) -> String {
+    let text = raw.trim();
+    if text.chars().count() <= MAX_REASON_LEN {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(MAX_REASON_LEN - 1).collect();
+    format!("{kept}…")
 }
 
 // ---------------------------------------------------------------------------
@@ -855,6 +903,19 @@ impl Manifest {
                     "`{}` is contributed to `{}` twice",
                     c.view, c.slot
                 ));
+            }
+        }
+        // 建议不是要求：这里只挡住"没写 key"这种空话，未知 key 一律放行由宿主
+        // 忽略，长度超了截断 (clamp_reason) 而不是让安装失败。
+        if self.recommendations.len() > MAX_RECOMMENDATIONS {
+            return Err(format!(
+                "too many recommendations ({} > {MAX_RECOMMENDATIONS})",
+                self.recommendations.len()
+            ));
+        }
+        for r in &self.recommendations {
+            if r.key.trim().is_empty() {
+                return Err("a recommendation must name a setting key".into());
             }
         }
         if let Some(t) = &self.theme {

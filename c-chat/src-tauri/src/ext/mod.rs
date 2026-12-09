@@ -133,6 +133,16 @@ pub struct ContributionInfo {
     pub blocked: String,
 }
 
+/// 卡 F 修正：一个包对宿主偏好的建议。它不是设置项，也不是要求 —— 宿主只在
+/// 设置页把它印在开关旁边，点不点、开不开都由用户自己决定。
+#[derive(Debug, Clone, Serialize)]
+pub struct RecommendationInfo {
+    /// `close_to_tray`
+    pub key: String,
+    /// 一句话理由，已截到一行放得下的长度。
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandInfo {
     pub id: String,
@@ -234,6 +244,9 @@ pub struct ExtensionEntry {
     pub permissions: Vec<PermissionInfo>,
     /// 卡 G：这个包往宿主界面上放的入口。
     pub contributions: Vec<ContributionInfo>,
+    /// 卡 F 修正：这个包对宿主偏好的建议。只有本宿主认得的 key 会出现在这里，
+    /// 而且只在包启用时 —— 一个关着的包没有立场要求你常驻。
+    pub recommendations: Vec<RecommendationInfo>,
     /// Present only when the package ships a wasm logic module.
     pub logic: Option<LogicInfo>,
     /// Rooms the package declared for the realtime band (empty = no channel).
@@ -272,6 +285,7 @@ impl ExtensionEntry {
             views: Vec::new(),
             permissions: Vec::new(),
             contributions: Vec::new(),
+            recommendations: Vec::new(),
             logic: None,
             realtime: Vec::new(),
             rooms: Vec::new(),
@@ -564,6 +578,24 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
         })
         .collect();
 
+    // 建议只取本宿主认识的那一个 key，同一 key 只留第一句（作者写重了不该
+    // 在界面上变成两行）。理由超长就截断：一句建议不值得让安装失败。
+    let mut seen_rec = std::collections::HashSet::new();
+    let recommendations = manifest
+        .recommendations
+        .iter()
+        .filter(|r| is_enabled && r.key.trim() == manifest::REC_CLOSE_TO_TRAY)
+        .filter(|r| seen_rec.insert(r.key.trim().to_string()))
+        .map(|r| RecommendationInfo {
+            key: manifest::REC_CLOSE_TO_TRAY.to_string(),
+            reason: if r.reason.trim().is_empty() {
+                "这个插件的后台任务要靠进程活着才能跑".to_string()
+            } else {
+                manifest::clamp_reason(&r.reason)
+            },
+        })
+        .collect();
+
     ExtensionEntry {
         id: manifest.id.clone(),
         name: manifest.name.clone(),
@@ -589,6 +621,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             .collect(),
         permissions,
         contributions,
+        recommendations,
         logic: manifest.logic.as_ref().map(|l| LogicInfo {
             entry: l.entry.clone(),
             events: l.events.clone(),
@@ -1528,6 +1561,83 @@ mod tests {
         let list = scan_at(&fx.db, &fx.root);
         assert!(!list[0].contributions[0].reachable);
         assert_eq!(list[0].contributions[0].blocked, "needs-grant");
+    }
+
+    /// 卡 F 修正：建议是"劝"，不是"设"。未知 key 静默忽略（那可能是给更新
+    /// 的宿主写的），读一遍建议也绝不碰真正的设置值。
+    #[test]
+    fn a_recommendation_is_advice_and_unknown_keys_are_ignored() {
+        let fx = fixture("rec");
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""ui:sidebar""#).replace(
+                r#""permissions":["ui:sidebar"]}"#,
+                r#""permissions":["ui:sidebar"],"recommendations":[
+                    {"key":"close_to_tray","reason":"定时任务要靠进程活着才能跑"},
+                    {"key":"always_on_top","reason":"我是给以后的宿主写的"}
+                ]}"#,
+            ),
+        );
+        // 未知 key 不影响安装：包是好的，不是 fault。
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].state, "disabled");
+        assert!(list[0].fault_note.is_empty(), "{}", list[0].fault_note);
+        // 包没开：没有立场要求你常驻，一条也不印。
+        assert!(list[0].recommendations.is_empty());
+
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert_eq!(list[0].recommendations.len(), 1, "{:?}", list[0].recommendations);
+        let rec = &list[0].recommendations[0];
+        assert_eq!(rec.key, "close_to_tray");
+        assert_eq!(rec.reason, "定时任务要靠进程活着才能跑");
+
+        // 读建议不写设置：查之前之后，`close_to_tray` 都还是"没说"。
+        let before = crate::user::get_setting(&fx.db, crate::tray::SETTING);
+        let _ = scan_at(&fx.db, &fx.root);
+        let after = crate::user::get_setting(&fx.db, crate::tray::SETTING);
+        assert_eq!(before, after, "listing a suggestion must not flip it");
+        assert!(!crate::tray::enabled(&fx.db), "建议不能把驻留改成开");
+    }
+
+    /// 理由是一行字：太长就截，空着就给宿主自己的那句话，都不许让安装失败。
+    #[test]
+    fn a_reason_is_clamped_to_one_line_and_never_blocks_an_install() {
+        let long = "理由".repeat(80);
+        let fx = fixture("rec-long");
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""ui:sidebar""#).replace(
+                r#""permissions":["ui:sidebar"]}"#,
+                &format!(
+                    r#""permissions":["ui:sidebar"],"recommendations":[{{"key":"close_to_tray","reason":"{long}"}}]}}"#
+                ),
+            ),
+        );
+        let _ = scan_at(&fx.db, &fx.root);
+        set_enabled_at(&fx.db, &fx.root, "cc.notes", true).unwrap();
+        let list = scan_at(&fx.db, &fx.root);
+        assert!(list[0].fault_note.is_empty(), "{}", list[0].fault_note);
+        let reason = &list[0].recommendations[0].reason;
+        assert!(reason.chars().count() <= manifest::MAX_REASON_LEN + 1, "{reason}");
+        assert!(reason.ends_with('…'));
+
+        // 空理由退回宿主那句通用说明。
+        let fx2 = fixture("rec-empty");
+        install(
+            &fx2,
+            "cc.notes",
+            &notes_manifest(r#""ui:sidebar""#).replace(
+                r#""permissions":["ui:sidebar"]}"#,
+                r#""permissions":["ui:sidebar"],"recommendations":[{"key":"close_to_tray"}]}"#,
+            ),
+        );
+        let _ = scan_at(&fx2.db, &fx2.root);
+        set_enabled_at(&fx2.db, &fx2.root, "cc.notes", true).unwrap();
+        let list = scan_at(&fx2.db, &fx2.root);
+        assert!(!list[0].recommendations[0].reason.is_empty());
     }
 
     /// 写错一个槽位、指错一个视图、或者没声明背后的门，都要在装的时候说清楚。

@@ -37,7 +37,8 @@
     "test": "Test connection",
     "testing": "Testing…",
     "contextHint": "The assistant sends this conversation's recent messages along with your line."
-  },  "app": {
+  },
+  "app": {
     "name": "C-Chat",
     "tagline": "Decentralized Encrypted Communication"
   },
@@ -293,15 +294,10 @@
     "perm_allow": "Allow",
     "perm_ask": "Asks first",
     "perm_deny": "Deny",
-
     "perm_restricted": "Restricted",
-
     "permRestrictedHint": "On, but only inside what you ticked; anything outside is refused",
-
     "scopeLabel": "The circle (outside it is refused)",
-
     "scopeNeeded": "Tick at least one item before restricting",
-
     "scopeEmpty": "This package declared nothing to circle",
     "foldersTitle": "Folders it may read",
     "foldersAdd": "Add a folder…",
@@ -533,9 +529,7 @@
     "avatar": "Avatar Settings",
     "changeAvatar": "Change Avatar",
     "darkMode": "Dark Mode",
-
     "reside": "Keep running after the window closes",
-
     "resideHint": "Closing the window only hides it in the tray — messages still arrive and the assistant keeps its schedule. Turn it off here or in the tray menu.",
     "devMode": "Developer mode",
     "devModeHint": "Show the ℹ telemetry panel entry on the message hover bar",
@@ -573,7 +567,10 @@
     "theme_green": "Green",
     "theme_purple": "Purple",
     "title": "Settings",
-    "version": "Version"
+    "version": "Version",
+    "resideSuggestOne": "{{name}} suggests keeping the app resident: {{reason}}",
+    "resideSuggestMany": "{{count}} plugins suggest keeping the app resident",
+    "resideSuggestTurnOn": "Turn on"
   },
   "setup": {
     "avatar": "Avatar",

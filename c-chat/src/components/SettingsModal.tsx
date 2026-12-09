@@ -63,8 +63,12 @@ export default function SettingsModal() {
   const [pixel, setPixel] = useState<string>('');
   const [relay, setRelay] = useState('');
   const [privacyMode, setPrivacyMode] = useState(false);
-  /** 卡 F：关窗收进托盘，而不是退出。默认开，和后端的缺省一致。 */
-  const [reside, setReside] = useState(true);
+  /** 卡 F：关窗收进托盘，而不是退出。默认关，和后端的缺省一致。 */
+  const [reside, setReside] = useState(false);
+  /** 卡 F 修正：插件的"建议"，只显示，不写入。一个包一条，多个包合成一行。 */
+  const [suggestions, setSuggestions] = useState<
+    { name: string; reason: string }[]
+  >([]);
   /** 卡 G：包贡献到设置页的整块内容。门没开、包没开，这里就不会有东西。 */
   const [sections, setSections] = useState<
     { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
@@ -123,8 +127,8 @@ export default function SettingsModal() {
         .then(([privacy, addr, tray]) => {
           setPrivacyMode(privacy === '1');
           setRelay(addr ?? '');
-          // 缺省不是 '0' 就是驻留，和后端 `tray::enabled` 同一口径。
-          setReside(tray !== '0');
+          // 只有明确的 '1' / 'true' 算驻留，和后端 `tray::enabled` 同一口径。
+          setReside(tray === '1' || tray === 'true');
         })
         .catch(() => {});
       api
@@ -142,6 +146,22 @@ export default function SettingsModal() {
           );
         })
         .catch(() => setSections([]));
+      // 建议与贡献点是两回事：一个说的是"往这儿放块界面"，一个说的是
+      // "宿主最好开着常驻"。后者只在设置页印一行字，绝不替用户拨开关。
+      api
+        .listExtensions()
+        .then((list) => {
+          setSuggestions(
+            list
+              .filter((e) => e.state === 'enabled')
+              .flatMap((e) =>
+                (e.recommendations ?? [])
+                  .filter((r) => r.key === 'close_to_tray')
+                  .map((r) => ({ name: e.name, reason: r.reason })),
+              ),
+          );
+        })
+        .catch(() => setSuggestions([]));
       api
         .getAssistantConfig()
         .then((cfg) => {
@@ -431,6 +451,25 @@ export default function SettingsModal() {
               />
             </button>
           </div>
+          {/* 建议行：一个包就点名道姓说清理由，多个包只数个数。开关就在上面，
+              按钮等于用户自己拨一下 —— 它不是安装流程的一部分，也不弹窗。 */}
+          {suggestions.length > 0 && (
+            <div className="-mt-1 ml-0 text-[11px] text-text-secondary flex items-center gap-2 flex-wrap">
+              <span className="truncate">
+                {suggestions.length === 1
+                  ? t('settings.resideSuggestOne', {
+                      name: suggestions[0].name,
+                      reason: suggestions[0].reason,
+                    })
+                  : t('settings.resideSuggestMany', { count: suggestions.length })}
+              </span>
+              {!reside && (
+                <button className="btn-chip text-[10px] !px-2 !py-0.5" onClick={toggleReside}>
+                  {t('settings.resideSuggestTurnOn')}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Dark mode */}
           <div className="flex items-center justify-between">
@@ -619,6 +658,7 @@ export default function SettingsModal() {
                   fill
                   rooms={s.ext.realtime}
                   services={s.ext.services}
+                  host={{ closeToTray: reside }}
                 />
               </div>
             </div>

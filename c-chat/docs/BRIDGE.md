@@ -366,6 +366,7 @@ parent.postMessage({ type: 'cc:messages.media', rid: 10, limit: 20 }, '*');
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
   services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files
+  host: { closeToTray: false },        // 宿主自身的事实，今天只有这一项
 
   // 容器上下文，视容器而定：
   container: 'canvas',
@@ -375,6 +376,19 @@ parent.postMessage({ type: 'cc:messages.media', rid: 10, limit: 20 }, '*');
 
 `services` 是**宿主当下真能给什么**，来自用户的授权，不是清单的愿望：
 `[]` 表示暂时什么都不行——视图应当降级显示，而不是弹一个红色错误。
+
+`host.closeToTray` 是"关窗口后进程还活着吗"。它**不是**权限，读它不需要声明任何东西；
+不在 `cc:init` 里也不代表"关着"，而是**不知道**——包应当把不知道当成"可能没开"，把
+依赖讲清楚（例如「当前未驻留后台，定时任务不会执行」），而不是静默地什么都不做。
+这条提示归作者写，宿主不代劳。
+
+开关被拨动后，宿主会给已打开的视图补发一条：
+
+```js
+{ type: 'cc:host', host: { closeToTray: true } }
+```
+
+字段与 `cc:init.host` 相同，整体替换，不是增量合并。
 
 ### 5.2 四种应答
 

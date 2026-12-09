@@ -555,6 +555,9 @@ export default function ChatWindow() {
   // it reaches another person. Leaving it buried in settings made the most
   // exclusive thing in the product invisible, so the reachable ones are drawn
   // right here, next to the conversation they belong to.
+  /** 卡 F 修正：这个进程会不会关窗后继续活着。视图要能自己说明"定时任务
+   *  现在不会跑"，所以这个事实必须传进 frame，而不是让插件去猜。 */
+  const [closeToTray, setCloseToTray] = useState(false);
   /** 卡 G：包往会话头部放的入口。入口只在自己那扇门开着时出现。 */
   const [headerContribs, setHeaderContribs] = useState<
     { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
@@ -609,6 +612,26 @@ export default function ChatWindow() {
 
   // 面板能画的东西：画布视图 + 贡献点指向的视图。后者可能是个 sidebar 视图，
   // 但在这个抽屉里它同样是"一页"，何必为容器再分一套开关。
+  useEffect(() => {
+    let alive = true;
+    const read = () =>
+      api
+        .getSetting('close_to_tray')
+        .then((v) => {
+          if (alive) setCloseToTray(v === '1' || v === 'true');
+        })
+        .catch(() => {});
+    void read();
+    // 设置页关掉之后窗口重新拿到焦点，此时重读一次：没有事件总线，焦点是最
+    // 便宜的"刚刚可能改过"信号。
+    const onFocus = () => void read();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
   const panelViews = [
     ...canvasViews,
     ...headerContribs.map((h) => ({ ext: h.ext, view: h.view })),
@@ -1810,6 +1833,7 @@ export default function ChatWindow() {
             fill
             rooms={canvasShown.ext.realtime}
             services={canvasShown.ext.services}
+            host={{ closeToTray }}
             context={{
               container: 'canvas',
               chatId: activeChat.id,

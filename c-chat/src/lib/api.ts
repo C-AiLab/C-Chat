@@ -421,6 +421,12 @@ export interface ExtensionContributionInfo {
   blocked: string;
 }
 
+/** 卡 F 修正：插件对宿主偏好的一条建议。只读，宿主不据此改任何设置。 */
+export interface ExtensionRecommendationInfo {
+  key: string;
+  reason: string;
+}
+
 export interface ExtensionCommandInfo {
   id: string;
   title: string;
@@ -468,6 +474,7 @@ export interface ExtensionInfo {
   views: ExtensionViewInfo[];
   permissions: ExtensionPermissionInfo[];
   contributions?: ExtensionContributionInfo[];
+  recommendations?: ExtensionRecommendationInfo[];
   logic: ExtensionLogicInfo | null;
   /** Rooms this package declared for the realtime band (empty = no channel). */
   realtime?: string[];
