@@ -248,6 +248,20 @@ pub struct Placed {
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// 宿主自己界面上的"复制"。和插件那条路分开：没有包、没有权限、没有 60 秒
+/// 收回 —— 用户按复制，就是复制。
+///
+/// 存在的理由是"静默失败"：WebView 的 `navigator.clipboard` 在窗口失焦、或
+/// WebView2 拒绝时会直接 reject，前端一吞，剪贴板里还是上一次的东西，用户
+/// 到下一步粘出旧内容还以为是自己的问题。走这里至少有一个明确的成败。
+pub fn write_host(board: &mut dyn Board, text: &str) -> Result<usize, String> {
+    if text.is_empty() {
+        return Err("nothing to copy".into());
+    }
+    board.set(text)?;
+    Ok(text.chars().count())
+}
+
 /// True when the clipboard still holds exactly what the package put there.
 /// Anything else — a newer write, another app, a manual copy — means hands off.
 pub fn should_take_back(current: Option<&str>, written: &str) -> bool {

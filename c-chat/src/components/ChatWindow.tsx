@@ -1280,10 +1280,11 @@ export default function ChatWindow() {
   // feedback toast mirrors the settings copy button).
   const copyMsgText = async (m: MessageRow) => {
     try {
-      await navigator.clipboard.writeText(m.content ?? '');
+      await api.copyText(m.content ?? '');
       showToast(t('common.copied'), 'ok');
-    } catch {
-      /* clipboard unavailable — ignore */
+    } catch (e) {
+      // 复制失败必须说出来：静默失败等于没复制，用户下一步会粘出上一次的东西。
+      showToast(String(e), 'err');
     }
   };
 

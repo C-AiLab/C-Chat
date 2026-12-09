@@ -652,6 +652,8 @@ export const api = {
   testAssistantConnection: () => invoke<string>('test_assistant_connection'),
   /** 卡 F：关窗是否驻留托盘。写库并同步托盘菜单的勾。 */
   setCloseToTray: (on: boolean) => invoke<void>('set_close_to_tray', { on }),
+  /** 宿主自己的复制。走 Rust 的剪贴板，不走 WebView 的 —— 后者会静默失败。 */
+  copyText: (text: string) => invoke<number>('copy_text', { text }),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>

@@ -880,6 +880,7 @@ fn run_app() -> Result<(), String> {
             commands::clear_assistant_key,
             commands::test_assistant_connection,
             commands::set_close_to_tray,
+            commands::copy_text,
             commands::create_group,
             commands::issue_invite_code,
             commands::revoke_invite_code,

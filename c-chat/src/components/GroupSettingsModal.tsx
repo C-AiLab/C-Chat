@@ -89,10 +89,10 @@ export default function GroupSettingsModal({
   // (no OS deep links to register or clean up).
   const copyInviteCode = async (code: string) => {
     try {
-      await navigator.clipboard.writeText(code);
+      await api.copyText(code);
       showToast(t('common.copied'), 'ok');
-    } catch {
-      /* clipboard unavailable — ignore */
+    } catch (e) {
+      showToast(String(e), 'err');
     }
   };
 

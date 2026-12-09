@@ -1154,3 +1154,14 @@ pub fn set_close_to_tray(
     crate::tray::set_enabled(&state.db, on);
     crate::tray::sync_menu(&app, on);
 }
+
+/// 宿主自己的"复制"：设置页的 peer id、群里的邀请码、消息正文。
+///
+/// 和插件那条 clipboard:write 不是一回事——没有包、没有权限门、没有 60 秒
+/// 收回。存在的理由只有一个：WebView 的 `navigator.clipboard` 会静默失败，
+/// 静默失败的复制等于没复制，用户下一步就会粘出上一次的内容。
+#[tauri::command]
+pub fn copy_text(text: String) -> Result<usize, String> {
+    let mut board = crate::ext::clipboard::System;
+    crate::ext::clipboard::write_host(&mut board, &text)
+}

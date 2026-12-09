@@ -262,10 +262,10 @@ export default function SettingsModal() {
 
   const copyPeerId = async () => {
     try {
-      await navigator.clipboard.writeText(profile.peer_id);
+      await api.copyText(profile.peer_id);
       showToast(t('common.copied'), 'ok');
-    } catch {
-      /* ignore */
+    } catch (e) {
+      showToast(String(e), 'err');
     }
   };
 
