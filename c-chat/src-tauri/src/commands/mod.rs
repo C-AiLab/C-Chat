@@ -1141,3 +1141,16 @@ pub fn clear_assistant_key(mgr: State<'_, Arc<AccountManager>>) {
     let state = mgr.current();
     crate::assistant::llm::clear_key(&state.data_dir);
 }
+
+/// 卡 F：关窗后是否驻留托盘。写库 + 把托盘菜单的勾同步过来 —— 设置页和
+/// 菜单是两个入口，改的必须是同一件事，看到的也必须是同一个答案。
+#[tauri::command]
+pub fn set_close_to_tray(
+    app: tauri::AppHandle,
+    mgr: State<'_, Arc<AccountManager>>,
+    on: bool,
+) {
+    let state = mgr.current();
+    crate::tray::set_enabled(&state.db, on);
+    crate::tray::sync_menu(&app, on);
+}

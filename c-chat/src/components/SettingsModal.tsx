@@ -61,6 +61,8 @@ export default function SettingsModal() {
   const [pixel, setPixel] = useState<string>('');
   const [relay, setRelay] = useState('');
   const [privacyMode, setPrivacyMode] = useState(false);
+  /** 卡 F：关窗收进托盘，而不是退出。默认开，和后端的缺省一致。 */
+  const [reside, setReside] = useState(true);
   const [relayError, setRelayError] = useState('');
 
   // Validate a custom relay address before it is persisted: must be a valid
@@ -107,10 +109,16 @@ export default function SettingsModal() {
           if (v) setVersion(v);
         })
         .catch(() => {});
-      Promise.all([api.getSetting('privacy_mode'), api.getSetting('relay_addr')])
-        .then(([privacy, addr]) => {
+      Promise.all([
+        api.getSetting('privacy_mode'),
+        api.getSetting('relay_addr'),
+        api.getSetting('close_to_tray'),
+      ])
+        .then(([privacy, addr, tray]) => {
           setPrivacyMode(privacy === '1');
           setRelay(addr ?? '');
+          // 缺省不是 '0' 就是驻留，和后端 `tray::enabled` 同一口径。
+          setReside(tray !== '0');
         })
         .catch(() => {});
       api
@@ -250,6 +258,12 @@ export default function SettingsModal() {
       .catch((e) => showToast(String(e), 'err'));
   };
 
+  const toggleReside = () => {
+    const next = !reside;
+    setReside(next);
+    api.setCloseToTray(next).catch((e) => showToast(String(e), 'err'));
+  };
+
   const saveRelay = () => {
     const addr = relay.trim();
     // Saving an empty address clears the private relay, which is meaningful
@@ -371,6 +385,30 @@ export default function SettingsModal() {
               </div>
               <p className="text-[11px] text-text-secondary">{t('assistant.contextHint')}</p>
             </div>
+          </div>
+
+          {/* 卡 F：后台常驻 */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-medium">{t('settings.reside')}</h3>
+              <p className="text-[11px] text-text-secondary mt-0.5">
+                {t('settings.resideHint')}
+              </p>
+            </div>
+            <button
+              className={`w-11 h-6 mt-0.5 rounded-full transition-colors relative shrink-0 ${
+                reside ? 'bg-primary' : 'bg-border'
+              }`}
+              role="switch"
+              aria-checked={reside}
+              onClick={toggleReside}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                  reside ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </button>
           </div>
 
           {/* Dark mode */}

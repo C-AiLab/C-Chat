@@ -533,6 +533,10 @@
     "avatar": "Avatar Settings",
     "changeAvatar": "Change Avatar",
     "darkMode": "Dark Mode",
+
+    "reside": "Keep running after the window closes",
+
+    "resideHint": "Closing the window only hides it in the tray — messages still arrive and the assistant keeps its schedule. Turn it off here or in the tray menu.",
     "devMode": "Developer mode",
     "devModeHint": "Show the ℹ telemetry panel entry on the message hover bar",
     "language": "Language",

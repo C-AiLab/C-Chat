@@ -631,6 +631,8 @@ export const api = {
   clearAssistantKey: () => invoke<void>('clear_assistant_key'),
   /** 卡 D：拿已保存的配置真发一次请求，回来的是一行"回复 + 耗时"。 */
   testAssistantConnection: () => invoke<string>('test_assistant_connection'),
+  /** 卡 F：关窗是否驻留托盘。写库并同步托盘菜单的勾。 */
+  setCloseToTray: (on: boolean) => invoke<void>('set_close_to_tray', { on }),
 
   createGroup: (name: string) => invoke<GroupRow>('create_group', { name }),
   issueInviteCode: (groupId: number, ttlHours: number, maxUses: number) =>

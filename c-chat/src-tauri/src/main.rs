@@ -2,6 +2,7 @@
 
 mod account;
 mod assistant;
+mod tray;
 mod backup;
 mod commands;
 mod config_portability;
@@ -835,13 +836,14 @@ fn run_app() -> Result<(), String> {
                 .body(std::borrow::Cow::<'static, [u8]>::Owned(served.body))
                 .expect("protocol response builds")
         })
+        .on_window_event(tray::on_window_event)
         .setup(move |app| {
             let handle = app.handle().clone();
             let handle_for_network = handle.clone();
             // Card 37: `ask` doors ask the window they were called from.
             ext::attach_ask_window(&handle);
             // Tray menu — owned by the OS shell.
-            if let Err(e) = build_tray(handle.clone()) {
+            if let Err(e) = tray::build(&handle) {
                 error!(error = %e, "failed to build the tray icon");
             }
 
@@ -877,6 +879,7 @@ fn run_app() -> Result<(), String> {
             commands::set_assistant_config,
             commands::clear_assistant_key,
             commands::test_assistant_connection,
+            commands::set_close_to_tray,
             commands::create_group,
             commands::issue_invite_code,
             commands::revoke_invite_code,
@@ -1149,49 +1152,3 @@ mod data_dir_tests {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tray — basic window controls in the OS shell
-// ---------------------------------------------------------------------------
-
-/// Build the tray icon: show / quit. (The emergency anti-brick entries —
-/// panic exit and safe-mode relaunch — were removed with the plugin
-/// subsystem, docs/PLUGIN_EXCISION.md.)
-fn build_tray(handle: tauri::AppHandle) -> Result<(), String> {
-    use tauri::menu::{Menu, MenuItem};
-    use tauri::tray::TrayIconBuilder;
-
-    let show = MenuItem::with_id(&handle, "show", "显示主窗口", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let quit = MenuItem::with_id(&handle, "quit", "退出 C-Chat", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let menu = Menu::with_items(&handle, &[&show, &quit])
-        .map_err(|e| e.to_string())?;
-
-    // Reuse the bundled default window icon (tauri.conf.json `bundle.icon`)
-    // — no PNG decoder feature needed inside the tray path.
-    let icon = handle
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| "default window icon unavailable".to_string())?;
-    let _tray = TrayIconBuilder::with_id("cc-main")
-        .icon(icon)
-        .tooltip("C-Chat")
-        .menu(&menu)
-        .on_menu_event(move |app, event| {
-            match event.id().as_ref() {
-                "show" => {
-                    if let Some(w) = tauri::Manager::get_webview_window(app, "main") {
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                    }
-                }
-                "quit" => {
-                    app.exit(0);
-                }
-                _ => {}
-            }
-        })
-        .build(&handle)
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
