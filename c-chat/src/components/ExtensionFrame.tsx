@@ -87,6 +87,10 @@ export default function ExtensionFrame({
   /** Bumped to remount the iframe — React reloads an iframe when its key
    *  changes, which re-reads every asset through `ccasset`. */
   const [reloadKey, setReloadKey] = useState(0);
+  /** 视图要读剪贴板、但手里没有票（卡 30）：就在这一层问，别让插件自己
+   *  去设置页找一个它指不出来的按钮。 */
+  const [clipAsk, setClipAsk] = useState(false);
+  const clipRid = useRef<unknown>(null);
   /** Rooms this view actually opened, so unmount can close them. */
   const joined = useRef<Set<string>>(new Set());
 
@@ -311,8 +315,19 @@ export default function ExtensionFrame({
       const text = typeof data.text === 'string' ? data.text : '';
       try {
         if (data.type === 'cc:clipboard.get') {
-          const out = await api.extClipboardRead(extensionId);
-          replyBoard({ ok: true, ...out });
+          try {
+            const out = await api.extClipboardRead(extensionId);
+            replyBoard({ ok: true, ...out });
+          } catch (e) {
+            // 没票不是"异常"，是"还没问"。把问题放在这个视图自己头上，
+            // 用户点一下就在这里读一次；插件拿到的仍然是同一条 rid 的结果。
+            if (String(e).includes('has not allowed a clipboard read')) {
+              clipRid.current = rid;
+              setClipAsk(true);
+              return;
+            }
+            throw e;
+          }
         } else if (data.type === 'cc:clipboard.set') {
           const chars = await api.extClipboardWrite(extensionId, text);
           useAppStore.getState().showToast(t('extensions.clipboardWritten', { n: chars }), 'ok');
@@ -480,6 +495,29 @@ export default function ExtensionFrame({
     );
   }, [hostJson, ready]);
 
+  /** 回答视图刚才那次读剪贴板的请求：允许就补一张票再读一次，拒绝就明说。 */
+  const settleClipboard = async (allow: boolean) => {
+    const rid = clipRid.current;
+    clipRid.current = null;
+    setClipAsk(false);
+    const post = (body: Record<string, unknown>) =>
+      frameRef.current?.contentWindow?.postMessage(
+        { type: 'cc:clipboard.result', rid, ...body },
+        '*',
+      );
+    if (!allow) {
+      post({ ok: false, error: 'the user declined the clipboard read' });
+      return;
+    }
+    try {
+      await api.extClipboardAllowRead(extensionId);
+      const out = await api.extClipboardRead(extensionId);
+      post({ ok: true, ...out });
+    } catch (e) {
+      post({ ok: false, error: String(e) });
+    }
+  };
+
   const sendInit = () => {
     frameRef.current?.contentWindow?.postMessage(
       {
@@ -503,6 +541,25 @@ export default function ExtensionFrame({
         <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-text-secondary border-b">
           <span className="truncate">{chrome}</span>
           {!ready && <span className="opacity-60">· {t('extensions.loading')}</span>}
+        </div>
+      )}
+      {clipAsk && (
+        <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px] bg-primary/10 border-b border-primary/20">
+          <span className="truncate">{t('extensions.clipboardAsked')}</span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              className="btn-chip text-[10px] px-2 py-0.5"
+              onClick={() => void settleClipboard(true)}
+            >
+              {t('extensions.clipboardAllowOnce')}
+            </button>
+            <button
+              className="btn-chip text-[10px] px-2 py-0.5"
+              onClick={() => void settleClipboard(false)}
+            >
+              {t('extensions.clipboardDeny')}
+            </button>
+          </div>
         </div>
       )}
       {stale && (

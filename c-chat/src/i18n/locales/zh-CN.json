@@ -339,6 +339,8 @@
     "clipboardTicketLeft": "{{s}} 秒内有效",
     "clipboardTicket": "好，{{s}} 秒内它有一次读剪贴板的机会",
     "clipboardHint": "不是常开开关：点一下只给一次机会，读完就没了。",
+    "clipboardAsked": "这个视图想读一次剪贴板里的文字",
+    "clipboardDeny": "拒绝",
     "askNeedsOff": "这个门是宿主界面本身（面板/配色/命令），没有“每次做之前”这个时刻，先答允许或拒绝。",
     "command_needs-grant": "· 没答应登记命令",
     "theme_needs-grant": "· 没答应换配色",

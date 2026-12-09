@@ -339,6 +339,8 @@
     "clipboardTicketLeft": "{{s}} s left",
     "clipboardTicket": "Done — it has one clipboard read for the next {{s}} s",
     "clipboardHint": "Not a standing switch: one press buys exactly one read.",
+    "clipboardAsked": "This view wants to read the clipboard once",
+    "clipboardDeny": "Deny",
     "askNeedsOff": "This door is host chrome (a panel, a theme, commands) — there is no moment to ask at, so answer allow or deny.",
     "command_needs-grant": "· commands not allowed",
     "theme_needs-grant": "· repaint not allowed",

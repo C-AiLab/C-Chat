@@ -60,7 +60,23 @@ pub struct System;
 
 impl Board for System {
     fn get(&mut self) -> Option<String> {
-        arboard::Clipboard::new().ok()?.get_text().ok()
+        // 剪贴板是全局独占资源：别的程序正拿着它的那几十毫秒里，第一次读就会
+        // 失败。占用值得再等一等；里面确实不是文字，就别装作在读。
+        for attempt in 0..3 {
+            match arboard::Clipboard::new() {
+                Ok(mut c) => match c.get_text() {
+                    Ok(text) => return Some(text),
+                    Err(arboard::Error::ClipboardOccupied) => {}
+                    Err(_) => return None,
+                },
+                Err(arboard::Error::ClipboardOccupied) => {}
+                Err(_) => return None,
+            }
+            if attempt < 2 {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+        }
+        None
     }
     fn set(&mut self, text: &str) -> Result<(), String> {
         let mut c = arboard::Clipboard::new()
