@@ -125,26 +125,23 @@ fn check_service(db: &Database, ext_id: &str) -> Result<(), String> {
 }
 
 /// The door, asked at the moment the message is about to land in the room.
-fn check_send(db: &Database, ext_id: &str, text: &str) -> Result<(), String> {
-    if ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("deny")
-        && ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("deny")
-    {
-        return Err("permission `send:messages:text` is denied".into());
-    }
-    if ext::grant_of(db, ext_id, "send:messages:text").as_deref() == Some("allow")
-        || ext::grant_of(db, ext_id, "send:messages").as_deref() == Some("allow")
-    {
-        return Ok(());
-    }
+///
+/// `chat_id` is the target (`peer id` for a direct chat, `topic` for a group).
+/// A `restricted` grant is held to the conversations the user circled: the
+/// message either goes to one of those or it does not go at all.
+fn check_send(db: &Database, ext_id: &str, chat_id: &str, text: &str) -> Result<(), String> {
     let perm = if ext::grant_of(db, ext_id, "send:messages:text").is_some() {
         "send:messages:text"
-    } else {
+    } else if ext::grant_of(db, ext_id, "send:messages").is_some() {
         "send:messages"
+    } else {
+        return Err(format!("`{ext_id}` has not declared `send:messages:text`"));
     };
-    ext::guard(
+    ext::guard_scoped(
         db,
         ext_id,
         perm,
+        chat_id,
         &format!("在这个会话里发一条消息：「{}」", truncate_for_prompt(text)),
     )
 }
@@ -209,11 +206,18 @@ fn check_media_service(db: &Database, ext_id: &str) -> Result<(), String> {
 }
 
 /// The picture's own gate, asked with the file in hand.
-fn check_media_send(db: &Database, ext_id: &str, name: &str, size: u64) -> Result<(), String> {
-    ext::guard(
+fn check_media_send(
+    db: &Database,
+    ext_id: &str,
+    chat_id: &str,
+    name: &str,
+    size: u64,
+) -> Result<(), String> {
+    ext::guard_scoped(
         db,
         ext_id,
         "send:messages:media",
+        chat_id,
         &format!("在这个会话里发一张图：{name}（{} KB）", (size / 1024).max(1)),
     )
 }
@@ -223,11 +227,12 @@ fn check_media_send(db: &Database, ext_id: &str, name: &str, size: u64) -> Resul
 fn vet_media(
     db: &Database,
     ext_id: &str,
+    chat_id: &str,
     handle: &str,
 ) -> Result<(std::path::PathBuf, String, u64), String> {
     check_media_service(db, ext_id)?;
     let (path, name, size) = super::files::path_of(ext_id, handle)?;
-    check_media_send(db, ext_id, &name, size)?;
+    check_media_send(db, ext_id, chat_id, &name, size)?;
     if !crate::files::is_image_name(&name) {
         return Err("only pictures can be sent this way".into());
     }
@@ -256,7 +261,7 @@ pub async fn send_media<R: Runtime>(
     if chat_id.trim().is_empty() {
         return Err("no conversation is open for this view".into());
     }
-    let (path, _name, size) = vet_media(&state.db, ext_id, handle)?;
+    let (path, _name, size) = vet_media(&state.db, ext_id, chat_id, handle)?;
     match chat_type {
         "direct" => {}
         "group" => {
@@ -325,7 +330,7 @@ pub async fn send<R: Runtime>(
     let content = attributed(&manifest.name, &body);
     // Asked after the target and the budget are settled, so the question names
     // the text that would really appear in the room.
-    check_send(&state.db, ext_id, &content)?;
+    check_send(&state.db, ext_id, chat_id, &content)?;
     let row = if chat_type == "group" {
         messaging::send_group_typed(state, app, chat_id, "text", &content, Vec::new()).await?
     } else {
@@ -441,19 +446,19 @@ mod tests {
         let notes = notes["handle"].as_str().unwrap().to_string();
 
         // Permission "no": refused before the handle is even looked at.
-        assert!(vet_media(&fx.db, &fx.id, &shot)
+        assert!(vet_media(&fx.db, &fx.id, "peer-1", &shot)
             .unwrap_err()
             .contains("send:messages:media"));
 
         ext::set_permission(&fx.db, &fx.id, "send:messages:media", "allow").unwrap();
         // A handle that belongs to nobody is not a file.
-        assert!(vet_media(&fx.db, &fx.id, "f99").unwrap_err().contains("unknown handle"));
+        assert!(vet_media(&fx.db, &fx.id, "peer-1", "f99").unwrap_err().contains("unknown handle"));
         // A picked file that is not a picture is not a picture.
-        assert!(vet_media(&fx.db, &fx.id, &notes)
+        assert!(vet_media(&fx.db, &fx.id, "peer-1", &notes)
             .unwrap_err()
             .contains("only pictures"));
         // The picture passes, and nothing but the path leaves.
-        let (path, name, size) = vet_media(&fx.db, &fx.id, &shot).unwrap();
+        let (path, name, size) = vet_media(&fx.db, &fx.id, "peer-1", &shot).unwrap();
         assert_eq!(name, "shot.png");
         assert_eq!(size, 4);
         assert!(path.ends_with("shot.png"));

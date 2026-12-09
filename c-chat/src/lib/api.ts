@@ -389,7 +389,7 @@ export interface ExtensionPermissionInfo {
   name: string;
   /** Static, code-side grading: low | medium | high | critical. */
   risk: 'low' | 'medium' | 'high' | 'critical';
-  state: 'allow' | 'ask' | 'deny';
+  state: 'allow' | 'ask' | 'deny' | 'restricted';
   /** Rung of the radius ladder: l1 … l4 (null = the ladder does not know it). */
   layer: 'l1' | 'l2' | 'l3' | 'l4' | null;
   /** What a fresh install of this permission starts as — host policy. */
@@ -400,6 +400,14 @@ export interface ExtensionPermissionInfo {
    * only and get no amber choice in the card.
    */
   each_time: boolean;
+  /**
+   * `true` when this door can be held at `restricted` — the host only offers
+   * the state where it has something to hold it to (a host for http, a
+   * conversation for send:messages).
+   */
+  can_restrict?: boolean;
+  /** The circle attached to a restricted grant (hosts, or conversation ids). */
+  scopes?: string[];
 }
 
 export interface ExtensionCommandInfo {
@@ -763,8 +771,14 @@ export const api = {
       headers: opts.headers ?? {},
       body: opts.body,
     }),
-  setExtensionPermission: (id: string, permission: string, state: 'allow' | 'ask' | 'deny') =>
-    invoke<ExtensionInfo[]>('set_extension_permission', { id, permission, state }),
+  setExtensionPermission: (
+    id: string,
+    permission: string,
+    state: 'allow' | 'ask' | 'deny' | 'restricted',
+  ) => invoke<ExtensionInfo[]>('set_extension_permission', { id, permission, state }),
+  /** 卡 E：圈定/取消一个范围项（域名或会话）。 */
+  setExtensionScope: (id: string, permission: string, scope: string, present: boolean) =>
+    invoke<ExtensionInfo[]>('set_extension_scope', { id, permission, scope, present }),
   /** Card 37: answer an `ask` door at the moment it was called. */
   answerPermissionAsk: (id: number, verdict: 'allow' | 'always' | 'deny') =>
     invoke<void>('answer_permission_ask', { id, verdict }),

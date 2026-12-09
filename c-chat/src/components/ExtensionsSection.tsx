@@ -23,27 +23,36 @@ const STATE_STYLE: Record<string, string> = {
   fault: 'text-red-600 dark:text-red-400',
 };
 
-const STATES: Array<'allow' | 'ask' | 'deny'> = ['allow', 'ask', 'deny'];
+type GrantState = 'allow' | 'ask' | 'deny' | 'restricted';
+
+/**
+ * 卡 E：`restricted` 是"开着，但只在你圈的那一小块里"。它只在有东西可圈的
+ * 门上出现（见 `can_restrict`），所以第四个 chip 不会出现在面板、主题这些
+ * 没有"一块"可言的权限上。
+ */
+const STATES: GrantState[] = ['allow', 'restricted', 'ask', 'deny'];
 
 /**
  * Host-chrome doors (panel, theme, commands, sidebar) have no act to interrupt:
  * a panel either exists or it does not. So they are green or red and nothing
  * else — an amber there would be a question with no moment to ask it in.
  */
-const BINARY_STATES: Array<'allow' | 'deny'> = ['allow', 'deny'];
+const BINARY_STATES: GrantState[] = ['allow', 'deny'];
 
 /**
  * The one place decisions are coloured: green = on, amber = waiting for the
  * user, red = off. These are fills over `.btn-chip`, so the frosted material
  * still shows through — colour is added, the glass is not replaced.
  */
-const STATE_TONE: Record<'allow' | 'ask' | 'deny', string> = {
+const STATE_TONE: Record<GrantState, string> = {
   allow:
     'border-emerald-600/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 dark:border-emerald-400/45',
   ask:
     'border-amber-600/45 bg-amber-500/15 text-amber-700 dark:text-amber-300 dark:border-amber-400/45',
   deny:
     'border-red-600/45 bg-red-500/15 text-red-700 dark:text-red-300 dark:border-red-400/45',
+  restricted:
+    'border-sky-600/45 bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border-sky-400/45',
 };
 
 /**
@@ -51,10 +60,11 @@ const STATE_TONE: Record<'allow' | 'ask' | 'deny', string> = {
  * verdict on the right edge and nothing else moves. The dot is the control —
  * clicking it opens the three choices; picking one closes them again.
  */
-const STATE_DOT: Record<'allow' | 'ask' | 'deny', string> = {
+const STATE_DOT: Record<GrantState, string> = {
   allow: 'bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.16)]',
   ask: 'bg-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.16)]',
   deny: 'bg-red-500 shadow-[0_0_0_3px_rgba(239,68,68,0.16)]',
+  restricted: 'bg-sky-500 shadow-[0_0_0_3px_rgba(14,165,233,0.18)]',
 };
 
 /** Rungs of the permission ladder, innermost first. */
@@ -179,8 +189,32 @@ export default function ExtensionsSection() {
       .catch((e) => showToast(String(e), 'err'));
   };
 
+  /** 卡 E：可圈的对象——会话（好友 + 群）。域名来自包自己的声明，不用另取。 */
+  const [peers, setPeers] = useState<Array<{ value: string; label: string }>>([]);
+
+  const choicesFor = (p: PermissionRow): GrantState[] =>
+    p.can_restrict ? STATES : p.each_time ? ['allow', 'ask', 'deny'] : BINARY_STATES;
+
+  const candidatesFor = (e: ExtensionInfo, p: PermissionRow) =>
+    p.name === 'http'
+      ? (e.http?.hosts ?? []).map((h) => ({ value: h, label: h }))
+      : peers;
+
   useEffect(() => {
     load();
+    // 只有真的用到某个可圈的门时才需要这张表，但它是本地查询，先取一次比
+    // 等用户点开某个包再异步补要简单。
+    Promise.all([
+      api.getFriends().catch(() => []),
+      api.getGroups().catch(() => []),
+    ]).then(([friends, groups]) => {
+      setPeers([
+        ...friends
+          .filter((f) => f.is_accepted)
+          .map((f) => ({ value: f.peer_id, label: f.username || f.peer_id.slice(0, 8) })),
+        ...groups.map((g) => ({ value: g.topic, label: g.name || g.topic.slice(0, 8) })),
+      ]);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -222,8 +256,28 @@ export default function ExtensionsSection() {
     });
   };
 
-  const setPerm = (e: ExtensionInfo, permission: string, state: 'allow' | 'ask' | 'deny') =>
+  const setPerm = (e: ExtensionInfo, permission: string, state: GrantState) =>
     run(e.id, () => api.setExtensionPermission(e.id, permission, state));
+
+  /**
+   * 卡 E：点"受限"时如果圈里还是空的，先让用户圈，而不是把门切成一个
+   * 谁也进不来的状态——那种"开着但永远不动作"的开关解释不清。
+   */
+  const choosePerm = (e: ExtensionInfo, p: PermissionRow, state: GrantState) => {
+    if (state === 'restricted' && (p.scopes ?? []).length === 0) {
+      setTuneOpen((m) => ({ ...m, [`${e.id}:${p.name}`]: true }));
+      showToast(t('extensions.scopeNeeded'), 'err');
+      return;
+    }
+    setPerm(e, p.name, state);
+    // 受限要顺手把圈画完，所以这一档不收起面板。
+    if (state !== 'restricted') {
+      setTuneOpen((m) => ({ ...m, [`${e.id}:${p.name}`]: false }));
+    }
+  };
+
+  const toggleScope = (e: ExtensionInfo, p: PermissionRow, scope: string, present: boolean) =>
+    run(e.id, () => api.setExtensionScope(e.id, p.name, scope, present));
 
   /**
    * L1–L4 are one-click pre-fills of the whole package: "let it reach this far
@@ -930,7 +984,7 @@ export default function ExtensionsSection() {
                               </div>
                               {tuning && (
                                 <div className="flex gap-1 mt-1.5">
-                                  {(p.each_time ? STATES : BINARY_STATES).map((s) => (
+                                  {choicesFor(p).map((s) => (
                                     <button
                                       key={s}
                                       data-selected={p.state === s}
@@ -938,20 +992,52 @@ export default function ExtensionsSection() {
                                       className={`btn-chip text-[11px] px-2 py-1 ${
                                         p.state === s ? STATE_TONE[s] : 'text-text-secondary'
                                       }`}
-                                      onClick={() => {
-                                        setPerm(e, p.name, s);
-                                        setTuneOpen((m) => ({ ...m, [rowKey]: false }));
-                                      }}
+                                      onClick={() => choosePerm(e, p, s)}
                                       disabled={busy === e.id || p.state === s}
                                       title={
                                         s === 'ask'
                                           ? t('extensions.permAskHint')
-                                          : undefined
+                                          : s === 'restricted'
+                                            ? t('extensions.permRestrictedHint')
+                                            : undefined
                                       }
                                     >
                                       {t(`extensions.perm_${s}`)}
                                     </button>
                                   ))}
+                                </div>
+                              )}
+                              {/* 卡 E：圈。只在能圈的门上、只在用户正在调它或它
+                                  已经是受限时出现——平时不占地方。 */}
+                              {p.can_restrict && (tuning || p.state === 'restricted') && (
+                                <div className="mt-1.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] p-2">
+                                  <div className="text-[10px] text-text-secondary mb-1">
+                                    {t('extensions.scopeLabel')}
+                                  </div>
+                                  <div className="flex flex-wrap gap-1">
+                                    {candidatesFor(e, p).map((c) => {
+                                      const on = (p.scopes ?? []).includes(c.value);
+                                      return (
+                                        <button
+                                          key={c.value}
+                                          className={`btn-chip text-[10px] px-1.5 py-0.5 max-w-[14rem] truncate ${
+                                            on ? 'text-primary' : 'text-text-secondary'
+                                          }`}
+                                          title={c.value}
+                                          disabled={busy === e.id}
+                                          onClick={() => toggleScope(e, p, c.value, !on)}
+                                        >
+                                          {on ? '✓ ' : ''}
+                                          {c.label}
+                                        </button>
+                                      );
+                                    })}
+                                    {candidatesFor(e, p).length === 0 && (
+                                      <span className="text-[10px] text-text-secondary">
+                                        {t('extensions.scopeEmpty')}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                               {/* What the switch actually does, in one line. */}

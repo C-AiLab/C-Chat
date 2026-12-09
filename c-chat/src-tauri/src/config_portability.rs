@@ -1298,14 +1298,41 @@ fn apply_plan(
                 params![e.id],
             )
             .map_err(|err| format!("plugin grants clear {}: {err}", e.id))?;
+            // The circle a `restricted` grant was held inside is a local
+            // decision about local people and local hosts — it is not in the
+            // file, so a restricted row arrives as a door that is on but can
+            // never act. It lands on `deny` instead: the user re-draws the
+            // circle here if they still want it.
+            conn.execute(
+                "DELETE FROM perm_scopes WHERE plugin_id = ?1",
+                params![e.id],
+            )
+            .map_err(|err| format!("plugin scopes clear {}: {err}", e.id))?;
+            let mut demoted_restricted = false;
             for (perm, st) in &e.grants {
                 let risk = risk_of(perm).as_str();
+                let st = if st == "restricted" {
+                    demoted_restricted = true;
+                    "deny"
+                } else {
+                    st.as_str()
+                };
                 conn.execute(
                     "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![e.id, perm, HOST_VERSION, st, risk],
                 )
                 .map_err(|err| format!("plugin grant {}/{}: {err}", e.id, perm))?;
+            }
+            if demoted_restricted {
+                conn.execute(
+                    "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, 'config_import', ?2)",
+                    params![
+                        e.id,
+                        "restricted grants imported as denied: the circle is not portable"
+                    ],
+                )
+                .map_err(|err| format!("plugin audit {}: {err}", e.id))?;
             }
             // Audit trail: the import itself is a security-relevant event.
             conn.execute(

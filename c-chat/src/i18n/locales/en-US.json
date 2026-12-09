@@ -293,6 +293,16 @@
     "perm_allow": "Allow",
     "perm_ask": "Asks first",
     "perm_deny": "Deny",
+
+    "perm_restricted": "Restricted",
+
+    "permRestrictedHint": "On, but only inside what you ticked; anything outside is refused",
+
+    "scopeLabel": "The circle (outside it is refused)",
+
+    "scopeNeeded": "Tick at least one item before restricting",
+
+    "scopeEmpty": "This package declared nothing to circle",
     "foldersTitle": "Folders it may read",
     "foldersAdd": "Add a folder…",
     "foldersEmpty": "None yet. Allowing the permission above is not enough — hand folders over here, one by one.",

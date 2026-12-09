@@ -153,7 +153,47 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("015_extension_folders", EXTENSION_FOLDERS_SQL),
     ("016_friend_kind", FRIEND_KIND_SQL),
     ("017_assistant_tasks", ASSISTANT_TASKS_SQL),
+    ("018_perm_scopes", PERM_SCOPES_SQL),
 ];
+
+// Migration 018 (卡 E): the circled subset.
+//
+// `restricted` is a fourth grant state, so the `state` CHECK has to grow a
+// value — and SQLite cannot alter a CHECK. The table is rebuilt rather than
+// left with a constraint that would reject the new state: a rebuild is the only
+// honest way to say "this is allowed now", and it keeps the index.
+//
+// `perm_scopes` is that circle: one row per (package, permission, item). The
+// item is a host rule for `http` (spelled exactly as the manifest declared it,
+// so a restriction can only ever narrow what the package asked for) or a
+// conversation id for `send:messages*` (a peer id, or a group topic).
+const PERM_SCOPES_SQL: &str = r#"
+CREATE TABLE plugin_grants_v2 (
+    plugin_id TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    granted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    host_version TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'allow'
+        CHECK (state IN ('allow', 'ask', 'deny', 'restricted')),
+    risk_level TEXT NOT NULL DEFAULT 'low'
+        CHECK (risk_level IN ('low', 'medium', 'high', 'critical')),
+    PRIMARY KEY (plugin_id, permission)
+);
+INSERT INTO plugin_grants_v2 (plugin_id, permission, granted_at, host_version, state, risk_level)
+    SELECT plugin_id, permission, granted_at, host_version, state, risk_level FROM plugin_grants;
+DROP TABLE plugin_grants;
+ALTER TABLE plugin_grants_v2 RENAME TO plugin_grants;
+CREATE INDEX IF NOT EXISTS idx_plugin_grants_plugin ON plugin_grants(plugin_id);
+
+CREATE TABLE IF NOT EXISTS perm_scopes (
+    plugin_id TEXT NOT NULL,
+    permission TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    added_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (plugin_id, permission, scope)
+);
+CREATE INDEX IF NOT EXISTS idx_perm_scopes_plugin ON perm_scopes(plugin_id);
+"#;
 
 // Migration 013 (card 6): per-extension key/value storage.
 //
@@ -819,5 +859,78 @@ mod tests {
             ],
             "L4 → deny, L3 stays ask, L1 → allow"
         );
+    }
+
+    #[test]
+    fn perm_scopes_migration_keeps_grants_and_widens_the_check() {
+        // 018 rebuilds `plugin_grants` to allow a fourth state. Two things must
+        // survive that: the rows (a rebuild that loses grants would silently
+        // revoke every permission on upgrade) and the constraint (a state the
+        // host would honour must be storable, garbage must not).
+        let dir = std::env::temp_dir().join(format!(
+            "cchat-db-scopes-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::new(&dir.join("scopes.db")).unwrap();
+        db.execute_batch(
+            "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level) VALUES
+                 ('cc.old', 'http', '0.9.0', 'allow', 'high'),
+                 ('cc.old', 'storage', '0.9.0', 'ask', 'low');",
+        )
+        .unwrap();
+
+        // Re-run the rebuild on top of existing rows, which is exactly what an
+        // upgrading database does.
+        db.execute_batch(PERM_SCOPES_SQL).unwrap();
+
+        let states: Vec<(String, String)> = db
+            .query_all(
+                "SELECT permission, state FROM plugin_grants ORDER BY permission",
+                &[],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            states,
+            vec![
+                ("http".to_string(), "allow".to_string()),
+                ("storage".to_string(), "ask".to_string()),
+            ],
+            "the rebuild must carry every grant across untouched"
+        );
+
+        db.execute(
+            "UPDATE plugin_grants SET state = 'restricted' WHERE permission = 'http'",
+            &[],
+        )
+        .unwrap();
+        assert!(
+            db.execute(
+                "UPDATE plugin_grants SET state = 'maybe' WHERE permission = 'storage'",
+                &[],
+            )
+            .is_err(),
+            "garbage states still fail the CHECK"
+        );
+
+        // And the circle table takes the same shape an install would write.
+        db.execute(
+            "INSERT INTO perm_scopes (plugin_id, permission, scope) VALUES ('cc.old', 'http', 'https://a.example')",
+            &[],
+        )
+        .unwrap();
+        assert!(
+            db.execute(
+                "INSERT INTO perm_scopes (plugin_id, permission, scope) VALUES ('cc.old', 'http', 'https://a.example')",
+                &[],
+            )
+            .is_err(),
+            "the same item twice is one item"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

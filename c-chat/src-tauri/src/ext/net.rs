@@ -212,11 +212,33 @@ pub fn request(
         }
         None => return Err(format!("unknown extension `{id}`")),
     }
-    // 2. granted? — and if it is an `ask` door, asked now, per request.
-    if let Err(e) = super::guard(
+    // 3. allowlist — parsed first, because a `restricted` grant is held inside
+    // a subset of it and the door has to know the host before it can say yes.
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid url: {e}"))?;
+    let scheme = parsed.scheme().to_string();
+    if scheme != "http" && scheme != "https" {
+        audit(db, id, format!("refused {method} {url}: scheme `{scheme}`"));
+        return Err(format!("scheme `{scheme}` is not allowed (http/https only)"));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("credentials in the url are not allowed (send a header)".into());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or("url has no host")?
+        .to_ascii_lowercase();
+    let port = parsed
+        .port_or_known_default()
+        .ok_or("url has no port")?;
+
+    // 2. granted? — and if it is an `ask` door, asked now, per request. A
+    // `restricted` door additionally requires the host to be one the user
+    // circled; outside the circle is a refusal, not a warning.
+    if let Err(e) = super::guard_scoped(
         db,
         id,
         "http",
+        &format!("{scheme}://{host}:{port}"),
         &format!("向 {url} 发一次 {method} 请求"),
     ) {
         audit(db, id, format!("refused {method} {url}: {e}"));
@@ -266,23 +288,6 @@ pub fn request(
         }
     }
 
-    // 3. allowlist
-    let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid url: {e}"))?;
-    let scheme = parsed.scheme().to_string();
-    if scheme != "http" && scheme != "https" {
-        audit(db, id, format!("refused {method} {url}: scheme `{scheme}`"));
-        return Err(format!("scheme `{scheme}` is not allowed (http/https only)"));
-    }
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("credentials in the url are not allowed (send a header)".into());
-    }
-    let host = parsed
-        .host_str()
-        .ok_or("url has no host")?
-        .to_ascii_lowercase();
-    let port = parsed
-        .port_or_known_default()
-        .ok_or("url has no port")?;
     let rules = rules_of(db, id);
     if rules.is_empty() {
         audit(db, id, format!("refused {method} {url}: no hosts declared"));

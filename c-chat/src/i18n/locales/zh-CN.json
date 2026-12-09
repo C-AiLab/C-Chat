@@ -293,6 +293,16 @@
     "perm_allow": "允许",
     "perm_ask": "每次问",
     "perm_deny": "拒绝",
+
+    "perm_restricted": "受限",
+
+    "permRestrictedHint": "开着，但只在你勾的那几项里；出了圈一律拒绝",
+
+    "scopeLabel": "圈定的范围（圈外一律拒绝）",
+
+    "scopeNeeded": "先勾一项范围，再切到受限",
+
+    "scopeEmpty": "这个包没有可圈的对象",
     "foldersTitle": "它能读的文件夹",
     "foldersAdd": "添加文件夹…",
     "foldersEmpty": "还没有。上面允许了权限，也还是要在这里逐个交给它。",

@@ -58,10 +58,10 @@ use tauri::Emitter;
 
 use crate::db::Database;
 use crate::permissions::{
-    asks_every_time, default_state as layered_default, layer_of, risk_of, PermissionState,
-    HOST_VERSION,
+    asks_every_time, default_state as layered_default, layer_of, risk_of, scope_kind,
+    PermissionState, ScopeKind, HOST_VERSION,
 };
-use manifest::{Manifest, MANIFEST_FILE};
+use manifest::{parse_host_entry, Manifest, MANIFEST_FILE};
 
 /// Global extension root (shared by every account, like the old plugin root).
 pub fn extensions_root() -> PathBuf {
@@ -104,6 +104,13 @@ pub struct PermissionInfo {
     /// What a fresh grant of this permission starts as — the host's policy,
     /// shown so "why is this already allowed?" has an on-screen answer.
     pub default_state: String,
+    /// Whether this door can be held at `restricted`, i.e. whether it has a
+    /// unit (a host, a conversation) the user can circle. The card offers the
+    /// third state only where the backend will honour it.
+    pub can_restrict: bool,
+    /// The circle attached to this grant: hosts (`https://api.example.com`) or
+    /// conversation ids. Empty for a door that is not restricted.
+    pub scopes: Vec<String>,
     /// `true` when an `ask` here means "ask before every call".
     ///
     /// Behaviour doors act on something outside the package, so the question
@@ -461,6 +468,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .unwrap_or_default();
+    let scopes = all_scopes(db, &manifest.id);
 
     let permissions = manifest
         .permission_list()
@@ -478,12 +486,19 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                 .unwrap_or(PermissionState::Deny)
                 .as_str()
                 .to_string();
+            let circle: Vec<String> = scopes
+                .iter()
+                .filter(|(perm, _)| perm == &name)
+                .map(|(_, scope)| scope.clone())
+                .collect();
             PermissionInfo {
                 risk: risk_of(&name).as_str().to_string(),
                 state,
                 layer: layer_of(&name).map(|l| l.as_str().to_string()),
                 default_state: layered_default(&name).as_str().to_string(),
                 each_time: asks_every_time(&name),
+                can_restrict: scope_kind(&name).is_some(),
+                scopes: circle,
                 name,
             }
         })
@@ -981,6 +996,185 @@ pub fn guard(db: &Database, id: &str, permission: &str, detail: &str) -> Result<
     }
 }
 
+/// The circle attached to one grant: the hosts or the conversations the user
+/// ticked. Sorted, because the card draws them and a stable order is the
+/// difference between "the list I saw" and "a list that shuffles".
+pub fn scopes_of(db: &Database, id: &str, permission: &str) -> Vec<String> {
+    db.query_all(
+        "SELECT scope FROM perm_scopes WHERE plugin_id = ?1 AND permission = ?2 ORDER BY scope",
+        rusqlite::params![id, permission],
+        |r| r.get::<_, String>(0),
+    )
+    .unwrap_or_default()
+}
+
+/// Every circle row of a package, for the card (one read instead of one per
+/// permission row).
+pub fn all_scopes(db: &Database, id: &str) -> Vec<(String, String)> {
+    db.query_all(
+        "SELECT permission, scope FROM perm_scopes WHERE plugin_id = ?1 ORDER BY permission, scope",
+        rusqlite::params![id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )
+    .unwrap_or_default()
+}
+
+/// Add or remove one item of the circle.
+///
+/// Three rules, all enforced here rather than in the card:
+///
+///   1. the permission must be declared by the package, and must be one of the
+///      two doors that *has* a circle at all;
+///   2. for `http`, the host must already be in the manifest's own allowlist —
+///      the user circles what the package asked for, they never hand it a host
+///      the package never declared (narrowing, never widening);
+///   3. for `send:messages*`, the target must be a conversation this account
+///      actually has: an accepted friend, or a group it is still in.
+pub fn set_scope(
+    db: &Database,
+    id: &str,
+    permission: &str,
+    scope: &str,
+    present: bool,
+) -> Result<(), String> {
+    let manifest = stored_manifest(db, id)?;
+    if !manifest.permissions.iter().any(|p| p == permission) {
+        return Err(format!("`{permission}` is not declared by `{id}`"));
+    }
+    let Some(kind) = scope_kind(permission) else {
+        return Err(format!(
+            "`{permission}` has nothing to circle — only http (hosts) and send:messages (conversations) can be held inside one"
+        ));
+    };
+    let scope = scope.trim();
+    if scope.is_empty() {
+        return Err("an empty scope is not a circle".into());
+    }
+
+    if present {
+        match kind {
+            ScopeKind::Host => {
+                let parsed = parse_host_entry(scope).map_err(|e| format!("`{scope}`: {e}"))?;
+                let rules = net::rules_of(db, id);
+                if !rules.iter().any(|r| r == &parsed) {
+                    let allowed = rules
+                        .iter()
+                        .map(|r| r.render())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    return Err(format!(
+                        "`{scope}` is not in this extension's declared hosts ({allowed})"
+                    ));
+                }
+                // Store the normalised spelling so matching and display agree.
+                db.execute(
+                    "INSERT OR IGNORE INTO perm_scopes (plugin_id, permission, scope)
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, permission, parsed.render()],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            ScopeKind::Peer => {
+                if !conversation_exists(db, scope) {
+                    return Err(format!(
+                        "`{scope}` is neither a friend nor a group this account is in"
+                    ));
+                }
+                db.execute(
+                    "INSERT OR IGNORE INTO perm_scopes (plugin_id, permission, scope)
+                     VALUES (?1, ?2, ?3)",
+                    rusqlite::params![id, permission, scope],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(());
+    }
+
+    // Removing. A `restricted` grant with an empty circle is on but dead, which
+    // is not a state the card can explain — so the last item cannot go alone.
+    let state = grant_of(db, id, permission).unwrap_or_default();
+    if state == "restricted" && scopes_of(db, id, permission).len() <= 1 {
+        return Err(format!(
+            "`{permission}` is restricted — switch it off before emptying the circle, or leave one item in it"
+        ));
+    }
+    db.execute(
+        "DELETE FROM perm_scopes WHERE plugin_id = ?1 AND permission = ?2 AND scope = ?3",
+        rusqlite::params![id, permission, scope],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Is this a conversation the account has? Peers are accepted friends (the
+/// assistant is one of them); groups are anything not disbanded.
+fn conversation_exists(db: &Database, target: &str) -> bool {
+    if crate::groups::get_groups(db)
+        .into_iter()
+        .any(|g| g.topic == target && !g.disbanded)
+    {
+        return true;
+    }
+    crate::friends::get_friends(db)
+        .into_iter()
+        .any(|f| f.peer_id == target && f.is_accepted)
+}
+
+/// Does the circle cover this act?
+fn scope_covers(db: &Database, id: &str, permission: &str, scope: &str) -> bool {
+    let circle = scopes_of(db, id, permission);
+    if circle.is_empty() {
+        return false;
+    }
+    match scope_kind(permission) {
+        Some(ScopeKind::Host) => {
+            // `scope` arrives as `scheme://host:port`, rendered by the caller.
+            let Some((scheme, rest)) = scope.split_once("://") else {
+                return false;
+            };
+            let Some((host, port)) = rest.rsplit_once(':') else {
+                return false;
+            };
+            let Ok(port) = port.parse::<u16>() else {
+                return false;
+            };
+            circle.iter().any(|entry| match parse_host_entry(entry) {
+                Ok(rule) => rule.covers(scheme, host, port),
+                Err(_) => false,
+            })
+        }
+        Some(ScopeKind::Peer) => circle.iter().any(|entry| entry == scope),
+        None => false,
+    }
+}
+
+/// [`guard`], plus the circle. Used by the two doors that can be restricted.
+///
+/// `restricted` means on-inside-the-circle. Outside it the answer is a refusal
+/// with the reason attached — not a warning, and not a question: the user has
+/// already answered "only these" by drawing the circle.
+pub fn guard_scoped(
+    db: &Database,
+    id: &str,
+    permission: &str,
+    scope: &str,
+    detail: &str,
+) -> Result<(), String> {
+    match grant_of(db, id, permission).as_deref() {
+        Some("restricted") => {
+            if scope_covers(db, id, permission, scope) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "`{permission}` is limited to what you circled; `{scope}` is outside it"
+                ))
+            }
+        }
+        _ => guard(db, id, permission, detail),
+    }
+}
+
 /// Load the manifest the registry stored for `id` (the single source of what
 /// this extension declared — never a second read of the folder, so a
 /// half-edited package cannot drift between list and toggle).
@@ -1064,7 +1258,21 @@ pub fn set_permission(db: &Database, id: &str, permission: &str, state: &str) ->
         return Err(format!("`{permission}` is not declared by `{id}`"));
     }
     let parsed = PermissionState::parse(state)
-        .ok_or_else(|| format!("state must be allow/ask/deny, got `{state}`"))?;
+        .ok_or_else(|| format!("state must be allow/ask/deny/restricted, got `{state}`"))?;
+    // `restricted` is only meaningful where there is something to circle, and
+    // an empty circle would be a switch that is on but can never act.
+    if parsed == PermissionState::Restricted {
+        if scope_kind(permission).is_none() {
+            return Err(format!(
+                "`{permission}` has nothing to circle — only http and send:messages can be held at restricted"
+            ));
+        }
+        if scopes_of(db, id, permission).is_empty() {
+            return Err(format!(
+                "circle at least one item for `{permission}` before restricting it"
+            ));
+        }
+    }
     // Behaviour doors can go back to `ask` while the package runs: the next
     // call asks instead of acting. Host-chrome doors cannot — there is no call
     // to interrupt, so switching one to `ask` mid-run would either keep a panel
@@ -1147,6 +1355,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     // would be surprised to find still there after "删掉".
     for sql in [
         "DELETE FROM plugin_grants WHERE plugin_id = ?1",
+        "DELETE FROM perm_scopes WHERE plugin_id = ?1",
         "DELETE FROM ext_kv WHERE ext_id = ?1",
         "DELETE FROM ext_fingerprints WHERE plugin_id = ?1",
         "DELETE FROM plugins WHERE id = ?1",
@@ -1233,6 +1442,90 @@ mod tests {
                 "views":[{{"id":"main","title":"Notes","container":"sidebar","entry":"panel.html"}}],
                 "permissions":[{perms}]}}"#
         )
+    }
+
+    /// 卡 E：`restricted` 是"开着，但只在你圈的范围里"。
+    ///
+    /// 三件事一起验：圈里的放行、圈外的拒绝（不是警告）、以及"圈只能越画越
+    /// 小"——用户不能把一个包自己都没声明的域名塞给它。
+    #[test]
+    fn a_restricted_http_grant_only_passes_the_circled_hosts() {
+        let fx = fixture("scope-http");
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""http""#).replace(
+                r#""permissions":["http"]}"#,
+                r#""permissions":["http","storage"],"http":{"hosts":["https://a.example.com","https://b.example.com"]}}"#,
+            ),
+        );
+
+        scan_at(&fx.db, &fx.root);
+
+        // No circle yet: the door cannot be restricted, it can only be on.
+        let err = set_permission(&fx.db, "cc.notes", "http", "restricted").unwrap_err();
+        assert!(err.contains("circle at least one"), "{err}");
+
+        set_scope(&fx.db, "cc.notes", "http", "https://a.example.com", true).unwrap();
+        // A host the package never declared is not something the user can hand it.
+        let err = set_scope(&fx.db, "cc.notes", "http", "https://evil.example.com", true)
+            .unwrap_err();
+        assert!(err.contains("not in this extension's declared hosts"), "{err}");
+        // And a door with no unit has nothing to circle.
+        set_permission(&fx.db, "cc.notes", "storage", "allow").unwrap();
+        let err = set_permission(&fx.db, "cc.notes", "storage", "restricted").unwrap_err();
+        assert!(err.contains("nothing to circle"), "{err}");
+
+        set_permission(&fx.db, "cc.notes", "http", "restricted").unwrap();
+        assert!(
+            guard_scoped(&fx.db, "cc.notes", "http", "https://a.example.com:443", "x").is_ok(),
+            "the circled host passes"
+        );
+        let err = guard_scoped(&fx.db, "cc.notes", "http", "https://b.example.com:443", "x")
+            .unwrap_err();
+        assert!(err.contains("outside it"), "outside is a refusal: {err}");
+
+        // Emptying the circle is refused while the grant is restricted: an on
+        // door that can never act is not a state the card can explain.
+        let err = set_scope(&fx.db, "cc.notes", "http", "https://a.example.com", false)
+            .unwrap_err();
+        assert!(err.contains("switch it off"), "{err}");
+        set_permission(&fx.db, "cc.notes", "http", "allow").unwrap();
+        set_scope(&fx.db, "cc.notes", "http", "https://a.example.com", false).unwrap();
+        assert!(scopes_of(&fx.db, "cc.notes", "http").is_empty());
+    }
+
+    /// 同一档在聊天门上的意思：只准发给圈里的人。
+    #[test]
+    fn a_restricted_send_grant_only_reaches_the_circled_conversations() {
+        let fx = fixture("scope-peer");
+        install(&fx, "cc.notes", &notes_manifest(r#""send:messages:text""#));
+        for (peer, name) in [("alice-peer", "alice"), ("bob-peer", "bob")] {
+            fx.db
+                .execute(
+                    "INSERT INTO friends (peer_id, username, public_key, is_accepted, is_incoming, kind)
+                     VALUES (?1, ?2, x'00', 1, 0, 'friend')",
+                    rusqlite::params![peer, name],
+                )
+                .unwrap();
+        }
+
+        scan_at(&fx.db, &fx.root);
+
+        let err = set_scope(&fx.db, "cc.notes", "send:messages:text", "carol-peer", true)
+            .unwrap_err();
+        assert!(err.contains("neither a friend nor a group"), "{err}");
+
+        set_scope(&fx.db, "cc.notes", "send:messages:text", "alice-peer", true).unwrap();
+        set_permission(&fx.db, "cc.notes", "send:messages:text", "restricted").unwrap();
+
+        assert!(
+            guard_scoped(&fx.db, "cc.notes", "send:messages:text", "alice-peer", "x").is_ok(),
+            "the circled person receives it"
+        );
+        let err = guard_scoped(&fx.db, "cc.notes", "send:messages:text", "bob-peer", "x")
+            .unwrap_err();
+        assert!(err.contains("outside it"), "{err}");
     }
 
     #[test]

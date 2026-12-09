@@ -400,6 +400,10 @@ pub enum PermissionState {
     Allow,
     Ask,
     Deny,
+    /// On, but only inside the circle the user drew: `http` to the hosts they
+    /// ticked, `send:messages*` to the people they ticked. Outside the circle
+    /// is a refusal, not a warning — a warning would be the permission being on.
+    Restricted,
 }
 
 impl PermissionState {
@@ -408,6 +412,7 @@ impl PermissionState {
             PermissionState::Allow => "allow",
             PermissionState::Ask => "ask",
             PermissionState::Deny => "deny",
+            PermissionState::Restricted => "restricted",
         }
     }
 
@@ -417,8 +422,42 @@ impl PermissionState {
             "allow" => Some(PermissionState::Allow),
             "ask" => Some(PermissionState::Ask),
             "deny" => Some(PermissionState::Deny),
+            "restricted" => Some(PermissionState::Restricted),
             _ => None,
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Restriction scope
+// ---------------------------------------------------------------------------
+
+/// What a `restricted` grant is held inside: the unit the user circles.
+///
+/// Two doors have a natural unit, and only these two:
+///
+///   * `http` — a host. The user ticks a subset of the hosts the manifest
+///     already declared, so restricting can only ever narrow, never widen.
+///   * `send:messages*` — a conversation: one peer's id, or one group's topic.
+///
+/// Everything else either has its own circle already (`files:*` goes through
+/// `extension_folders`, one folder at a time) or has no unit to circle at all
+/// (host chrome: a panel exists or it does not). A permission without a unit
+/// cannot be restricted, and asking for it is refused rather than accepted and
+/// silently ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeKind {
+    Host,
+    Peer,
+}
+
+/// Which unit holds `perm`'s circle, or `None` when this door cannot be
+/// restricted at all.
+pub fn scope_kind(perm: &str) -> Option<ScopeKind> {
+    match perm {
+        "http" => Some(ScopeKind::Host),
+        "send:messages" | "send:messages:text" | "send:messages:media" => Some(ScopeKind::Peer),
+        _ => None,
     }
 }
 

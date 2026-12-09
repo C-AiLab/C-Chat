@@ -935,6 +935,7 @@ fn run_app() -> Result<(), String> {
             commands::ext::list_extensions,
             commands::ext::set_extension_enabled,
             commands::ext::set_extension_permission,
+            commands::ext::set_extension_scope,
             // card 37: an `ask` door is answered at the moment it is called.
             commands::ext::answer_permission_ask,
             commands::ext::ext_storage_get,

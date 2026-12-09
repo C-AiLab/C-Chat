@@ -573,6 +573,24 @@ pub fn set_extension_permission(
     Ok(ext::scan(&app.db))
 }
 
+/// Add or remove one item of a `restricted` grant's circle (卡 E).
+///
+/// The card calls this once per tick and once per untick; the returned list is
+/// the redrawn surface, same as every other permission edit.
+#[tauri::command]
+pub fn set_extension_scope(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    permission: String,
+    scope: String,
+    present: bool,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let app = mgr.current();
+    ext::set_scope(&app.db, &id, &permission, &scope, present)?;
+    ext::runtime::refresh(&app.db, &ext::extensions_root());
+    Ok(ext::scan(&app.db))
+}
+
 // ---------------------------------------------------------------------------
 // Developer tools (card 13)
 // ---------------------------------------------------------------------------
