@@ -107,6 +107,16 @@ export interface InviteCodeRow {
   active: boolean;
 }
 
+/** One row of `assistant_actions`: who the assistant sent something to, and when. */
+export interface AssistantActionRow {
+  kind: string;
+  peer_id: string;
+  peer_name: string;
+  msg_id: string;
+  summary: string;
+  at: string;
+}
+
 export interface MessageRow {
   id: number;
   chat_id: string;
@@ -623,6 +633,11 @@ export const api = {
   respondFriend: (peerId: string, accept: boolean) =>
     invoke<void>('respond_friend', { peerId, accept }),
   getFriends: () => invoke<FriendRow[]>('get_friends'),
+  getAssistantRecipients: () => invoke<string[]>('get_assistant_recipients'),
+  setAssistantRecipients: (peers: string[]) =>
+    invoke<string[]>('set_assistant_recipients', { peers }),
+  getAssistantActions: (limit?: number) =>
+    invoke<AssistantActionRow[]>('get_assistant_actions', { limit: limit ?? null }),
   // Global sidebar search: friends / groups / chat history / plugins+extensions.
   globalSearch: (query: string) =>
     invoke<GlobalSearchResults>('global_search', { query }),

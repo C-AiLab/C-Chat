@@ -1038,6 +1038,39 @@ pub fn assistant_join_group(
     crate::assistant::join_group(&state, group_id)
 }
 
+/// 代发白名单：现在允许助手替用户发消息给谁。
+///
+/// 空数组是正常状态（谁都不许），不是"还没加载"——前端不要把它当成 falsy
+/// 就渲染成"全部"。
+#[tauri::command]
+pub fn get_assistant_recipients(mgr: State<'_, Arc<AccountManager>>) -> Vec<String> {
+    let state = mgr.current();
+    crate::assistant::recipients(&state.db)
+}
+
+/// 整表替换白名单。返回值是清洗后的结果（去重、去掉助手自己），
+/// 前端应当用它覆盖本地状态，而不是假设自己提交的就原样存下了。
+#[tauri::command]
+pub fn set_assistant_recipients(
+    mgr: State<'_, Arc<AccountManager>>,
+    peers: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let state = mgr.current();
+    crate::assistant::set_recipients(&state.db, &peers)?;
+    Ok(crate::assistant::recipients(&state.db))
+}
+
+/// 最近的代发审计行，新的在前。给设置页的"最近代发"用，也是出问题时的唯一
+/// 事实来源——聊天里的 `via` 只说明"是谁起草的"，这里才有"什么时候、给谁"。
+#[tauri::command]
+pub fn get_assistant_actions(
+    mgr: State<'_, Arc<AccountManager>>,
+    limit: Option<i64>,
+) -> Vec<crate::assistant::ActionRow> {
+    let state = mgr.current();
+    crate::assistant::recent_actions(&state.db, limit.unwrap_or(20).clamp(1, 100))
+}
+
 /// 全部定时任务（含「待处理」的），前端据此决定要不要弹窗。
 #[tauri::command]
 pub fn get_assistant_tasks(mgr: State<'_, Arc<AccountManager>>) -> Vec<crate::assistant::tasks::Task> {

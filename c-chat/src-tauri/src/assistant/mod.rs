@@ -34,6 +34,9 @@ pub mod llm;
 /// 会话上下文（卡 D）：把最近的对话读回来，让助手记得上一句。
 pub mod context;
 
+/// 工具调用（卡 H）：把代发变成一个模型真的能按下去的动作。
+pub mod tools;
+
 /// 好友栏里显示的默认名字（可被 `assistant_name` 设置覆盖）。
 pub const DEFAULT_NAME: &str = "本地助手";
 
@@ -142,6 +145,38 @@ fn audit(db: &Database, kind: &str, peer: &str, msg_id: &str, summary: &str) {
     ) {
         tracing::warn!(error = %e, "assistant audit row failed");
     }
+}
+
+/// 审计行，给设置页和排查用。`summary` 存的是正文前 80 字。
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct ActionRow {
+    pub kind: String,
+    pub peer_id: String,
+    pub peer_name: String,
+    pub msg_id: String,
+    pub summary: String,
+    pub at: String,
+}
+
+/// 最近的审计行，新的在前。`limit` 由调用方收窄。
+pub fn recent_actions(db: &Database, limit: i64) -> Vec<ActionRow> {
+    db.query_all(
+        "SELECT a.kind, a.peer_id, COALESCE(f.username, ''), a.msg_id, a.summary, a.at \
+         FROM assistant_actions a LEFT JOIN friends f ON f.peer_id = a.peer_id \
+         ORDER BY a.at DESC, a.id DESC LIMIT ?1",
+        &[&limit],
+        |r| {
+            Ok(ActionRow {
+                kind: r.get(0)?,
+                peer_id: r.get(1)?,
+                peer_name: r.get(2)?,
+                msg_id: r.get(3)?,
+                summary: r.get(4)?,
+                at: r.get(5)?,
+            })
+        },
+    )
+    .unwrap_or_default()
 }
 
 /// 助手代你给某个好友发一条文本。
@@ -260,7 +295,7 @@ pub async fn on_user_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, &peer, "direct", &peer, text, true).await;
+    let reply = respond(state, app, &peer, "direct", &peer, text, true).await;
     deliver(&state.db, app, &peer, "direct", &peer, &name, &reply);
 }
 
@@ -279,7 +314,7 @@ pub async fn on_group_message<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, &peer, "group", topic, text, true).await;
+    let reply = respond(state, app, &peer, "group", topic, text, true).await;
     deliver(&state.db, app, topic, "group", &peer, &name, &reply);
 }
 
@@ -295,7 +330,7 @@ pub async fn on_scheduled<R: Runtime>(
         return;
     };
     let name = display_name(&state.db);
-    let reply = respond(state, &peer, chat_type, chat_id, prompt, false).await;
+    let reply = respond(state, app, &peer, chat_type, chat_id, prompt, false).await;
     deliver(&state.db, app, chat_id, chat_type, &peer, &name, &reply);
 }
 
@@ -304,8 +339,9 @@ pub async fn on_scheduled<R: Runtime>(
 /// 配好 key 就走模型；没配就回显 —— 回显不是敷衍，是"装完就能对话"的底线：
 /// 设置页还没填东西的时候，用户至少应该看到自己说的话被收到了，而不是一个
 /// 永远不回的空白会话。
-async fn respond(
+async fn respond<R: Runtime>(
     state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
     assistant_peer: &str,
     chat_type: &str,
     chat_id: &str,
@@ -338,6 +374,11 @@ async fn respond(
         // 同一句话模型会以为自己被连问了两遍。
         turns.push(llm::Turn::user(trimmed));
     }
+    // 有白名单才有工具：没有代发对象时，模型连"能发消息"都不该知道。
+    if !tools::declarations(&state.db).is_empty() {
+        return tools::converse(state, app, &base_url, &key, &model, turns).await;
+    }
+
     // 阻塞客户端不能占 tokio 的工作线程：一次模型调用可能几十秒。
     let joined = tokio::task::spawn_blocking(move || {
         llm::complete_chat(&base_url, &key, &model, &turns)
@@ -892,6 +933,42 @@ mod route_tests {
             )
             .unwrap();
         assert_eq!(audited, 1, "每条代发都要留一行审计");
+    }
+
+    #[test]
+    fn an_audit_row_can_be_read_back_with_the_name_a_human_recognizes() {
+        let (state, _rx) = isolated_state();
+        let friend = crate::network::peer_id_from_ed_secret(&[22u8; 32]);
+        a_friend(&state.db, &friend);
+
+        audit(&state.db, "send", &friend, "msg-1", "周六下午三点，别迟到");
+        let rows = super::recent_actions(&state.db, 10);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].peer_id, friend);
+        assert_eq!(rows[0].peer_name, "棋友", "好友表里有名字就用名字");
+        assert_eq!(rows[0].summary, "周六下午三点，别迟到");
+        assert_eq!(rows[0].kind, "send");
+    }
+
+    #[test]
+    fn a_tool_call_to_a_stranger_is_refused_before_any_socket_is_opened() {
+        let (state, _rx) = isolated_state();
+        let app = tauri::test::mock_app();
+        let call = llm::ToolCall {
+            id: "c1".into(),
+            name: tools::SEND_TOOL.into(),
+            arguments: r#"{"to":"陌生人","text":"你好"}"#.into(),
+        };
+        let out = tauri::async_runtime::block_on(tools::execute(&state, app.handle(), &call));
+        assert!(out.contains("不在用户允许代发的名单"), "{out}");
+
+        let unknown = llm::ToolCall {
+            id: "c2".into(),
+            name: "delete_everything".into(),
+            arguments: "{}".into(),
+        };
+        let out = tauri::async_runtime::block_on(tools::execute(&state, app.handle(), &unknown));
+        assert!(out.contains("没有名为"), "{out}");
     }
 
     #[test]

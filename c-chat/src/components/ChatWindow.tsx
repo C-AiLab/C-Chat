@@ -360,6 +360,13 @@ function MessageBubble({
         {!own && (
           <span className="text-xs text-text-secondary ml-1">{msg.sender_username}</span>
         )}
+        {/* 卡 H：这条不是你亲手打的。角标只说明"谁起草的"，消息本身仍然是
+            你发的——所以它长得像注脚，不像另一个发言者。 */}
+        {msg.via ? (
+          <span className="select-none self-start rounded border border-border/70 bg-surface px-1 py-0.5 text-[10px] leading-none text-text-secondary">
+            {msg.via === 'assistant' ? t('chat.viaAssistant') : t('chat.viaPlugin', { name: String(msg.via).replace(/^ext:/, '').slice(0, 8) })}
+          </span>
+        ) : null}
         <div
           className={`bubble relative rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed break-words shadow-sm ${
             own

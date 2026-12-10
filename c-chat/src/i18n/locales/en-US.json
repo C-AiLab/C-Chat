@@ -36,7 +36,14 @@
     "clearKey": "Clear key",
     "test": "Test connection",
     "testing": "Testing…",
-    "contextHint": "The assistant sends this conversation's recent messages along with your line."
+    "contextHint": "The assistant sends this conversation's recent messages along with your line.",
+    "sendSection": "AI assistant · sending for you",
+    "sendHint": "The assistant may only send messages to friends ticked here. An empty list means nobody — it never means everyone. Every send is audited.",
+    "sendPick": "May send messages on my behalf to",
+    "sendEmpty": "None of your friends can be ticked yet.",
+    "sendRecent": "Recent sends",
+    "sendNoRecent": "Nothing sent yet.",
+    "sendNobody": "Nobody ticked yet: the assistant cannot send messages for you."
   },
   "app": {
     "name": "C-Chat",
@@ -110,7 +117,9 @@
     "unfoldSelected": "Unfold Selected",
     "unmute": "Unmute",
     "yesterday": "Yesterday",
-    "title": "Chat"
+    "title": "Chat",
+    "viaAssistant": "AI drafted",
+    "viaPlugin": "Drafted by {{name}}"
   },
   "command": {
     "badge": "Command",

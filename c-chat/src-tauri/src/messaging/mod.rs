@@ -176,18 +176,14 @@ pub fn insert_message_with_transfer(
 /// `insert_message_inner` on purpose: the column is additive and most insert
 /// paths (recall notices, transfers, legacy callers) never set it, so a
 /// separate write keeps every existing signature untouched.
-pub fn set_message_via(db: &Database, id: i64, via: &str) {
-    if via.is_empty() {
-        return;
-    }
-    let _ = db.execute("UPDATE messages SET via = ?1 WHERE id = ?2", &[&via, &id]);
-}
-
-/// Insert a message the user did not type himself (assistant / extension).
-/// Same row shape as `insert_message_with_mentions`, plus attribution.
-#[allow(clippy::too_many_arguments)]
+/// 插入一条消息并立刻补上 `via`（谁起草的）。
+///
+/// 只有在插入时就知道归属的地方用它（例如测试和助手自己的发言）；普通发送
+/// 路径先 `insert_message_inner`、出网前再 `set_message_via`，避免动那条
+/// 已经稳定下来的函数签名。
+#[allow(dead_code)] // 只在测试与"插入时就知道归属"的场景用
 pub fn insert_message_with_via(
-    db: &Database,
+    db: &crate::db::Database,
     chat_id: &str,
     chat_type: &str,
     sender_peer_id: &str,
@@ -201,12 +197,30 @@ pub fn insert_message_with_via(
     via: &str,
 ) -> MessageRow {
     let mut row = insert_message_with_mentions(
-        db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
-        timestamp, is_sent, msg_id, mentions,
+        db,
+        chat_id,
+        chat_type,
+        sender_peer_id,
+        sender_username,
+        content_type,
+        content,
+        timestamp,
+        is_sent,
+        msg_id,
+        mentions,
     );
-    set_message_via(db, row.id, via);
-    row.via = via.to_string();
+    if !via.is_empty() {
+        set_message_via(db, row.id, via);
+        row.via = via.to_string();
+    }
     row
+}
+
+pub fn set_message_via(db: &Database, id: i64, via: &str) {
+    if via.is_empty() {
+        return;
+    }
+    let _ = db.execute("UPDATE messages SET via = ?1 WHERE id = ?2", &[&via, &id]);
 }
 
 fn insert_message_inner(
@@ -552,6 +566,25 @@ pub fn toggle_fold_messages(db: &Database, message_ids: &[i64], is_folded: bool)
 
 /// Ensure an E2E session exists for a peer. Establishes one from the cached
 /// X25519 key, or by performing a Hello exchange as a last resort.
+/// 在自己的线程上跑一段"本地、不出网"的异步工作。
+///
+/// 不用 `tokio::spawn`：它要求 future 是 `Send`，而助手回包路径与发送路径
+/// 互相包含（回包 → 模型 → 代发 → 发送），一旦内部再 spawn 回包，auto-trait
+/// 就绕成一个编译器无法判定的环，报"future is not Send"。独立线程配单线程
+/// 运行时，这个环不需要被证明。每条消息起一个线程，代价只在本地分支上。
+fn spawn_local_work<F, Fut>(work: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + 'static,
+{
+    std::thread::spawn(move || {
+        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => rt.block_on(work()),
+            Err(e) => tracing::warn!(error = %e, "cannot start a runtime for local work"),
+        }
+    });
+}
+
 pub async fn ensure_session(
     state: &Arc<AppState>,
     peer: String,
@@ -687,10 +720,19 @@ events::emit_event(app, events::NEW_MESSAGE, &row);
         mark_message_sent(state, app, row.id);
         // 回复不在这条发送路径上等：配了模型之后它可能跑几十秒，而用户按回车
         // 后应该立刻看到自己那句话，而不是盯着一个不动的输入框。
+        // 独立线程 + current_thread 运行时，而不是 tokio::spawn。
+        //
+        // 回包路径与发送路径在类型上首尾相接（回包 → 模型 → 代发 → 本函数），
+        // 而 `tokio::spawn` 要求 future 是 Send；一旦这个 future 里又 spawn 了
+        // 回包，auto-trait 就绕成一个无法判定的环，编译器会直接报"future is
+        // not Send"。换到自己的线程上跑，这个环就不必被证明。
+        //
+        // 代价是每条发给助手的消息一个线程，量级可以忽略：它只在这条本地
+        // 分支上发生，永远不出网。
         let st = state.clone();
         let handle = app.clone();
         let text = content.to_string();
-        tokio::spawn(async move {
+        spawn_local_work(move || async move {
             crate::assistant::on_user_message(&st, &handle, &text).await;
         });
         return Ok(get_message(&state.db, row.id).unwrap_or(row));
@@ -1008,6 +1050,23 @@ pub async fn send_group_typed<R: Runtime>(
     content: &str,
     mentions: Vec<String>,
 ) -> Result<MessageRow, String> {
+    send_group_typed_via(state, app, topic, content_type, content, mentions, "").await
+}
+
+/// 群消息的 `via` 版本：其余都一样，只多一个"谁起草的"。
+///
+/// 群消息的 `via` 只在本地落库，不进 `GroupPayload`——那是一个被签名的结构，
+/// 加字段会让旧客户端验签失败。收端看到的是"你发的"，只有本机能看出是助手
+/// 起草的；这符合代发的定位（它就是替你发的）。
+pub async fn send_group_typed_via<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    topic: &str,
+    content_type: &str,
+    content: &str,
+    mentions: Vec<String>,
+    via: &str,
+) -> Result<MessageRow, String> {
     let group_id = groups::group_id_by_topic(&state.db, topic).ok_or("group not found")?;
     let group = groups::get_group(&state.db, group_id).ok_or("group not found")?;
     if group.disbanded {
@@ -1031,7 +1090,7 @@ pub async fn send_group_typed<R: Runtime>(
     let timestamp = chrono::Utc::now().to_rfc3339();
     let msg_id = uuid::Uuid::new_v4().to_string();
 
-    let row = insert_message_with_mentions(
+    let mut row = insert_message_with_mentions(
         &state.db,
         topic,
         "group",
@@ -1044,6 +1103,10 @@ pub async fn send_group_typed<R: Runtime>(
         &msg_id,
         &mentions,
     );
+    if !via.is_empty() {
+        set_message_via(&state.db, row.id, via);
+        row.via = via.to_string();
+    }
     events::emit_event(app, events::NEW_MESSAGE, &row);
 
     let mut payload = network::GroupPayload {
@@ -1070,7 +1133,7 @@ pub async fn send_group_typed<R: Runtime>(
         let handle = app.clone();
         let topic = topic.to_string();
         let text = content.to_string();
-        tokio::spawn(async move {
+        spawn_local_work(move || async move {
             crate::assistant::on_group_message(&st, &handle, &topic, &text).await;
         });
     }

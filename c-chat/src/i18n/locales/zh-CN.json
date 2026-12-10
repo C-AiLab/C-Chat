@@ -36,7 +36,14 @@
     "clearKey": "清除 key",
     "test": "测试连通性",
     "testing": "测试中…",
-    "contextHint": "助手会带上这个会话最近的消息一起发出去。"
+    "contextHint": "助手会带上这个会话最近的消息一起发出去。",
+    "sendSection": "AI 助手 · 代发",
+    "sendHint": "只有这里勾选的好友，助手才能替你发消息。全不勾就是谁都不许——空名单不是\"发给所有人\"。每条代发都会留审计记录。",
+    "sendPick": "可以替我给谁发",
+    "sendEmpty": "你好友列表里还没有可勾选的人。",
+    "sendRecent": "最近的代发",
+    "sendNoRecent": "还没有代发记录。",
+    "sendNobody": "还没勾选任何人：助手现在不能替你发消息。"
   },
   "app": {
     "name": "C-Chat",
@@ -110,7 +117,9 @@
     "unfoldSelected": "展开选中",
     "unmute": "取消静音",
     "yesterday": "昨天",
-    "title": "会话"
+    "title": "会话",
+    "viaAssistant": "AI 起草",
+    "viaPlugin": "由 {{name}} 起草"
   },
   "command": {
     "badge": "指令",

@@ -14,7 +14,7 @@ import PixelArtEditor from './PixelArtEditor';
 import ConfigPortability, { collectUiPrefs } from './ConfigPortability';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
-import type { ExtensionInfo, ExtensionViewInfo } from '../lib/api';
+import type { AssistantActionRow, ExtensionInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
 import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
@@ -103,6 +103,12 @@ export default function SettingsModal() {
   const [aiKey, setAiKey] = useState('');
   const [aiHasKey, setAiHasKey] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  // 卡 H：代发白名单。空数组 = 谁都不许，界面上要说清楚这件事，别让它
+  // 看起来像"还没加载完"。
+  const [sendTo, setSendTo] = useState<string[]>([]);
+  const [sendFriends, setSendFriends] = useState<FriendRow[]>([]);
+  const [sendActions, setSendActions] = useState<AssistantActionRow[]>([]);
+  const [sendBusy, setSendBusy] = useState(false);
 
   const [backupPw, setBackupPw] = useState('');
   const [backupBusy, setBackupBusy] = useState(false);
@@ -177,6 +183,18 @@ export default function SettingsModal() {
           setAiKey('');
         })
         .catch(() => {});
+      api
+        .getFriends()
+        .then(setSendFriends)
+        .catch(() => setSendFriends([]));
+      api
+        .getAssistantRecipients()
+        .then(setSendTo)
+        .catch(() => setSendTo([]));
+      api
+        .getAssistantActions(10)
+        .then(setSendActions)
+        .catch(() => setSendActions([]));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
@@ -216,6 +234,23 @@ export default function SettingsModal() {
       showToast(String(e), 'err');
     } finally {
       setAiBusy(false);
+    }
+  };
+
+  // 勾选即保存：这里没有"保存"按钮，是因为白名单是权限而不是表单——
+  // 让用户勾完还要记得点保存，等于给权限留了一个"看起来没开"的坑。
+  const toggleRecipient = async (peer: string) => {
+    const next = sendTo.includes(peer) ? sendTo.filter((p) => p !== peer) : [...sendTo, peer];
+    setSendBusy(true);
+    try {
+      // 用后端返回的清洗结果覆盖本地：它去掉了助手自己、去掉重复，前端不该
+      // 假设"我提交的就是存下的"。
+      setSendTo(await api.setAssistantRecipients(next));
+      setSendActions(await api.getAssistantActions(10));
+    } catch (e) {
+      showToast(String(e), 'err');
+    } finally {
+      setSendBusy(false);
     }
   };
 
@@ -455,6 +490,65 @@ export default function SettingsModal() {
                 </button>
               </div>
               <p className="text-[11px] text-text-secondary">{t('assistant.contextHint')}</p>
+            </div>
+          </div>
+
+          {/* 卡 H：代发白名单 + 审计 */}
+          <div>
+            <h3 className="text-sm font-medium mb-1">{t('assistant.sendSection')}</h3>
+            <p className="text-[11px] text-text-secondary mb-2">{t('assistant.sendHint')}</p>
+            {sendTo.length === 0 && (
+              <p className="text-[11px] text-amber-600 dark:text-amber-400 mb-2">
+                {t('assistant.sendNobody')}
+              </p>
+            )}
+            <div className="space-y-1">
+              {sendFriends.filter((f) => f.kind !== 'assistant' && f.is_accepted).length === 0 && (
+                <p className="text-[11px] text-text-secondary">{t('assistant.sendEmpty')}</p>
+              )}
+              {sendFriends
+                .filter((f) => f.kind !== 'assistant' && f.is_accepted)
+                .map((f) => {
+                  const checked = sendTo.includes(f.peer_id);
+                  return (
+                    <label
+                      key={f.peer_id}
+                      className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-surface-hover cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        className="accent-primary"
+                        checked={checked}
+                        disabled={sendBusy}
+                        onChange={() => toggleRecipient(f.peer_id)}
+                      />
+                      <span className="text-xs truncate">{f.username || f.peer_id.slice(0, 8)}</span>
+                    </label>
+                  );
+                })}
+            </div>
+            <div className="mt-3">
+              <h4 className="text-xs font-medium mb-1">{t('assistant.sendRecent')}</h4>
+              {sendActions.length === 0 ? (
+                <p className="text-[11px] text-text-secondary">{t('assistant.sendNoRecent')}</p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {sendActions.map((a) => (
+                    <li
+                      key={`${a.at}-${a.msg_id}`}
+                      className="text-[11px] text-text-secondary truncate"
+                    >
+                      <span className="text-text-primary">
+                        {a.peer_name || a.peer_id.slice(0, 8)}
+                      </span>
+                      {' · '}
+                      {a.summary}
+                      {' · '}
+                      {new Date(a.at).toLocaleString()}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
 

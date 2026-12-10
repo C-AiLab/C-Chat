@@ -163,16 +163,94 @@ pub fn ready(db: &Database, dir: &Path, identity: &Identity) -> Option<(String, 
 pub struct Turn {
     pub role: String,
     pub content: String,
+    /// 模型要求调用工具时，这一轮 assistant 消息里带的就是它。普通对话为空。
+    #[serde(skip)]
+    pub tool_calls: Vec<ToolCall>,
+    /// 回填工具结果时，要指认是哪一次调用（OpenAI 系的 `role: "tool"` 格式）。
+    #[serde(skip)]
+    pub tool_call_id: Option<String>,
 }
 
 impl Turn {
     pub fn user(content: impl Into<String>) -> Self {
-        Self { role: "user".into(), content: content.into() }
+        Self { role: "user".into(), content: content.into(), tool_calls: Vec::new(), tool_call_id: None }
     }
 
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: "assistant".into(), content: content.into() }
+        Self {
+            role: "assistant".into(),
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
     }
+
+    /// 模型这一轮没有文字、只有工具调用。
+    pub fn assistant_calls(calls: Vec<ToolCall>) -> Self {
+        Self {
+            role: "assistant".into(),
+            content: String::new(),
+            tool_calls: calls,
+            tool_call_id: None,
+        }
+    }
+
+    /// 把一次工具的结果送回模型。
+    pub fn tool(call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: "tool".into(),
+            content: content.into(),
+            tool_calls: Vec::new(),
+            tool_call_id: Some(call_id.into()),
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        if self.role == "tool" {
+            return serde_json::json!({
+                "role": "tool",
+                "tool_call_id": self.tool_call_id.clone().unwrap_or_default(),
+                "content": self.content,
+            });
+        }
+        if self.tool_calls.is_empty() {
+            return serde_json::json!({"role": self.role, "content": self.content});
+        }
+        let calls: Vec<serde_json::Value> = self
+            .tool_calls
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "id": c.id,
+                    "type": "function",
+                    "function": {"name": c.name, "arguments": c.arguments},
+                })
+            })
+            .collect();
+        // `content` 为 null 是各家都接受的口径：这一轮模型只说话不写字。
+        let content = if self.content.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::Value::String(self.content.clone())
+        };
+        serde_json::json!({"role": "assistant", "content": content, "tool_calls": calls})
+    }
+}
+
+/// 模型要求的一次工具调用。`arguments` 原样保留 JSON 字符串——解析留给调用方，
+/// 因为坏参数应该变成"这次调用失败"而不是"整轮回复失败"。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+/// 一轮模型输出：要么是话，要么是要工具。两者可以同时有。
+#[derive(Debug, Clone, Default)]
+pub struct Step {
+    pub content: String,
+    pub tool_calls: Vec<ToolCall>,
 }
 
 /// 单轮调用：只有这一句话。留给"测试连通性"这类不需要上下文的地方。
@@ -187,19 +265,48 @@ pub fn complete_chat(
     model: &str,
     turns: &[Turn],
 ) -> Result<String, String> {
+    let step = complete_step(base_url, key, model, turns, &[], None)?;
+    if step.content.trim().is_empty() {
+        return Err("model returned no content".to_string());
+    }
+    Ok(step.content)
+}
+
+/// 带工具的一轮调用。`tools` 是 OpenAI 的工具声明数组（空则不声明），
+/// `extra_system` 是追加在固定系统提示之后的一段临时说明（例如"你现在可以替
+/// 用户发消息，收件人只有这几个"）。
+///
+/// 与 `complete_chat` 的差别只有两点：请求里多一个 `tools`，解析时多看一个
+/// `tool_calls`。仍然是一次请求，循环由调用方驱动——它才知道工具怎么执行。
+pub fn complete_step(
+    base_url: &str,
+    key: &str,
+    model: &str,
+    turns: &[Turn],
+    tools: &[serde_json::Value],
+    extra_system: Option<&str>,
+) -> Result<Step, String> {
     validate_base_url(base_url)?;
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     // 系统提示永远是我们这条，且永远排第一。
     let mut messages: Vec<serde_json::Value> = Vec::with_capacity(turns.len() + 1);
-    messages.push(serde_json::json!({"role": "system", "content": SYSTEM_PROMPT}));
+    let system = match extra_system {
+        Some(extra) if !extra.trim().is_empty() => format!("{SYSTEM_PROMPT}\n\n{}", extra.trim()),
+        _ => SYSTEM_PROMPT.to_string(),
+    };
+    messages.push(serde_json::json!({"role": "system", "content": system}));
     for turn in turns {
-        messages.push(serde_json::json!({"role": turn.role, "content": turn.content}));
+        messages.push(turn.to_json());
     }
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": model,
         "messages": messages,
         "stream": false,
     });
+    if !tools.is_empty() {
+        body["tools"] = serde_json::Value::Array(tools.to_vec());
+        body["tool_choice"] = serde_json::json!("auto");
+    }
 
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(TIMEOUT_SECS))
@@ -224,16 +331,51 @@ pub fn complete_chat(
 
     let parsed: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("bad json from model: {e}"))?;
-    let content = parsed
+    let message = parsed
         .get("choices")
         .and_then(|c| c.get(0))
         .and_then(|c| c.get("message"))
-        .and_then(|m| m.get("content"))
+        .ok_or_else(|| "model returned no message".to_string())?;
+
+    let content = message
+        .get("content")
         .and_then(|c| c.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "model returned no content".to_string())?;
-    Ok(content.to_string())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+
+    let mut calls = Vec::new();
+    if let Some(list) = message.get("tool_calls").and_then(|c| c.as_array()) {
+        for (i, call) in list.iter().enumerate() {
+            let name = call
+                .get("function")
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+                .unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            let arguments = call
+                .get("function")
+                .and_then(|f| f.get("arguments"))
+                .map(|a| match a {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .unwrap_or_else(|| "{}".to_string());
+            let id = call
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("call_{i}"));
+            calls.push(ToolCall { id, name: name.to_string(), arguments });
+        }
+    }
+
+    if content.is_empty() && calls.is_empty() {
+        return Err("model returned no content".to_string());
+    }
+    Ok(Step { content, tool_calls: calls })
 }
 
 #[cfg(test)]
