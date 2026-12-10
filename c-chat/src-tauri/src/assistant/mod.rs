@@ -120,6 +120,33 @@ pub fn is_recipient(db: &Database, peer: &str) -> bool {
     recipients(db).iter().any(|p| p == peer)
 }
 
+/// 卡 J：用户勾选的插件工具，JSON 数组，存 `"pkgid:toolname"`。
+///
+/// 和代发白名单同一种东西：**空 = 一个都不给**，不是"全部允许"。插件卸载后
+/// 留下的 id 就留在里面，下一次读的时候自然对不上任何包——读的一侧负责过滤，
+/// 写的一侧不负责追问。
+const TOOLS_SETTING: &str = "assistant_tools";
+
+pub fn agent_tool_ids(db: &Database) -> Vec<String> {
+    crate::user::get_setting(db, TOOLS_SETTING)
+        .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_agent_tool_ids(db: &Database, list: &[String]) {
+    let mut clean: Vec<String> = Vec::new();
+    for id in list {
+        let id = id.trim();
+        if id.is_empty() || clean.iter().any(|x| x == id) {
+            continue;
+        }
+        clean.push(id.to_string());
+    }
+    if let Ok(json) = serde_json::to_string(&clean) {
+        crate::user::set_setting(db, TOOLS_SETTING, &json);
+    }
+}
+
 fn rate_check() -> Result<(), String> {
     let mut log = send_log().lock().expect("assistant send log");
     let now = Instant::now();
@@ -138,7 +165,10 @@ fn rate_check() -> Result<(), String> {
 
 /// 审计行：谁让它发的、发给谁、哪条消息、说了什么。写失败不影响发送，
 /// 但会留下一条 warn——审计是事后唯一的抓手，不能因为它失败就假装没发生。
-fn audit(db: &Database, kind: &str, peer: &str, msg_id: &str, summary: &str) {
+///
+/// 卡 J 的工具执行也走这里：`kind = "tool:<pkgid>:<name>"`，peer 和 msg_id
+/// 留空（一次 HTTP 调用没有收件人）。
+pub(super) fn audit(db: &Database, kind: &str, peer: &str, msg_id: &str, summary: &str) {
     if let Err(e) = db.execute(
         "INSERT INTO assistant_actions (kind, peer_id, msg_id, summary) VALUES (?1, ?2, ?3, ?4)",
         &[&kind, &peer, &msg_id, &summary],

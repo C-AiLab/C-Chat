@@ -19,6 +19,7 @@ import PluginMessageBody from './DirectiveRenderer';
 import ExtensionFrame from './ExtensionFrame';
 import SuggestPopover, { type SuggestItem } from './SuggestPopover';
 import ForwardPicker from './ForwardPicker';
+import AssistantToolsPanel from './AssistantToolsPanel';
 
 interface CtxMenu {
   x: number;
@@ -792,6 +793,9 @@ export default function ChatWindow() {
     [activeChat, groups],
   );
 
+  /** 卡 J：助手会话的右侧面板画工具表，而不是画布。 */
+  const isAssistantChat = activeChat?.type === 'direct' && friend?.kind === 'assistant';
+
   // --- Composer: data sources + interaction ------------------------------
 
   // Command registry (native + enabled plugin commands), refreshed per chat.
@@ -1523,6 +1527,16 @@ export default function ChatWindow() {
           {/* Trailing toolbar entries (☑ multi-select, 🔔 group mute, 👥
               members) — inlined back from the removed
               ui/defaults/ChatToolbarExtra (verbatim JSX). */}
+          {/* 卡 J：助手会话右侧面板的入口。工具表是宿主画的，不是插件画的。 */}
+          {isAssistantChat && (
+            <button
+              className={`btn-secondary text-xs !px-2.5 !py-1.5 ${canvasOpen ? '!bg-primary/10' : ''}`}
+              onClick={() => setCanvasOpen((v) => !v)}
+              title={t('assistantTools.title')}
+            >
+              🧰 {t('assistantTools.entry')}
+            </button>
+          )}
           {/* Canvas entry: only while an enabled extension declares one. */}
           {canvasViews.length > 0 && (
             <button
@@ -1818,11 +1832,13 @@ export default function ChatWindow() {
       )}
 
       {/* Canvas container: host-drawn panel, extension fills the inside. */}
-      {canvasOpen && canvasShown && (
+      {canvasOpen && (canvasShown || isAssistantChat) && (
         <div className="panel w-[380px] border-l shrink-0 flex flex-col min-h-0">
           <div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0">
             <span className="text-[11px] text-text-secondary truncate flex-1">
-              {canvasShown.ext.name} · {canvasShown.view.title}
+              {canvasShown
+                ? `${canvasShown.ext.name} · ${canvasShown.view.title}`
+                : `${activeChat.name} · ${t('assistantTools.title')}`}
             </span>
             <button
               className="text-[11px] px-1.5 rounded hover:bg-surface-alt"
@@ -1832,23 +1848,27 @@ export default function ChatWindow() {
               ✕
             </button>
           </div>
-          <ExtensionFrame
-            key={`${canvasShown.ext.id}:${canvasShown.view.id}:${activeChat.id}`}
-            extensionId={canvasShown.ext.id}
-            viewId={canvasShown.view.id}
-            src={canvasShown.view.url}
-            title={canvasShown.view.title}
-            fill
-            rooms={canvasShown.ext.realtime}
-            services={canvasShown.ext.services}
-            host={{ closeToTray }}
-            context={{
-              container: 'canvas',
-              chatId: activeChat.id,
-              chatType: activeChat.type,
-              chatName: activeChat.name,
-            }}
-          />
+          {/* 卡 J：助手会话里先画工具表；同一个面板还能接着放包贡献的视图。 */}
+          {isAssistantChat && <AssistantToolsPanel />}
+          {canvasShown && (
+            <ExtensionFrame
+              key={`${canvasShown.ext.id}:${canvasShown.view.id}:${activeChat.id}`}
+              extensionId={canvasShown.ext.id}
+              viewId={canvasShown.view.id}
+              src={canvasShown.view.url}
+              title={canvasShown.view.title}
+              fill
+              rooms={canvasShown.ext.realtime}
+              services={canvasShown.ext.services}
+              host={{ closeToTray }}
+              context={{
+                container: 'canvas',
+                chatId: activeChat.id,
+                chatType: activeChat.type,
+                chatName: activeChat.name,
+              }}
+            />
+          )}
         </div>
       )}
 

@@ -45,6 +45,20 @@
     "sendNoRecent": "Nothing sent yet.",
     "sendNobody": "Nobody ticked yet: the assistant cannot send messages for you."
   },
+  "assistantTools": {
+    "entry": "Tools",
+    "title": "Tools",
+    "hint": "Only ticked tools can be called in a conversation. Nothing ticked means built-in abilities only — this is not \"still loading\".",
+    "builtin": "Built-in",
+    "builtinControlled": "controlled by the send whitelist ({{count}} now)",
+    "openSettings": "Change the list in settings",
+    "plugins": "Plugin tools",
+    "noPlugins": "No plugin declares a tool yet.",
+    "empty": "No plugin tool is ticked yet, so the assistant can only use built-in abilities.",
+    "blockedNotEnabled": "package is switched off",
+    "blockedMissingPrereq": "the agent prerequisite is missing",
+    "blockedNeedsGrant": "the network door is not open"
+  },
   "app": {
     "name": "C-Chat",
     "tagline": "Decentralized Encrypted Communication"

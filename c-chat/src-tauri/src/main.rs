@@ -875,6 +875,8 @@ fn run_app() -> Result<(), String> {
             commands::get_assistant_recipients,
             commands::set_assistant_recipients,
             commands::get_assistant_actions,
+            commands::get_agent_tools,
+            commands::set_agent_tools,
             commands::create_assistant_task,
             commands::assistant_task_action,
             commands::assistant_skip_all_tasks,

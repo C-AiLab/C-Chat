@@ -1060,6 +1060,29 @@ pub fn set_assistant_recipients(
     Ok(crate::assistant::recipients(&state.db))
 }
 
+/// 卡 J：助手会话右侧面板的「工具」表。
+///
+/// 每一条都带 `blocked` + `reason`：前端不推断为什么不可用，只照着说。列表里
+/// 出现不等于模型看得见——只有 `checked` 且 `blocked` 为空的那几条才会进请求。
+#[tauri::command]
+pub fn get_agent_tools(
+    mgr: State<'_, Arc<AccountManager>>,
+) -> Vec<crate::assistant::tools::AgentToolInfo> {
+    let state = mgr.current();
+    crate::assistant::tools::inventory(&state.db)
+}
+
+/// 整表替换勾选。返回清洗后的结果：不存在的、不可用的、重复的 id 都被丢掉，
+/// 前端应当用它覆盖本地状态，而不是假设自己提交的就原样存下了。
+#[tauri::command]
+pub fn set_agent_tools(
+    mgr: State<'_, Arc<AccountManager>>,
+    ids: Vec<String>,
+) -> Vec<crate::assistant::tools::AgentToolInfo> {
+    let state = mgr.current();
+    crate::assistant::tools::select(&state.db, &ids)
+}
+
 /// 最近的代发审计行，新的在前。给设置页的"最近代发"用，也是出问题时的唯一
 /// 事实来源——聊天里的 `via` 只说明"是谁起草的"，这里才有"什么时候、给谁"。
 #[tauri::command]

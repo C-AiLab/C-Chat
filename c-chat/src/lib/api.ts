@@ -117,6 +117,23 @@ export interface AssistantActionRow {
   at: string;
 }
 
+/**
+ * 卡 J：助手能用的一条插件工具。`blocked` + `reason` 就是全部事实——前端不做
+ * 推断，也就不可能推断错。`id` 形如 `pkgid:toolname`。
+ */
+export interface AgentToolInfo {
+  id: string;
+  package_id: string;
+  package_name: string;
+  name: string;
+  description: string;
+  checked: boolean;
+  /** '' | 'not-enabled' | 'missing-prerequisite' | 'needs-grant' */
+  blocked: string;
+  /** 具体是哪一环不可用（English detail，面板按 blocked 配一句人话）。 */
+  reason: string;
+}
+
 export interface MessageRow {
   id: number;
   chat_id: string;
@@ -669,6 +686,10 @@ export const api = {
   testAssistantConnection: () => invoke<string>('test_assistant_connection'),
   /** 卡 F：关窗是否驻留托盘。写库并同步托盘菜单的勾。 */
   setCloseToTray: (on: boolean) => invoke<void>('set_close_to_tray', { on }),
+  /** 卡 J：助手会话右侧面板的工具表。 */
+  getAgentTools: () => invoke<AgentToolInfo[]>('get_agent_tools'),
+  /** 整表替换勾选。返回清洗后的结果，前端应当用它覆盖本地状态。 */
+  setAgentTools: (ids: string[]) => invoke<AgentToolInfo[]>('set_agent_tools', { ids }),
   /** 宿主自己的复制。走 Rust 的剪贴板，不走 WebView 的 —— 后者会静默失败。 */
   copyText: (text: string) => invoke<number>('copy_text', { text }),
   /** 宿主自己的粘贴：读剪贴板此刻的文字（用户按 Ctrl+V 就是授权）。 */

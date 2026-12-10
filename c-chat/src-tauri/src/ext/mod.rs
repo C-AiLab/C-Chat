@@ -944,6 +944,21 @@ pub fn grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
     .ok()
 }
 
+/// Would `permission` be granted for `scope` right now, without asking anybody?
+///
+/// `allow` is a yes; `restricted` is a yes only inside the circle the user drew;
+/// `ask` is *not* a yes here — this answers "is the door open", and an
+/// unanswered question is a closed door for anything that merely lists what
+/// could happen (卡 J's tool panel). The actual call still goes through
+/// [`guard_scoped`] and may ask at that moment.
+pub fn grant_allows(db: &Database, id: &str, permission: &str, scope: &str) -> bool {
+    match grant_of(db, id, permission).as_deref() {
+        Some("allow") => true,
+        Some("restricted") => scope_covers(db, id, permission, scope),
+        _ => false,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Asking at the moment of use
 // ---------------------------------------------------------------------------

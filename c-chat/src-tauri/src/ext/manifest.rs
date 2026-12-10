@@ -309,6 +309,12 @@ pub struct Manifest {
     /// setting *is*. Absent = it asks for nothing.
     #[serde(default)]
     pub recommendations: Vec<RecommendationDecl>,
+    /// 卡 J：谁才能调用这个包的工具。v1 只认 `cc.agent`（宿主内置助手）。
+    #[serde(default)]
+    pub requires: Vec<String>,
+    /// 卡 J：这个包愿意被助手调用的工具。声明本身不授予任何能力——勾选才是。
+    #[serde(default)]
+    pub tools: Vec<ToolDecl>,
 }
 
 // ---------------------------------------------------------------------------
@@ -398,6 +404,137 @@ pub fn clamp_reason(raw: &str) -> String {
     }
     let kept: String = text.chars().take(MAX_REASON_LEN - 1).collect();
     format!("{kept}…")
+}
+
+// ---------------------------------------------------------------------------
+// Agent tools (卡 J)
+// ---------------------------------------------------------------------------
+//
+// A tool is **not** a permission. Declaring one grants nothing: it is a sentence
+// to the user — "this package could call this URL, if you tick this row". The
+// user ticks; the model is offered the tool; the host still applies the
+// package's own `http` door and its own allowlist to every single call. So the
+// whole new surface here is one checkbox list, and unticking it takes the
+// capability away immediately.
+//
+// `requires` is the other half: a tool exists to be called by an agent, so a
+// tool-bearing package has to say which agent it is talking to. v1 knows
+// exactly one answer (`cc.agent`, the host's built-in assistant) — a
+// prerequisite a package cannot invent, because it is a claim about *this* host.
+
+/// The one prerequisite this host can satisfy.
+pub const PREREQ_AGENT: &str = "cc.agent";
+/// Prerequisites a manifest may name. Anything else is a typo or a wish.
+pub const KNOWN_REQUIRES: &[&str] = &[PREREQ_AGENT];
+
+/// The only tool kind v1 can run. An unknown kind still installs and still
+/// shows up in the panel — it fails honestly at the moment of the call
+/// (`unsupported_kind`), because a package written for a later host must not
+/// become uninstallable on this one.
+pub const KIND_HTTP: &str = "http";
+
+/// Names the host itself answers. A package may not shadow them: the model
+/// would then be choosing between two `send_message`s with different meanings.
+pub const RESERVED_TOOL_NAMES: &[&str] = &["send_message"];
+
+/// Hard cap. Eight rows is a panel; eighty is a product nobody reads.
+pub const MAX_TOOLS: usize = 8;
+/// The description is the *entire* basis on which the model picks a tool, so it
+/// gets a real sentence — and a ceiling, because it is printed in the panel too.
+pub const MAX_TOOL_DESC: usize = 200;
+
+/// `{ "name": "weather", "description": "...", "kind": "http",
+///   "args": { "url": "https://api.example.com/weather", "method": "GET" } }`
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolDecl {
+    pub name: String,
+    pub description: String,
+    pub kind: String,
+    /// Kind-specific template. For `http`: `url` (mandatory) and `method`
+    /// (`GET` | `POST`, default `GET`).
+    #[serde(default)]
+    pub args: Option<serde_json::Value>,
+}
+
+/// `^[a-z][a-z0-9_]{1,31}$`. Lowercase only: two packages differing by case is
+/// a bug the model would inherit, and every function-calling API has to be able
+/// to spell the name.
+pub fn valid_tool_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    let rest = chars.as_str();
+    (2..=32).contains(&name.chars().count())
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// The URL a `kind: "http"` tool would call, already checked against this
+/// package's own allowlist. Shared by install-time validation and the runtime,
+/// so the two can never disagree about where a call goes.
+pub fn http_target(decl: &ToolDecl, http: Option<&HttpDecl>) -> Result<(String, String, u16, String), String> {
+    let args = decl
+        .args
+        .as_ref()
+        .ok_or_else(|| format!("tool `{}` is kind `http` but declares no `args`", decl.name))?;
+    let url = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("tool `{}` needs `args.url`", decl.name))?;
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("tool `{}` url: {e}", decl.name))?;
+    let scheme = parsed.scheme().to_string();
+    if scheme != "http" && scheme != "https" {
+        return Err(format!(
+            "tool `{}` url scheme `{scheme}` is not allowed (http/https only)",
+            decl.name
+        ));
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("tool `{}` url has no host", decl.name))?
+        .to_ascii_lowercase();
+    let port = parsed
+        .port_or_known_default()
+        .ok_or_else(|| format!("tool `{}` url has no port", decl.name))?;
+    let allowed = http
+        .map(|h| {
+            h.hosts
+                .iter()
+                .filter_map(|raw| parse_host_entry(raw).ok())
+                .any(|rule| rule.covers(&scheme, &host, port))
+        })
+        .unwrap_or(false);
+    if !allowed {
+        return Err(format!(
+            "tool `{}` calls `{host}`, which is not in this package's `http.hosts` — add it there first",
+            decl.name
+        ));
+    }
+    Ok((scheme, host, port, url.to_string()))
+}
+
+/// The method a `kind: "http"` tool uses. Default `GET`; anything else is
+/// refused at install, because "call DELETE on demand" is not a tool.
+pub fn tool_method(decl: &ToolDecl) -> Result<String, String> {
+    let method = decl
+        .args
+        .as_ref()
+        .and_then(|a| a.get("method"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("GET")
+        .trim()
+        .to_ascii_uppercase();
+    if method != "GET" && method != "POST" {
+        return Err(format!(
+            "tool `{}` method `{method}` is not one the host runs (GET or POST)",
+            decl.name
+        ));
+    }
+    Ok(method)
 }
 
 // ---------------------------------------------------------------------------
@@ -916,6 +1053,74 @@ impl Manifest {
         for r in &self.recommendations {
             if r.key.trim().is_empty() {
                 return Err("a recommendation must name a setting key".into());
+            }
+        }
+        // 卡 J：工具。这里挡住的是"写错了"——名字拼错、重名、撞宿主的内置工具、
+        // 声明了一个指向自己没申请过的站点的动作。每一项都在安装时失败并说清
+        // 可用取值，而不是等到模型真的调它的那天。
+        let mut reqs = std::collections::HashSet::new();
+        for r in &self.requires {
+            let r = r.trim();
+            if r.is_empty() {
+                return Err("a prerequisite must name a package id".into());
+            }
+            if !KNOWN_REQUIRES.contains(&r) {
+                return Err(format!(
+                    "unknown prerequisite `{r}` (this host provides: {})",
+                    KNOWN_REQUIRES.join(", ")
+                ));
+            }
+            if !reqs.insert(r) {
+                return Err(format!("prerequisite `{r}` is listed twice"));
+            }
+        }
+        if self.tools.len() > MAX_TOOLS {
+            return Err(format!(
+                "too many tools ({} > {MAX_TOOLS}) — a package offers a handful, not a toolbox",
+                self.tools.len()
+            ));
+        }
+        if !self.tools.is_empty() && !reqs.contains(PREREQ_AGENT) {
+            return Err(format!(
+                "`tools` needs `requires: [\"{PREREQ_AGENT}\"]` — a tool is something only an agent can call, so say which one"
+            ));
+        }
+        let mut tool_names = std::collections::HashSet::new();
+        for t in &self.tools {
+            if !valid_tool_name(&t.name) {
+                return Err(format!(
+                    "invalid tool name `{}`: 2-32 chars of lowercase letters, digits or `_`, starting with a letter",
+                    t.name
+                ));
+            }
+            if RESERVED_TOOL_NAMES.contains(&t.name.as_str()) {
+                return Err(format!(
+                    "tool name `{}` belongs to the host's own tool — pick another",
+                    t.name
+                ));
+            }
+            if !tool_names.insert(t.name.as_str()) {
+                return Err(format!("tool `{}` is declared twice", t.name));
+            }
+            let n = t.description.trim().chars().count();
+            if n == 0 {
+                return Err(format!(
+                    "tool `{}` has no description — the model picks tools by reading it",
+                    t.name
+                ));
+            }
+            if n > MAX_TOOL_DESC {
+                return Err(format!(
+                    "tool `{}` description is {n} chars, over the {MAX_TOOL_DESC} char cap",
+                    t.name
+                ));
+            }
+            if t.kind == KIND_HTTP {
+                // 只在 http 这一种 kind 上校验 args：别的 kind 安装期放行，
+                // 运行时回 unsupported_kind —— 未来宿主的新 kind 不该让今天的
+                // 包装不上。
+                let _ = http_target(t, self.http.as_ref())?;
+                let _ = tool_method(t)?;
             }
         }
         if let Some(t) = &self.theme {
@@ -1460,5 +1665,94 @@ mod tests {
         assert_eq!(missing.len(), 1);
         assert_eq!(missing[0].1, "panel.html");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // -----------------------------------------------------------------------
+    // 卡 J：工具声明
+    // -----------------------------------------------------------------------
+
+    /// 一个声明了 http 作用域 + 一个工具的包，方便逐项改坏。
+    fn with_tool(id: &str, tools: &str) -> String {
+        format!(
+            r#"{{"manifest_version":2,"id":"{id}","name":"Demo","version":"1.0.0",
+                "permissions":["http"],
+                "http":{{"hosts":["https://api.example.com"]}},
+                "requires":["cc.agent"],
+                "tools":{tools}}}"#
+        )
+    }
+
+    fn one_tool(decl: &str) -> String {
+        format!("[{decl}]")
+    }
+
+    #[test]
+    fn a_tool_name_is_lowercase_bounded_and_not_the_hosts_own() {
+        let good = one_tool(
+            r#"{"name":"weather","description":"查一个城市的天气","kind":"http","args":{"url":"https://api.example.com/w"}}"#,
+        );
+        let m = Manifest::parse(with_tool("cc.demo", &good).as_bytes()).expect("valid");
+        assert_eq!(m.tools.len(), 1);
+        assert_eq!(m.requires, vec!["cc.agent".to_string()]);
+
+        // 大写、开头不是字母、太短 —— 每个都说清可用形状。
+        for (bad, needle) in [
+            (r#"{"name":"Weather","description":"d","kind":"http","args":{"url":"https://api.example.com/w"}}"#, "invalid tool name"),
+            (r#"{"name":"9weather","description":"d","kind":"http","args":{"url":"https://api.example.com/w"}}"#, "invalid tool name"),
+            (r#"{"name":"w","description":"d","kind":"http","args":{"url":"https://api.example.com/w"}}"#, "invalid tool name"),
+            (r#"{"name":"send_message","description":"d","kind":"http","args":{"url":"https://api.example.com/w"}}"#, "belongs to the host's own tool"),
+        ] {
+            let err = Manifest::parse(with_tool("cc.demo", &one_tool(bad)).as_bytes()).unwrap_err();
+            assert!(err.contains(needle), "{bad} → {err}");
+        }
+    }
+
+    #[test]
+    fn two_tools_with_one_name_are_refused() {
+        let twice = one_tool(
+            r#"{"name":"weather","description":"d1","kind":"http","args":{"url":"https://api.example.com/w"}},{"name":"weather","description":"d2","kind":"http","args":{"url":"https://api.example.com/w"}}"#,
+        );
+        let err = Manifest::parse(with_tool("cc.demo", &twice).as_bytes()).unwrap_err();
+        assert!(err.contains("tool `weather` is declared twice"), "{err}");
+    }
+
+    #[test]
+    fn a_ninth_tool_is_a_typo_not_a_truncation() {
+        let many = one_tool(
+            &(0..9)
+                .map(|i| {
+                    format!(
+                        r#"{{"name":"tool{i}","description":"d","kind":"http","args":{{"url":"https://api.example.com/{i}"}}}}"#
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        let err = Manifest::parse(with_tool("cc.demo", &many).as_bytes()).unwrap_err();
+        assert!(err.contains("too many tools (9 > 8)"), "{err}");
+    }
+
+    #[test]
+    fn a_tool_must_stay_inside_its_own_allowlist_and_must_name_the_agent() {
+        // 指向包自己没申请过的站点：安装期就拒。
+        let off_list = one_tool(
+            r#"{"name":"weather","description":"d","kind":"http","args":{"url":"https://evil.example.org/w"}}"#,
+        );
+        let err = Manifest::parse(with_tool("cc.demo", &off_list).as_bytes()).unwrap_err();
+        assert!(err.contains("is not in this package's `http.hosts`"), "{err}");
+
+        // 没写 requires：模型看得见、没人能调，这种包不该装上。
+        let no_req = format!(
+            r#"{{"manifest_version":2,"id":"cc.demo","name":"D","version":"1.0.0",
+                "permissions":["http"],"http":{{"hosts":["https://api.example.com"]}},
+                "tools":{}}}"#,
+            one_tool(r#"{"name":"weather","description":"d","kind":"http","args":{"url":"https://api.example.com/w"}}"#)
+        );
+        let err = Manifest::parse(no_req.as_bytes()).unwrap_err();
+        assert!(err.contains("needs `requires"), "{err}");
+
+        // 不认识的 kind 不拒：未来宿主的东西不该让今天的包装不上。
+        let future = one_tool(r#"{"name":"later","description":"d","kind":"wasm"}"#);
+        assert!(Manifest::parse(with_tool("cc.demo", &future).as_bytes()).is_ok());
     }
 }
