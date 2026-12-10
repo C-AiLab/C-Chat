@@ -51,6 +51,8 @@
     "hint": "勾上的工具，助手在对话里才能调用。全不勾就是只用内置能力——这不是「还没加载」。",
     "builtin": "内置",
     "builtinControlled": "由代发白名单控制（当前 {{count}} 人）",
+    "builtinOn": "已启用 · 当前 {{count}} 人可代发",
+    "builtinOff": "未启用 · 白名单为空就等于谁都不许发",
     "openSettings": "去设置页改名单",
     "plugins": "插件的工具",
     "noPlugins": "还没有插件声明工具。",

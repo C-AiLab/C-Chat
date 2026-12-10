@@ -51,6 +51,8 @@
     "hint": "Only ticked tools can be called in a conversation. Nothing ticked means built-in abilities only — this is not \"still loading\".",
     "builtin": "Built-in",
     "builtinControlled": "controlled by the send whitelist ({{count}} now)",
+    "builtinOn": "on · {{count}} recipient(s) allowed",
+    "builtinOff": "off · an empty whitelist sends to nobody",
     "openSettings": "Change the list in settings",
     "plugins": "Plugin tools",
     "noPlugins": "No plugin declares a tool yet.",

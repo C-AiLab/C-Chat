@@ -7,7 +7,7 @@
 // 内置的 `send_message` 也画在这里，但它的勾是只读的：那一条由代发白名单管，
 // 面板只负责把人送到设置页，不替用户改名单。
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type AgentToolInfo } from '../lib/api';
 import { useAppStore } from '../stores/appStore';
@@ -15,6 +15,7 @@ import { useAppStore } from '../stores/appStore';
 export default function AssistantToolsPanel() {
   const { t } = useTranslation();
   const openSettings = useAppStore((s) => s.openSettings);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
   const showToast = useAppStore((s) => s.showToast);
 
   const [tools, setTools] = useState<AgentToolInfo[]>([]);
@@ -22,22 +23,39 @@ export default function AssistantToolsPanel() {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  const alive = useRef(true);
   useEffect(() => {
-    let alive = true;
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // 名单是在设置里改的，而这块面板通常一直开着。所以每次回到它面前都重读一遍：
+  // 设置关掉、窗口重新获得焦点，都算"回到它面前"。只读一次的代价是——用户勾完
+  // 人回来，这里还写着「当前 0 人」，看起来像代发坏了。
+  const reload = useCallback(() => {
     Promise.all([api.getAgentTools(), api.getAssistantRecipients()])
       .then(([ts, rs]) => {
-        if (!alive) return;
+        if (!alive.current) return;
         setTools(ts);
         setRecipients(rs);
         setLoaded(true);
       })
       .catch(() => {
-        if (alive) setLoaded(true);
+        if (alive.current) setLoaded(true);
       });
-    return () => {
-      alive = false;
-    };
   }, []);
+
+  useEffect(() => {
+    reload();
+  }, [reload, settingsOpen]);
+
+  useEffect(() => {
+    const onFocus = () => reload();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [reload]);
 
   const toggle = async (id: string) => {
     if (busy) return;
@@ -69,6 +87,10 @@ export default function AssistantToolsPanel() {
   };
 
   const checked = tools.filter((x) => x.checked).length;
+  // 内置这一条的开关是代发白名单：名单非空才算"开着"。勾是按状态画的，但按不动
+  // ——所以用 pointer-events-none 而不是 disabled，disabled 会把勾一起涂成灰色，
+  // 让人以为"代发坏了"，其实只是不归这里管。
+  const sendOn = recipients.length > 0;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
@@ -82,13 +104,20 @@ export default function AssistantToolsPanel() {
         <div className="flex items-start gap-2 rounded-lg px-2 py-1.5">
           <input
             type="checkbox"
-            className="accent-primary mt-0.5"
-            checked={recipients.length > 0}
-            disabled
+            className="accent-primary mt-0.5 pointer-events-none"
+            checked={sendOn}
             readOnly
+            tabIndex={-1}
+            aria-disabled="true"
+            aria-label="send_message"
           />
           <div className="min-w-0">
             <div className="text-xs font-mono truncate">send_message</div>
+            <div className={`text-[11px] ${sendOn ? 'text-primary' : 'text-amber-600 dark:text-amber-400'}`}>
+              {sendOn
+                ? t('assistantTools.builtinOn', { count: recipients.length })
+                : t('assistantTools.builtinOff')}
+            </div>
             <div className="text-[11px] text-text-secondary">
               {t('assistantTools.builtinControlled', { count: recipients.length })}
             </div>
