@@ -574,6 +574,19 @@ pub async fn execute_plugin(db: &Database, call: &ToolCall) -> String {
 /// `turns` 是这轮对话的完整上下文（含用户刚发的那句）。工具往返的中间消息
 /// 只存在于本次请求里，不落库——它们没有阅读价值，落库反而会把聊天记录撑满
 /// 一堆 `role: tool` 的机器话。
+/// 把参数整理成"同一个意思就是同一个字符串"。
+///
+/// 模型第二次调用时常常把 JSON 的键换个顺序（`{"text":…,"to":…}` →
+/// `{"to":…,"text":…}`），语义一样、字节不同。直接比原串会漏掉这种重复，
+/// 于是同一句话被发两遍。解析后重新序列化，`serde_json` 的对象是 BTreeMap，
+/// 键序天然稳定；解析不出来才退回原串。
+fn canonical_args(raw: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(v) => v.to_string(),
+        Err(_) => raw.to_string(),
+    }
+}
+
 pub async fn converse<R: Runtime>(
     state: &Arc<AppState>,
     app: &tauri::AppHandle<R>,
@@ -585,6 +598,14 @@ pub async fn converse<R: Runtime>(
     let tools = declarations(&state.db);
     let extra = instruction(&state.db);
     let mut turns = turns;
+    // 本轮已经执行过的调用。小模型（实测 llama3.2:1b）在收到"已发送"的工具结果后
+    // 仍会把同一条指令再调一遍，于是三轮回合发出去三条一模一样的消息。频率门拦不住
+    // 它——那三发之间刚好都过了 2 秒。所以按"同名 + 同参数"记一次，重复的直接回一句
+    // 拒绝，不再碰网络。
+    let mut done: Vec<(String, String)> = Vec::new();
+    // 最后一次成功的工具回执。模型如果整轮下来只调工具、不说话，就把这句还给用户，
+    // 而不是一句含糊的"处理完了"。
+    let mut last_result: Option<String> = None;
 
     for _ in 0..MAX_ROUNDS {
         let (b, k, m) = (base_url.to_string(), key.to_string(), model.to_string());
@@ -613,20 +634,23 @@ pub async fn converse<R: Runtime>(
 
         // 模型这一轮可能既说话又要调用；话先记进上下文，别丢。
         turns.push(Turn::assistant_calls(step.tool_calls.clone()));
-        let mut said = Vec::new();
         for call in &step.tool_calls {
-            let result = execute(state, app, call).await;
-            turns.push(Turn::tool(call.id.clone(), result.clone()));
-            said.push(result);
+            let key = (call.name.clone(), canonical_args(&call.arguments));
+            let result = if done.contains(&key) {
+                "这次调用和刚才那次一模一样，已经执行过了，不要再重复发送。".to_string()
+            } else {
+                done.push(key);
+                let out = execute(state, app, call).await;
+                if out.starts_with("已发送") {
+                    last_result = Some(out.clone());
+                }
+                out
+            };
+            turns.push(Turn::tool(call.id.clone(), result));
         }
-        if !step.content.trim().is_empty() {
-            said.push(step.content.trim().to_string());
-        }
-        // 就算下一轮模型哑了，用户至少能看到"到底发没发出去"。
-        let _ = said;
     }
 
-    "（已按你的要求处理完，模型没有再多说）".to_string()
+    last_result.unwrap_or_else(|| "（已按你的要求处理完，模型没有再多说）".to_string())
 }
 
 #[cfg(test)]
@@ -651,6 +675,19 @@ mod tests {
         let enum_vals = &tools[0]["function"]["parameters"]["properties"]["to"]["enum"];
         assert_eq!(enum_vals.as_array().unwrap().len(), 1, "收件人是枚举，不是自由文本");
         assert!(instruction(&db).unwrap().contains("send_message"));
+    }
+
+    /// 同一条指令换个键序仍然是同一条指令；改一个字就不是。
+    #[test]
+    fn the_same_call_with_reordered_keys_counts_as_one() {
+        let a = canonical_args(r#"{"to":"棋友","text":"周六下午三点"}"#);
+        let b = canonical_args(r#"{"text":"周六下午三点","to":"棋友"}"#);
+        assert_eq!(a, b, "键序不同不该被当成两次调用");
+
+        let c = canonical_args(r#"{"to":"棋友","text":"周六下午四点"}"#);
+        assert_ne!(a, c, "改了正文就是另一条");
+
+        assert_eq!(canonical_args("not json"), "not json", "解析不了就退回原串");
     }
 
     #[test]
