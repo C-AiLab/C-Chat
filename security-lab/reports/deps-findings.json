@@ -1,0 +1,992 @@
+[
+  {
+    "id": "GHSA-8wcq-xq25-7fhm",
+    "summary": "cookie: Private cookie nonces can repeat in processes that fork",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:N",
+    "aliases": [
+      "CVE-2026-140014",
+      "RUSTSEC-2026-0594"
+    ],
+    "published": "2026-12-01T19:00:12Z",
+    "package": "cookie",
+    "version": "0.18.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-8wcq-xq25-7fhm",
+    "summary": "cookie: Private cookie nonces can repeat in processes that fork",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:N",
+    "aliases": [
+      "CVE-2026-140014",
+      "RUSTSEC-2026-0594"
+    ],
+    "published": "2026-12-01T19:00:12Z",
+    "package": "cookie",
+    "version": "0.18.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0594",
+    "summary": "Private cookie nonces can repeat in processes that fork",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:H/A:N",
+    "aliases": [
+      "CVE-2026-140014",
+      "GHSA-8wcq-xq25-7fhm"
+    ],
+    "published": "2026-11-23T12:00:00Z",
+    "package": "cookie",
+    "version": "0.18.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0385",
+    "summary": "Non-constant-time mask generation and `u128` comparisons",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-23T12:00:00Z",
+    "package": "ctutils",
+    "version": "0.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0620",
+    "summary": "Scalar Multiplication Arithmetic Bug in AVX-512 Backend",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-29T12:00:00Z",
+    "package": "curve25519-dalek",
+    "version": "4.1.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0620",
+    "summary": "Scalar Multiplication Arithmetic Bug in AVX-512 Backend",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-29T12:00:00Z",
+    "package": "curve25519-dalek",
+    "version": "5.0.0",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-wrw7-89jp-8q8g",
+    "summary": "Unsoundness in `Iterator` and `DoubleEndedIterator` impls for `glib::VariantStrIter`",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N",
+    "aliases": [
+      "RUSTSEC-2024-0429"
+    ],
+    "published": "2024-12-23T20:19:24Z",
+    "package": "glib",
+    "version": "0.18.5",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2024-0429",
+    "summary": "Unsoundness in `Iterator` and `DoubleEndedIterator` impls for `glib::VariantStrIter`",
+    "severity": "",
+    "aliases": [
+      "GHSA-wrw7-89jp-8q8g"
+    ],
+    "published": "2024-03-30T12:00:00Z",
+    "package": "glib",
+    "version": "0.18.5",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0574",
+    "summary": "`FindMutView::pop` after mutating the value would lead to a use after free",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0575",
+    "summary": "`Spsc::peek` used `Relaxed` ordering where it should have use `Acquire`",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0576",
+    "summary": "`IndexMap::truncate` could lead to an inconsistent state",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0577",
+    "summary": "Panicking `Drop` implementation could lead to UB",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0578",
+    "summary": "`SortedLinkedList::zeroize` lead to an inconsistent state",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0579",
+    "summary": "The `Deque` implementation from `TryFrom` was wrong when the `Deque` ended up full",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0580",
+    "summary": "The treiber stack implementation in heapless had a race condition",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0581",
+    "summary": "`Deque::make_contiguous` could lead to broken invariants",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0582",
+    "summary": "On maps of `u16::MAX` elements, `IndexMap::insert` could lead to a broken invariant",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-11-18T12:00:00Z",
+    "package": "heapless",
+    "version": "0.7.17",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0459",
+    "summary": "`libsqlite3-sys` via C SQLite CVE-2026-119375",
+    "severity": "CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
+    "aliases": [
+      "BIT-sqlite-2026-119375",
+      "CVE-2026-119375",
+      "GHSA-72w2-rjgg-q729",
+      "RUSTSEC-2026-0502"
+    ],
+    "published": "2026-10-30T12:00:00Z",
+    "package": "libsqlite3-sys",
+    "version": "0.28.0",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0486",
+    "summary": "xattr functions mark unwritten bytes as initialized when given a zero-length buffer",
+    "severity": "",
+    "aliases": [
+      "GHSA-jh2m-fhpj-3vr7"
+    ],
+    "published": "2026-10-27T12:00:00Z",
+    "package": "rustix",
+    "version": "1.1.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-c8m5-c952-6cm4",
+    "summary": "Rustls: Session Debug formatting exposes TLS master secrets and resumption PSKs",
+    "severity": "CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:H/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123609",
+      "RUSTSEC-2026-0346"
+    ],
+    "published": "2026-10-27T16:08:47Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-h2v8-394m-p7vv",
+    "summary": "Rustls: Brotli certificate decompression can allocate an attacker-controlled amount of memory up to 1 GiB before authentication.",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+    "aliases": [
+      "CVE-2026-123610",
+      "RUSTSEC-2026-0348"
+    ],
+    "published": "2026-10-27T16:08:36Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-vp88-798v-h67f",
+    "summary": "rustls: ECH rejection can expose buffered application data to authenticated outer server before `ech_required` alert",
+    "severity": "CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:U/C:L/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123612",
+      "RUSTSEC-2026-0347"
+    ],
+    "published": "2026-10-27T16:08:59Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-w44r-93j7-qv28",
+    "summary": "rustls: An unauthenticated ServerHello poisons the per-name key-exchange record, so later ClientHellos carry only a classical X25519 share",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123611",
+      "RUSTSEC-2026-0349"
+    ],
+    "published": "2026-10-27T16:08:54Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0346",
+    "summary": "`Debug` impls for client session values expose TLS secrets",
+    "severity": "CVSS:3.1/AV:L/AC:H/PR:H/UI:R/S:U/C:H/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123609",
+      "GHSA-c8m5-c952-6cm4"
+    ],
+    "published": "2026-10-14T12:00:00Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0347",
+    "summary": "Buffered application data sent to outer server after ECH rejection",
+    "severity": "CVSS:3.1/AV:L/AC:L/PR:H/UI:N/S:U/C:L/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123612",
+      "GHSA-vp88-798v-h67f"
+    ],
+    "published": "2026-10-14T12:00:00Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0348",
+    "summary": "Brotli certificate decompression can allocate up to 1 GiB before authentication",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+    "aliases": [
+      "CVE-2026-123610",
+      "GHSA-h2v8-394m-p7vv"
+    ],
+    "published": "2026-10-14T12:00:00Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0349",
+    "summary": "Unauthenticated ServerHello can downgrade later connections to classical key exchange",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
+    "aliases": [
+      "CVE-2026-123611",
+      "GHSA-w44r-93j7-qv28"
+    ],
+    "published": "2026-10-14T12:00:00Z",
+    "package": "rustls",
+    "version": "0.23.45",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0382",
+    "summary": "Certificate verification may accept distrusted intermediates",
+    "severity": "",
+    "aliases": [
+      "BIT-golang-2026-111943",
+      "CVE-2026-111943",
+      "GO-2026-6809",
+      "RUSTSEC-2026-0381",
+      "RUSTSEC-2026-0383"
+    ],
+    "published": "2026-10-20T12:00:00Z",
+    "package": "rustls-webpki",
+    "version": "0.103.15",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0649",
+    "summary": "Deserializing RawValue from Map skips JSON validation",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-12-06T12:00:00Z",
+    "package": "serde_json",
+    "version": "1.0.151",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0650",
+    "summary": "Parsing Value from untrusted input can overflow stack",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-12-06T12:00:00Z",
+    "package": "serde_json",
+    "version": "1.0.151",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0659",
+    "summary": "Deserialization of `bool` in a map key can produce non-UTF-8 error message",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-12-06T12:00:00Z",
+    "package": "serde_json",
+    "version": "1.0.151",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0386",
+    "summary": "`AsyncFd::new` and related constructors violate I/O safety",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-13T12:00:00Z",
+    "package": "tokio",
+    "version": "1.53.1",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0592",
+    "summary": "Stack overflow in `Url::origin()` on nested `blob:` URLs",
+    "severity": "",
+    "aliases": [
+      "GHSA-hrj5-67jp-wqp9"
+    ],
+    "published": "2026-11-20T12:00:00Z",
+    "package": "url",
+    "version": "2.5.8",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0633",
+    "summary": "Memory corruption when a non-exported module from a component is instantiated",
+    "severity": "CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:L/VI:L/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-m52w-cccm-qw7c"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0634",
+    "summary": "Cranelift spillslot offsets wrap for very large function frames",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "aliases": [
+      "GHSA-grwg-pjfq-cww7"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0635",
+    "summary": "Incorrect state on partial writes and cancellation can lead to a host-side panic",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-f3r3-8j58-f227"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0636",
+    "summary": "Call hook error in table.grow: null in non-nullable table segfaults host",
+    "severity": "CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-3w86-2w25-m799"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0637",
+    "summary": "Cranelift: various jump offsets could overflow at extreme ends of ranges.",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+    "aliases": [
+      "GHSA-wpp4-fx5c-2pjv"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0638",
+    "summary": "Fuel amplification: Cranelift LICM can cause execution time superlinear in fuel use",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "aliases": [
+      "GHSA-pv4f-cfmc-gph7"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0639",
+    "summary": "Wasm bulk memory operations (`memory.copy`, `memory.fill`) lack Spectre guards",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+    "aliases": [
+      "GHSA-2w65-gj86-pqc2"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0640",
+    "summary": "Invalid roots returned from struct/array downcasts on `OwnedRooted`/`ManuallyRooted`",
+    "severity": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:N/A:L",
+    "aliases": [
+      "GHSA-5465-gf7f-ghgp"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0641",
+    "summary": "Stale exit FP in resource.drop lets guest segfault host via call hooks",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-ww46-ggg6-p7m4"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0642",
+    "summary": "Stale stack limit on cross-thread re-entry allows guest to overflow stack",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:L",
+    "aliases": [
+      "GHSA-6f38-8qp3-g7gf"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0643",
+    "summary": "Guest can panic host after a host resource destructor swallows a trap",
+    "severity": "CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-68w3-gjjh-vrrc"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0644",
+    "summary": "Guest-triggered host abort from component-model async internal errors",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-2r66-xccj-ch65"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0646",
+    "summary": "Component self-instantiation with resources may lead to runtime panics",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-6gh3-x826-qmwh"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0647",
+    "summary": "Panic from reusing subtask id from canceled task",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+    "aliases": [
+      "GHSA-5gh2-8r5m-vwxm"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0648",
+    "summary": "Lists of zero-sized types consume no hostcall fuel; guest can stall host",
+    "severity": "CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N",
+    "aliases": [
+      "GHSA-fc7q-w4mv-833p"
+    ],
+    "published": "2026-12-04T12:00:00Z",
+    "package": "wasmtime",
+    "version": "50.0.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0383",
+    "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+    "severity": "",
+    "aliases": [
+      "BIT-golang-2026-111943",
+      "CVE-2026-111943",
+      "GO-2026-6809",
+      "RUSTSEC-2026-0381",
+      "RUSTSEC-2026-0382"
+    ],
+    "published": "2026-10-19T12:00:00Z",
+    "package": "webpki-root-certs",
+    "version": "1.0.9",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0381",
+    "summary": "Bundled root certificates allow trust in distrusted emSign intermediates",
+    "severity": "",
+    "aliases": [
+      "BIT-golang-2026-111943",
+      "CVE-2026-111943",
+      "GO-2026-6809",
+      "RUSTSEC-2026-0382",
+      "RUSTSEC-2026-0383"
+    ],
+    "published": "2026-10-19T12:00:00Z",
+    "package": "webpki-roots",
+    "version": "1.0.9",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-8hxf-qr8p-62x4",
+    "summary": "zip: AES Entry HMAC Authentication Bypass on Premature EOF",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N",
+    "aliases": [
+      "CVE-2026-115906",
+      "RUSTSEC-2026-0545"
+    ],
+    "published": "2026-10-29T16:40:07Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-m665-v7pm-7grj",
+    "summary": "zip: Critical Parser Differential & Security Control Bypass via Dual-Header Inconsistencies (Zip Cloaking) Leading to Arbitrary File Overwrite & RCE",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:L",
+    "aliases": [
+      "CVE-2026-115905",
+      "RUSTSEC-2026-0548"
+    ],
+    "published": "2026-10-28T21:09:50Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-q7v9-x93c-xqv3",
+    "summary": "zip: Unbounded Symlink-Target Handling Can Abort Or Exhaust Memory During Extraction",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "aliases": [
+      "CVE-2026-115909",
+      "RUSTSEC-2026-0429"
+    ],
+    "published": "2026-10-29T16:40:01Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0367",
+    "summary": " Insecure Preservation of SUID/SGID Bits during ZIP Extraction Leading to Potential Privilege Escalation",
+    "severity": "CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:U/C:H/I:H/A:H",
+    "aliases": [
+      "GHSA-vv5m-jxxh-4627"
+    ],
+    "published": "2026-10-09T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0368",
+    "summary": "zip: `ZipArchive::extract` creates symbolic links whose attacker-controlled targets are outside the destination directory",
+    "severity": "",
+    "aliases": [
+      "GHSA-4v9h-p7m9-rh26"
+    ],
+    "published": "2026-10-09T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0369",
+    "summary": "ZipStreamReader::extract() and ZipArchive::extract() apply Unix permissions through symlinks without confining the target",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:H",
+    "aliases": [
+      "GHSA-4684-h2q9-2vcp"
+    ],
+    "published": "2026-10-10T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0429",
+    "summary": "zip: `ZipArchive::extract` aborts the process on a symlink entry with a large declared size",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "aliases": [
+      "CVE-2026-115909",
+      "GHSA-q7v9-x93c-xqv3"
+    ],
+    "published": "2026-10-22T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0545",
+    "summary": "AES entries returned without checking their authentication code when the data ends early or is empty",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:N/I:H/A:N",
+    "aliases": [
+      "CVE-2026-115906",
+      "GHSA-8hxf-qr8p-62x4"
+    ],
+    "published": "2026-10-22T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0548",
+    "summary": "`ZipStreamReader` extracts entries under local-header names that can differ from the central directory",
+    "severity": "",
+    "aliases": [
+      "CVE-2026-115905",
+      "GHSA-m665-v7pm-7grj"
+    ],
+    "published": "2026-10-17T12:00:00Z",
+    "package": "zip",
+    "version": "2.4.2",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0391",
+    "summary": "Data from an abandoned stream leaks into the next stream on a reused context",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd",
+    "version": "0.13.3",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0395",
+    "summary": "Use-after-free with `CParameter::StableInBuffer`",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0396",
+    "summary": "`Seekable` reads a NULL or out-of-bounds seek table",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0397",
+    "summary": "`OutBuffer::around_pos` exposes uninitialized memory",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0398",
+    "summary": "`Seekable::decompress` sets a `Vec` length beyond its capacity for offsets past the end",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0399",
+    "summary": "Use-after-free through `init_using_cdict` and `init_using_ddict`",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0400",
+    "summary": "Use-after-free of a dictionary after a one-shot call on a context with an open stream",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0401",
+    "summary": "Out-of-bounds read in `train_from_buffer` when sample sizes overflow",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0402",
+    "summary": "Heap buffer overflow in `CCtx::try_clone` on a multithreaded context",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0403",
+    "summary": "Uninitialized memory exposed when streaming decompression of a legacy frame fails",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0404",
+    "summary": "Double free in `DCtx::try_clone`",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0405",
+    "summary": "Out-of-bounds read with an out-of-range `InBuffer::pos`",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0406",
+    "summary": "Use-after-free when changing a multithreaded context with an unfinished frame",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-safe",
+    "version": "7.2.4",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "RUSTSEC-2026-0410",
+    "summary": "WebAssembly allocator shim corrupts memory on allocation failure",
+    "severity": "",
+    "aliases": [],
+    "published": "2026-10-16T12:00:00Z",
+    "package": "zstd-sys",
+    "version": "2.0.16+zstd.1.5.7",
+    "ecosystem": "crates.io"
+  },
+  {
+    "id": "GHSA-67mh-4wv8-2f99",
+    "summary": "esbuild enables any website to send any requests to the development server and read the response",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N",
+    "aliases": [],
+    "published": "2025-02-10T17:48:07Z",
+    "package": "esbuild",
+    "version": "0.21.5",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-6jcc-5g8w-32mx",
+    "summary": "i18next deepExtend recurses into inherited built-ins, allowing corruption of shared built-in objects (DoS)",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:H",
+    "aliases": [
+      "CVE-2026-63402"
+    ],
+    "published": "2026-11-23T20:53:00Z",
+    "package": "i18next",
+    "version": "23.16.8",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-rj75-hqrm-r3gf",
+    "summary": "PostCSS: Quadratic complexity in flat selector parsing allows CPU exhaustion",
+    "severity": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "aliases": [
+      "CVE-2026-104844"
+    ],
+    "published": "2026-10-05T22:53:54Z",
+    "package": "postcss-selector-parser",
+    "version": "6.1.4",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-68fv-2mgg-jv7q",
+    "summary": "source-map-js allows event-loop denial of service through indexed source-map section offsets",
+    "severity": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H",
+    "aliases": [
+      "CVE-2026-93749"
+    ],
+    "published": "2026-09-18T18:31:44Z",
+    "package": "source-map-js",
+    "version": "1.2.1",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-4w7w-66w2-5vf9",
+    "summary": "Vite Vulnerable to Path Traversal in Optimized Deps `.map` Handling",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-39365"
+    ],
+    "published": "2026-04-06T18:03:46Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-587h-7wmj-h5pm",
+    "summary": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-112942"
+    ],
+    "published": "2026-10-20T19:48:25Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-698v-4r3x-3vcv",
+    "summary": "launch-editor: escapeCmdArgs() omits % escaping on Windows",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-112943"
+    ],
+    "published": "2026-10-20T18:30:24Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-9jrq-w75r-8gcw",
+    "summary": "Vite: Cross origin script execution through Vite custom middleware",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-112945"
+    ],
+    "published": "2026-10-21T16:48:14Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-fx2h-pf6j-xcff",
+    "summary": "vite: `server.fs.deny` bypass on Windows alternate paths",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:H/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-53571"
+    ],
+    "published": "2026-06-15T17:17:45Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-r825-w8mm-5pxw",
+    "summary": "launch-editor: Editor CLI flag misinterpretation causing arbitrary command execution for some editors",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-112944"
+    ],
+    "published": "2026-10-20T19:51:52Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-rq7h-c2jc-7f22",
+    "summary": "Vite: Files outside `server.fs.allow` could be served when project paths match system paths on non-Windows machine",
+    "severity": "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+    "aliases": [
+      "CVE-2026-112946"
+    ],
+    "published": "2026-10-21T16:47:42Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  },
+  {
+    "id": "GHSA-v6wh-96g9-6wx3",
+    "summary": "launch-editor: NTLMv2 hash disclosure via UNC path handling on Windows",
+    "severity": "CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:A/VC:N/VI:N/VA:N/SC:H/SI:H/SA:H",
+    "aliases": [
+      "CVE-2026-53632"
+    ],
+    "published": "2026-06-15T17:18:31Z",
+    "package": "vite",
+    "version": "5.4.21",
+    "ecosystem": "npm"
+  }
+]
