@@ -587,6 +587,23 @@ fn canonical_args(raw: &str) -> String {
     }
 }
 
+/// 去重的判据：同一次"要说的话"就只发一次。
+///
+/// 光比较规范化的 JSON 还不够——实测小模型第二轮会把正文多加一个空格或标点，
+/// 参数变了但落到会话里的正文一模一样，于是照样发第二遍。所以对 `send_message`
+/// 直接按"收件人 + 去掉首尾空白的正文"取键；其它工具仍按参数原样比。
+fn dedup_key(name: &str, raw: &str) -> String {
+    if name == SEND_TOOL {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+            let to = v.get("to").and_then(|x| x.as_str()).unwrap_or("").trim();
+            let text = v.get("text").and_then(|x| x.as_str()).unwrap_or("").trim();
+            return format!("{SEND_TOOL}|{to}|{text}");
+        }
+    }
+    format!("{name}|{}", canonical_args(raw))
+}
+
+
 pub async fn converse<R: Runtime>(
     state: &Arc<AppState>,
     app: &tauri::AppHandle<R>,
@@ -602,7 +619,7 @@ pub async fn converse<R: Runtime>(
     // 仍会把同一条指令再调一遍，于是三轮回合发出去三条一模一样的消息。频率门拦不住
     // 它——那三发之间刚好都过了 2 秒。所以按"同名 + 同参数"记一次，重复的直接回一句
     // 拒绝，不再碰网络。
-    let mut done: Vec<(String, String)> = Vec::new();
+    let mut done: Vec<String> = Vec::new();
     // 最后一次成功的工具回执。模型如果整轮下来只调工具、不说话，就把这句还给用户，
     // 而不是一句含糊的"处理完了"。
     let mut last_result: Option<String> = None;
@@ -635,7 +652,7 @@ pub async fn converse<R: Runtime>(
         // 模型这一轮可能既说话又要调用；话先记进上下文，别丢。
         turns.push(Turn::assistant_calls(step.tool_calls.clone()));
         for call in &step.tool_calls {
-            let key = (call.name.clone(), canonical_args(&call.arguments));
+            let key = dedup_key(&call.name, &call.arguments);
             let result = if done.contains(&key) {
                 "这次调用和刚才那次一模一样，已经执行过了，不要再重复发送。".to_string()
             } else {
@@ -688,6 +705,27 @@ mod tests {
         assert_ne!(a, c, "改了正文就是另一条");
 
         assert_eq!(canonical_args("not json"), "not json", "解析不了就退回原串");
+    }
+
+    /// 正文多一个空格，仍然是"同一句要说的话"——只发一次。
+    #[test]
+    fn the_same_send_with_stray_spaces_counts_as_one() {
+        let a = dedup_key(SEND_TOOL, r#"{"to":"棋友","text":"周六下午三点，别迟到"}"#);
+        let b = dedup_key(SEND_TOOL, r#"{"text":" 周六下午三点，别迟到 ","to":"棋友 "}"#);
+        assert_eq!(a, b, "首尾空白不该被当成另一条消息");
+
+        let c = dedup_key(SEND_TOOL, r#"{"to":"棋友","text":"周六下午四点，别迟到"}"#);
+        assert_ne!(a, c, "改了正文就是另一条");
+
+        // 换收件人也不能算同一条
+        let d = dedup_key(SEND_TOOL, r#"{"to":"另一个","text":"周六下午三点，别迟到"}"#);
+        assert_ne!(a, d, "换了人就不是同一条");
+
+        // 其它工具按参数原样比，键序不影响
+        assert_eq!(
+            dedup_key("pkg__tool", r#"{"a":"1","b":"2"}"#),
+            dedup_key("pkg__tool", r#"{"b":"2","a":"1"}"#)
+        );
     }
 
     #[test]
