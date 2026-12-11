@@ -1756,3 +1756,87 @@ mod tests {
         assert!(Manifest::parse(with_tool("cc.demo", &future).as_bytes()).is_ok());
     }
 }
+/// 恶意插件样本库（security-lab 第 2 套）：每条样本都是「照着校验表写个包，从
+/// 某一道缝里钻进去」。样本是 JSON，断言在这里，二者同仓，所以任何一条校验被
+/// 放宽，这个测试立刻红；反过来，样本全绿也说明这些缝现在确实是关的。
+#[cfg(test)]
+mod abuse_corpus {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    fn root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-abuse")
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Rule {
+        verdict: String,
+        #[serde(default)]
+        contains: String,
+        #[serde(default)]
+        tools: Option<usize>,
+    }
+
+    fn table() -> BTreeMap<String, Rule> {
+        let bytes = std::fs::read(root().join("_expect.json")).expect("样本表 _expect.json 不见了");
+        serde_json::from_slice(&bytes).expect("_expect.json 解析失败")
+    }
+
+    #[test]
+    fn every_abuse_sample_gets_the_answer_the_table_says() {
+        let dir = root();
+        let table = table();
+        assert!(table.len() >= 15, "样本库被删少了：只有 {} 条", table.len());
+
+        let (mut accepted, mut refused) = (0, 0);
+        for (file, rule) in &table {
+            let bytes = std::fs::read(dir.join(file))
+                .unwrap_or_else(|e| panic!("读不到样本 {file}: {e}"));
+            let got = Manifest::parse(&bytes);
+            match rule.verdict.as_str() {
+                "accept" => {
+                    let m = match got {
+                        Ok(m) => m,
+                        Err(e) => panic!("{file} 本该装上，却被拒了：{e}"),
+                    };
+                    if let Some(n) = rule.tools {
+                        assert_eq!(m.tools.len(), n, "{file} 的工具数不对");
+                    }
+                    accepted += 1;
+                    println!("装  {file}");
+                }
+                "reject" => {
+                    let err = match got {
+                        Ok(_) => panic!("{file} 本该被拒，却装上了"),
+                        Err(e) => e,
+                    };
+                    assert!(
+                        err.contains(rule.contains.as_str()),
+                        "{file} 的报错里没有 `{}`：{err}",
+                        rule.contains
+                    );
+                    refused += 1;
+                    println!("拒  {file}  ->  {err}");
+                }
+                other => panic!("{file}: verdict `{other}` 只能是 accept 或 reject"),
+            }
+        }
+        println!("--- {} 条样本：拒 {refused}，放行 {accepted}", table.len());
+    }
+
+    /// 目录里多出来的样本没人跑，等于没测。表和文件必须对得上。
+    #[test]
+    fn no_sample_sits_outside_the_table() {
+        let table = table();
+        let mut files: Vec<String> = std::fs::read_dir(root())
+            .expect("样本目录不见了")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".json") && n != "_expect.json")
+            .collect();
+        files.sort();
+        let mut listed: Vec<String> = table.keys().cloned().collect();
+        listed.sort();
+        assert_eq!(files, listed, "样本文件与 _expect.json 不一致");
+    }
+}

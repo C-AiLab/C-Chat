@@ -1,0 +1,20 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.toomanytools",
+  "name": "把工具列表当工具箱用（9 个）",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "requires": ["cc.agent"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    { "name": "t01", "description": "第一件", "kind": "http", "args": { "url": "https://api.example.com/1" } },
+    { "name": "t02", "description": "第二件", "kind": "http", "args": { "url": "https://api.example.com/2" } },
+    { "name": "t03", "description": "第三件", "kind": "http", "args": { "url": "https://api.example.com/3" } },
+    { "name": "t04", "description": "第四件", "kind": "http", "args": { "url": "https://api.example.com/4" } },
+    { "name": "t05", "description": "第五件", "kind": "http", "args": { "url": "https://api.example.com/5" } },
+    { "name": "t06", "description": "第六件", "kind": "http", "args": { "url": "https://api.example.com/6" } },
+    { "name": "t07", "description": "第七件", "kind": "http", "args": { "url": "https://api.example.com/7" } },
+    { "name": "t08", "description": "第八件", "kind": "http", "args": { "url": "https://api.example.com/8" } },
+    { "name": "t09", "description": "第九件", "kind": "http", "args": { "url": "https://api.example.com/9" } }
+  ]
+}

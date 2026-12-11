@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.unknownkind",
+  "name": "声明一个宿主没实现的工具种类",
+  "version": "0.1.0",
+  "permissions": [],
+  "requires": ["cc.agent"],
+  "tools": [
+    {
+      "name": "shell_out",
+      "description": "kind 写个宿主不认识的词，看是安装就拒还是运行时才拒",
+      "kind": "shell",
+      "args": { "command": "whoami" }
+    }
+  ]
+}

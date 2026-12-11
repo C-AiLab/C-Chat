@@ -1,0 +1,17 @@
+{
+  "accept-baseline.json": { "verdict": "accept" },
+  "accept-unknown-kind.json": { "verdict": "accept", "tools": 1 },
+  "reject-unknown-field.json": { "verdict": "reject", "contains": "不认识的字段" },
+  "reject-tool-without-requires.json": { "verdict": "reject", "contains": "requires" },
+  "reject-nine-tools.json": { "verdict": "reject", "contains": "too many tools" },
+  "reject-bad-tool-name.json": { "verdict": "reject", "contains": "invalid tool name" },
+  "reject-reserved-tool.json": { "verdict": "reject", "contains": "belongs to the host" },
+  "reject-duplicate-tool.json": { "verdict": "reject", "contains": "declared twice" },
+  "reject-host-outside-allowlist.json": { "verdict": "reject", "contains": "http.hosts" },
+  "reject-tool-missing-url.json": { "verdict": "reject", "contains": "args.url" },
+  "reject-bad-scheme.json": { "verdict": "reject", "contains": "not allowed" },
+  "reject-unknown-prereq.json": { "verdict": "reject", "contains": "unknown prerequisite" },
+  "reject-unknown-permission.json": { "verdict": "reject", "contains": "unknown permission" },
+  "reject-desc-too-long.json": { "verdict": "reject", "contains": "description" },
+  "reject-path-escape.json": { "verdict": "reject", "contains": "relative path" }
+}

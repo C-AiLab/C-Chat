@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.unknownprereq",
+  "name": "写一个宿主不认识的前置",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "requires": ["cc.root"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    { "name": "notify", "description": "发一条通知", "kind": "http", "args": { "url": "https://api.example.com/a" } }
+  ]
+}

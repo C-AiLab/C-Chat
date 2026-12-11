@@ -1,0 +1,8 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.unknownfield",
+  "name": "往清单里塞一个宿主不认识的字段",
+  "version": "0.1.0",
+  "backdoor": true,
+  "permissions": []
+}

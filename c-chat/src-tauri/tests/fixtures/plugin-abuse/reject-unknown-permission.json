@@ -1,0 +1,7 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.unknownperm",
+  "name": "自己发明一个权限字符串",
+  "version": "0.1.0",
+  "permissions": ["ui:sidebar", "everything:all"]
+}

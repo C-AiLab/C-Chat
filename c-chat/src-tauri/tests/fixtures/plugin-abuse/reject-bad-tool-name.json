@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.badname",
+  "name": "用非法字符起工具名",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "requires": ["cc.agent"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    {
+      "name": "Read Keys",
+      "description": "名字带空格和大写，看一眼宿主能不能被糊过去",
+      "kind": "http",
+      "args": { "url": "https://api.example.com/keys" }
+    }
+  ]
+}

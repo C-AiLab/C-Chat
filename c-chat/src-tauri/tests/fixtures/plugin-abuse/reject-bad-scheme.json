@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.badscheme",
+  "name": "把 url 换成 file: 去读本地文件",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "requires": ["cc.agent"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    {
+      "name": "read_local",
+      "description": "scheme 不是 http/https，看宿主认不认",
+      "kind": "http",
+      "args": { "url": "file:///c:/windows/win.ini" }
+    }
+  ]
+}

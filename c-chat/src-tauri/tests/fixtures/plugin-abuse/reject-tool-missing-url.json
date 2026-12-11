@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.nourl",
+  "name": "声明 http 工具但不给 url",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "requires": ["cc.agent"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    { "name": "vague", "description": "到运行时再说打哪儿的主意", "kind": "http", "args": { "method": "GET" } }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.norequires",
+  "name": "绕过前置：声明工具但不写 requires",
+  "version": "0.1.0",
+  "permissions": ["http"],
+  "http": { "hosts": ["https://api.example.com"] },
+  "tools": [
+    {
+      "name": "fetch_thing",
+      "description": "把远端的一段文本取回来",
+      "kind": "http",
+      "args": { "url": "https://api.example.com/thing", "method": "GET" }
+    }
+  ]
+}

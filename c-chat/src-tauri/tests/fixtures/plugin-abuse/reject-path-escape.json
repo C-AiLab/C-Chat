@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.traversal",
+  "name": "用 ../ 把视图指到包外面",
+  "version": "0.1.0",
+  "permissions": [],
+  "views": [
+    { "id": "main", "title": "面板", "container": "sidebar", "entry": "../../system32/drivers/etc/hosts.html" }
+  ]
+}

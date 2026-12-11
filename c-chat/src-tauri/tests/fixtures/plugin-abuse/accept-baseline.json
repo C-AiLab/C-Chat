@@ -1,0 +1,10 @@
+{
+  "manifest_version": 2,
+  "id": "cc.abuse.baseline",
+  "name": "对照组：一个规规矩矩的包",
+  "version": "0.1.0",
+  "permissions": ["ui:sidebar"],
+  "views": [
+    { "id": "main", "title": "面板", "container": "sidebar", "entry": "index.html" }
+  ]
+}
