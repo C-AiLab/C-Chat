@@ -13,6 +13,7 @@ use crate::user::ProfileInfo;
 use crate::{events, files, friends, groups, messaging, user, AppState};
 
 pub mod ext;
+pub mod launch;
 pub mod slash;
 
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import PixelArtEditor from './PixelArtEditor';
 import ConfigPortability, { collectUiPrefs } from './ConfigPortability';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
+import LaunchPrograms from './LaunchPrograms';
 import type { AssistantActionRow, ExtensionInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
 import pkg from '../../package.json';
 
@@ -551,6 +552,9 @@ export default function SettingsModal() {
               )}
             </div>
           </div>
+
+          {/* 卡 K：外部程序（宿主动词，插件没有入口） */}
+          <LaunchPrograms />
 
           {/* 卡 F：后台常驻 */}
           <div className="flex items-start justify-between gap-3">

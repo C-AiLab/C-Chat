@@ -158,6 +158,38 @@ CREATE TABLE IF NOT EXISTS assistant_actions (
 CREATE INDEX IF NOT EXISTS idx_assistant_actions_at ON assistant_actions(at);
 "#;
 
+// Migration 020 (卡 K): the programs the user registered, and one row per run.
+//
+// `size` + `mtime` are the fingerprint taken when the file was picked: a file
+// replaced afterwards is not the file the user approved, so the run is refused
+// once and the row has to be added again. `path` is unique — registering the
+// same executable twice would make the panel answer "which one?" for no reason.
+const LAUNCH_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS launch_targets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    args TEXT NOT NULL DEFAULT '[]',
+    cwd TEXT NOT NULL DEFAULT '',
+    size INTEGER NOT NULL DEFAULT 0,
+    mtime INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_launch_targets_path ON launch_targets(path);
+
+CREATE TABLE IF NOT EXISTS launch_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_id INTEGER NOT NULL,
+    argv TEXT NOT NULL DEFAULT '[]',
+    pid INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL DEFAULT (datetime('now')),
+    ended_at TEXT NOT NULL DEFAULT '',
+    exit_code INTEGER,
+    log_path TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_launch_runs_target ON launch_runs(target_id, id DESC);
+"#;
+
 const MIGRATIONS: &[(&str, &str)] = &[
     ("001_initial_schema", SCHEMA_SQL),
     ("002_groups_v2", GROUPS_V2_SQL),
@@ -178,6 +210,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("017_assistant_tasks", ASSISTANT_TASKS_SQL),
     ("018_perm_scopes", PERM_SCOPES_SQL),
     ("019_message_via", MESSAGE_VIA_SQL),
+    ("020_launch_targets", LAUNCH_SQL),
 ];
 
 // Migration 018 (卡 E): the circled subset.

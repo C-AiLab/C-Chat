@@ -686,5 +686,24 @@
     "always": "Always allow",
     "deny": "Deny",
     "more": "{{n}} more waiting"
+  },
+  "launch": {
+    "section": "Programs",
+    "hint": "Register a program you installed yourself; nothing starts until you press run. The host only starts the process, collects its output and records the exit code — downloading, unpacking and signing in are that program’s own business.",
+    "empty": "No programs registered yet.",
+    "running": "Running",
+    "neverRun": "Never run",
+    "exitCode": "Exit {{code}}",
+    "run": "Run",
+    "stop": "Stop",
+    "log": "Log",
+    "remove": "Remove",
+    "argsPlaceholder": "Arguments, one per line (optional)",
+    "confirmAdd": "Add",
+    "add": "Choose a program…",
+    "contract": "The path can only come from your own file picker. If the file is replaced after registering, the host refuses to run it until you add it again. Arguments are passed as an array, never through a shell.",
+    "logTitle": "Log of run {{id}}",
+    "logEmpty": "(no output yet)",
+    "added": "Added {{name}}"
   }
 }

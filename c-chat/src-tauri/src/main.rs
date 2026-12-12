@@ -13,6 +13,7 @@ mod ext;
 mod files;
 mod friends;
 mod groups;
+mod launch;
 mod logging;
 mod messaging;
 mod network;
@@ -989,6 +990,16 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_logs,
             commands::ext::ext_logs_clear,
             commands::ext::ext_stamp,
+            // 卡 K: the programs the user registered. Host verbs, no plugin door.
+            commands::launch::launch_targets,
+            commands::launch::launch_pick,
+            commands::launch::launch_add,
+            commands::launch::launch_remove,
+            commands::launch::launch_run,
+            commands::launch::launch_stop,
+            commands::launch::launch_state,
+            commands::launch::launch_log,
+            commands::launch::launch_log_dir,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

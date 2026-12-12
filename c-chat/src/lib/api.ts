@@ -612,6 +612,36 @@ export interface ExtensionFolder {
   mode: string;
 }
 
+/** 卡 K: one program the user registered. */
+export interface LaunchTarget {
+  id: number;
+  name: string;
+  path: string;
+  args: string[];
+  cwd: string;
+  added_at: string;
+  size: number;
+  mtime: number;
+  last_exit: number | null;
+  last_run_at: string;
+}
+
+/** 卡 K: one run of one registered program. */
+export interface LaunchRun {
+  id: number;
+  target_id: number;
+  name: string;
+  started_at: string;
+  ended_at: string;
+  exit_code: number | null;
+  running: boolean;
+}
+
+export interface LaunchState {
+  targets: LaunchTarget[];
+  runs: LaunchRun[];
+}
+
 export interface ExtensionAuditLine {
   /** UTC `YYYY-MM-DD HH:MM:SS`, as SQLite wrote it. */
   at: string;
@@ -950,6 +980,22 @@ export const api = {
   /** Fingerprint of the package folder. Changes when the author saves; the
    *  frame polls this and offers a reload instead of making them restart. */
   extStamp: (id: string) => invoke<string>('ext_stamp', { id }),
+
+  // 卡 K: 外部程序。宿主能力，插件没有入口。
+  /** 登记过的程序 + 最近一次运行结果。 */
+  launchTargets: () => invoke<LaunchTarget[]>('launch_targets'),
+  /** 打开系统文件选择器，只挑 .exe；取消返回 null。 */
+  launchPick: () => invoke<{ path: string; name: string } | null>('launch_pick'),
+  launchAdd: (name: string, path: string, args?: string[]) =>
+    invoke<LaunchTarget[]>('launch_add', { name, path, args: args ?? [] }),
+  launchRemove: (id: number) => invoke<LaunchTarget[]>('launch_remove', { id }),
+  /** 起进程并立刻返回 run_id；退出码稍后写回库里。 */
+  launchRun: (id: number) => invoke<number>('launch_run', { id }),
+  launchStop: (runId: number) => invoke<void>('launch_stop', { runId }),
+  launchState: () => invoke<LaunchState>('launch_state'),
+  launchLog: (runId: number, lines?: number) =>
+    invoke<string>('launch_log', { runId, lines: lines ?? 200 }),
+  launchLogDir: () => invoke<string>('launch_log_dir'),
 
   listAccounts: () => invoke<AccountInfo[]>('list_accounts'),
   // Registration takes nickname + password + avatar only; the backend
