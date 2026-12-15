@@ -353,7 +353,12 @@ pub fn extract_archive(zip_bytes: &[u8], dest: &Path) -> Result<usize, String> {
         let mut entry = archive
             .by_index(i)
             .map_err(|_| "corrupt zip entry".to_string())?;
-        let name = entry.name().to_string();
+        // zip 9 returns the name as a checked value: a malformed header is an
+        // error here rather than a string we would have to trust.
+        let name = entry
+            .name()
+            .map_err(|e| format!("corrupt zip entry name: {e}"))?
+            .to_string();
         let clean = sanitize_zip_name(&name).ok_or_else(|| format!("unsafe path in backup: {name}"))?;
         let target = dest.join(&clean);
         if entry.is_dir() {

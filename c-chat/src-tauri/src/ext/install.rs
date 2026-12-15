@@ -219,7 +219,12 @@ pub fn install_with(
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("entry #{i} cannot be read: {e}"))?;
-        let (path, dir) = normalize_member(entry.name())?;
+        // zip 9 hands back a checked name: a header that cannot be decoded is a
+        // refusal, not a string we would then sanitize.
+        let raw = entry
+            .name()
+            .map_err(|e| format!("entry #{i} has an unreadable name: {e}"))?;
+        let (path, dir) = normalize_member(&raw)?;
         member_mode_ok(entry.unix_mode())?;
         if !dir && !is_junk(&path) {
             if entry.size() > limits.max_file_bytes {

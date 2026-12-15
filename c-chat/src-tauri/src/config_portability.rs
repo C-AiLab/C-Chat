@@ -697,7 +697,10 @@ fn read_zip_entries(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>, bool), String> {
         if entry.is_dir() {
             return Err("unexpected directory entry in package".into());
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|e| format!("corrupt zip entry name: {e}"))?
+            .to_string();
         if !seen.insert(name.clone()) {
             return Err(format!("duplicate entry in package: {name}"));
         }
