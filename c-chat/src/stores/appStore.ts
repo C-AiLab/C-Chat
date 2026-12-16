@@ -209,6 +209,9 @@ interface AppStore {
   /** 「全部跳过」——清零所有待处理任务。 */
   assistantSkipAllTasks: () => Promise<void>;
   openChat: (chat: ActiveChat) => Promise<void>;
+  /** Close the open conversation (mobile back button; desktop keeps the
+   *  empty-state pane). */
+  closeChat: () => void;
   loadMessages: (chatId: string) => Promise<void>;
   /** Prepend one older history page to a chat (infinite scroll upward). */
   loadOlder: (chatId: string) => Promise<void>;
@@ -515,6 +518,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       get().loadReceipts(chat.id).catch(() => {});
     }
   },
+
+  closeChat: () => set({ activeChat: null }),
 
   loadMessages: async (chatId) => {
     try {

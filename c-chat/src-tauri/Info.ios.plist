@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- C-Chat 用 iroh 在同一局域网里直连好友：iOS 14+ 访问本地网络和
+	     组播发现都需要这两项声明，否则系统不会弹授权、也拿不到 mDNS 结果。 -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>C-Chat 在同一 Wi-Fi 下直接连接好友，需要访问本地网络来发现附近的设备。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_irohv1._udp</string>
+		<string>_irohv1._udp.</string>
+	</array>
+</dict>
+</plist>

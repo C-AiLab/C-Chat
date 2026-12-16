@@ -28,7 +28,7 @@ export default class ErrorBoundary extends Component<Props, State> {
     const { error } = this.state;
     if (!error) return this.props.children;
     return (
-      <div className="h-screen flex flex-col items-center justify-center gap-4 p-8 bg-surface text-center">
+      <div className="h-full flex flex-col items-center justify-center gap-4 p-8 bg-surface text-center">
         <div className="text-5xl">⚠️</div>
         <h1 className="text-lg font-semibold">{i18n.t('error.title')}</h1>
         <p className="text-sm text-text-secondary max-w-md">{i18n.t('error.body')}</p>

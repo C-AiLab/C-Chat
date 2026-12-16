@@ -72,7 +72,7 @@ function App() {
       );
     case 'error':
       return (
-        <div className="h-screen flex items-center justify-center bg-surface-alt">
+        <div className="h-full flex items-center justify-center bg-surface-alt">
           <div className="card p-8 text-center max-w-sm">
             <div className="text-4xl mb-3">⚠️</div>
             <p className="text-sm text-text-secondary">
@@ -121,7 +121,7 @@ function App() {
 
 function LoadingScreen() {
   return (
-    <div className="h-screen flex items-center justify-center bg-surface-alt">
+    <div className="h-full flex items-center justify-center bg-surface-alt">
       <div className="flex flex-col items-center gap-3">
         <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary to-accent animate-pulse flex items-center justify-center text-white text-xl">
           💬

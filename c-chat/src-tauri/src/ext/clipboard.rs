@@ -58,6 +58,7 @@ pub trait Board {
 /// Production clipboard. `arboard` picks the right backend per platform.
 pub struct System;
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
 impl Board for System {
     fn get(&mut self) -> Option<String> {
         // 剪贴板是全局独占资源：别的程序正拿着它的那几十毫秒里，第一次读就会
@@ -88,6 +89,34 @@ impl Board for System {
         let mut c = arboard::Clipboard::new()
             .map_err(|e| format!("the system clipboard is unavailable: {e}"))?;
         c.clear().map_err(|e| format!("the system refused the clear: {e}"))
+    }
+}
+
+/// Mobile clipboard. iOS/Android have no `arboard` backend; the system
+/// pasteboard is reached through Tauri's clipboard-manager plugin, whose
+/// handle we keep in the same global slot the ask window uses.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl Board for System {
+    fn get(&mut self) -> Option<String> {
+        let app = crate::ext::host_handle()?;
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard().read_text().ok()
+    }
+    fn set(&mut self, text: &str) -> Result<(), String> {
+        let app = crate::ext::host_handle()
+            .ok_or_else(|| "the system clipboard is unavailable".to_string())?;
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard()
+            .write_text(text.to_string())
+            .map_err(|e| format!("the system refused the write: {e}"))
+    }
+    fn clear(&mut self) -> Result<(), String> {
+        let app = crate::ext::host_handle()
+            .ok_or_else(|| "the system clipboard is unavailable".to_string())?;
+        use tauri_plugin_clipboard_manager::ClipboardExt;
+        app.clipboard()
+            .write_text(String::new())
+            .map_err(|e| format!("the system refused the clear: {e}"))
     }
 }
 
