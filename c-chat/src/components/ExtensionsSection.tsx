@@ -965,6 +965,11 @@ export default function ExtensionsSection() {
                                       {t('extensions.permDefault')}
                                     </span>
                                   )}
+                                  {p.dev_override && (
+                                    <span className="ml-1.5 text-[10px] text-amber-600 dark:text-amber-400">
+                                      {t('extensions.permDevOverride')}
+                                    </span>
+                                  )}
                                 </div>
                                 {/* One dot, its colour is the answer. */}
                                 <button

@@ -242,6 +242,19 @@ pub fn accept_compliance(db: &Database) {
     info!("Compliance agreement accepted");
 }
 
+/// Developer mode: a per-account, per-machine debugging stance. Stored in the
+/// account's own settings table, never synced, never part of an export package.
+/// It is a switch, not a key: it can only relax the `ask` state of doors named
+/// in `permissions::DEV_EDITABLE`, and only while the app runs on this profile.
+pub fn is_dev_mode(db: &Database) -> bool {
+    get_setting(db, "dev_mode").as_deref() == Some("1")
+}
+
+pub fn set_dev_mode(db: &Database, on: bool) {
+    set_setting(db, "dev_mode", if on { "1" } else { "0" });
+    info!("Developer mode {}", if on { "enabled" } else { "disabled" });
+}
+
 // ---------------------------------------------------------------------------
 // Helpers for the network layer
 // ---------------------------------------------------------------------------

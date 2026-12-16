@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getVersion } from '@tauri-apps/api/app';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { confirm, open, save } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api } from '../lib/api';
@@ -60,6 +60,18 @@ export default function SettingsModal() {
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const showToast = useAppStore((s) => s.showToast);
+
+  // Turning developer mode ON is the one thing that needs an explicit
+  // confirmation; turning it off restores everything and needs none.
+  const onToggleDevMode = async () => {
+    if (!devMode) {
+      const go = await confirm(t('settings.devModeConfirm'), {
+        title: t('settings.devMode'),
+      });
+      if (!go) return;
+    }
+    await toggleDevMode();
+  };
 
   // 点空白处关掉，但拖选文字不算 —— 在设置里选一段话不该把人送回主界面。
   const scrim = useScrimClose(() => setOpen(false));
@@ -700,7 +712,7 @@ export default function SettingsModal() {
             <button
               aria-label={t('settings.devMode')}
               className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${devMode ? 'bg-primary' : 'bg-border'}`}
-              onClick={toggleDevMode}
+              onClick={onToggleDevMode}
             >
               <span
                 className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${

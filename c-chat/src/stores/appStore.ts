@@ -152,7 +152,10 @@ interface AppStore {
   mutedChats: string[];
   /** Toggle a group chat's mute (persisted to localStorage). */
   toggleMuteChat: (chatId: string) => void;
-  /** Developer mode: reveals the message telemetry panel entry points. */
+  /** Developer mode: per-account, per-machine debugging stance. Read from the
+   *  backend (the active profile's settings table), never from localStorage
+   *  and never part of an export package. Reveals the telemetry panel entry
+   *  points and lets the backend lift `ask` on doors in DEV_EDITABLE. */
   devMode: boolean;
   /** True while an account switch is in progress (global mask). */
   switching: boolean;
@@ -179,7 +182,11 @@ interface AppStore {
   setThemePack: (pack: ThemePack) => void;
   clearThemePack: () => void;
   toggleNotifyContent: () => void;
-  toggleDevMode: () => void;
+  /** Turn developer mode on or off for this account on this machine (backend
+   *  switch). Resolves after the backend confirms the stored value. */
+  toggleDevMode: (on?: boolean) => Promise<void>;
+  /** Read the active account's developer-mode switch from the backend. */
+  loadDevMode: () => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
   /** Open the settings modal. (The "plugins" section was removed with the
    *  plugin subsystem — docs/PLUGIN_EXCISION.md.) */
@@ -317,7 +324,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     localStorage.setItem('cchat-muted-chats', JSON.stringify(next));
     set({ mutedChats: next });
   },
-  devMode: localStorage.getItem('cchat-dev-mode') === '1',
+  devMode: false,
   switching: false,
   jumpTarget: null,
   configImportPendingRestart: false,
@@ -378,10 +385,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
     localStorage.setItem('cchat-notify-content', next ? '1' : '0');
     set({ notifyContent: next });
   },
-  toggleDevMode: () => {
-    const next = !get().devMode;
-    localStorage.setItem('cchat-dev-mode', next ? '1' : '0');
-    set({ devMode: next });
+  toggleDevMode: async (on) => {
+    const next = on ?? !get().devMode;
+    try {
+      const saved = await api.setDevMode(next);
+      set({ devMode: saved });
+    } catch (e) {
+      get().showToast(String(e), 'err');
+    }
+  },
+  loadDevMode: async () => {
+    try {
+      set({ devMode: await api.getDevMode() });
+    } catch {
+      set({ devMode: false });
+    }
   },
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   openSettings: () => set({ settingsOpen: true }),
@@ -632,6 +650,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       receipts: {},
       safetyDialog: null,
       jumpTarget: null,
+      // Developer mode belongs to the account on this machine; switching or
+      // logging out drops it until the next account's own switch is read.
+      devMode: false,
     }),
 }));
 
@@ -833,6 +854,7 @@ function registerEventHandlers(
           get().refreshFriends(),
           get().refreshGroups(),
           get().refreshAssistantTasks(),
+          get().loadDevMode(),
         ])
           .then(() => {
             set(() => ({ stage: 'main' }));

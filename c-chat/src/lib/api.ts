@@ -437,6 +437,10 @@ export interface ExtensionPermissionInfo {
   can_restrict?: boolean;
   /** The circle attached to a restricted grant (hosts, or conversation ids). */
   scopes?: string[];
+  /** `true` when developer mode is currently turning this door's `ask` into a
+   *  local allow (`state` stays what the user chose). Only ever set for doors
+   *  on the backend's fixed editable list. */
+  dev_override?: boolean;
 }
 
 /** 卡 G：一个 UI 贡献点（宿主已解析好的样子）。 */
@@ -799,6 +803,10 @@ export const api = {
   getSafetyCode: (peerId: string) => invoke<string>('get_safety_code', { peerId }),
   getSetting: (key: string) => invoke<string | null>('get_setting_cmd', { key }),
   setSetting: (key: string, value: string) => invoke<void>('set_setting_cmd', { key, value }),
+  /** Developer mode switch: per-account, per-machine (active profile's
+   *  settings table), never synced or exported. */
+  getDevMode: () => invoke<boolean>('get_dev_mode'),
+  setDevMode: (on: boolean) => invoke<boolean>('set_dev_mode', { on }),
   getRelayFallbackNotice: () =>
     invoke<{ reason: string } | null>('get_relay_fallback_notice'),
 

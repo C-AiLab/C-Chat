@@ -120,6 +120,34 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     "commands",
 ];
 
+/// Doors developer mode may take over on this machine.
+///
+/// A short, fixed list on purpose: only doors whose worst case stays inside
+/// this machine and this account — its own drawer, a picked file, a panel the
+/// host already draws, the clipboard write that lands where the user pressed.
+/// Doors that speak as the user (`send:messages*`), reach the network
+/// (`access:network`, `http`), read the chat history (`read:messages*`) or
+/// read the clipboard (`clipboard:read`) are not here: developer mode lifts a
+/// question, it never widens the blast radius. A name outside this list is
+/// treated exactly as before even with the switch on.
+pub const DEV_EDITABLE: &[&str] = &[
+    "storage",
+    "notify",
+    "log",
+    "ui:sidebar",
+    "ui:canvas",
+    "ui:theme",
+    "commands",
+    "files:read:picked",
+    "files:write:picked",
+    "clipboard:write",
+];
+
+/// Whether developer mode is allowed to take over this door locally.
+pub fn dev_editable(perm: &str) -> bool {
+    DEV_EDITABLE.contains(&perm)
+}
+
 /// Names the ladder defines but no code behind them exists, each with the
 /// sentence an author gets instead of "unknown permission". These four are not
 /// forgotten work with a date on it; three are refusals (see

@@ -920,6 +920,8 @@ fn run_app() -> Result<(), String> {
             commands::get_safety_code,
             commands::get_setting_cmd,
             commands::set_setting_cmd,
+            commands::get_dev_mode,
+            commands::set_dev_mode,
             commands::get_relay_fallback_notice,
             commands::get_net_status,
             commands::export_backup,

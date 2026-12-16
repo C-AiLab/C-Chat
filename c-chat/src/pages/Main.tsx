@@ -41,6 +41,8 @@ export default function Main() {
   );
   const markAllRead = useAppStore((s) => s.markAllRead);
   const refreshNetStatus = useAppStore((s) => s.refreshNetStatus);
+  const devMode = useAppStore((s) => s.devMode);
+  const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const [tab, setTab] = useState<'friends' | 'groups' | 'ext'>('friends');
   // The work area hosts "chat" plus any enabled `tab` view. `null` = chat.
   const [tabViews, setTabViews] = useState<SidebarViewItem[]>([]);
@@ -85,7 +87,9 @@ export default function Main() {
     return () => {
       alive = false;
     };
-  }, []);
+    // devMode can change which `services` a package is offered, so the list
+    // is re-read when the switch flips.
+  }, [devMode]);
 
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
 
@@ -118,6 +122,21 @@ export default function Main() {
           (Formerly mounted through the window.titlebar.center slot;
           inlined back after the plugin-subsystem excision.) */}
       <GlobalSearchBar />
+
+      {/* Developer mode is on for this account on this computer: say so on
+          every screen until it is switched off again, with a one-click way
+          back. */}
+      {devMode && (
+        <div className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs bg-amber-500/15 border-b border-amber-500/40 text-amber-700 dark:text-amber-300 shrink-0">
+          <span className="truncate">{t('settings.devModeBanner')}</span>
+          <button
+            className="btn-secondary !py-0.5 !px-2 text-[11px] shrink-0"
+            onClick={() => toggleDevMode(false)}
+          >
+            {t('settings.devModeOff')}
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-1 min-h-0">
         {/* Sidebar */}

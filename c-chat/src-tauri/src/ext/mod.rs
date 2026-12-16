@@ -58,8 +58,8 @@ use tauri::Emitter;
 
 use crate::db::Database;
 use crate::permissions::{
-    asks_every_time, default_state as layered_default, layer_of, risk_of, scope_kind,
-    PermissionState, ScopeKind, HOST_VERSION,
+    asks_every_time, default_state as layered_default, dev_editable, layer_of, risk_of,
+    scope_kind, PermissionState, ScopeKind, HOST_VERSION,
 };
 use manifest::{parse_host_entry, Manifest, MANIFEST_FILE};
 
@@ -118,6 +118,10 @@ pub struct PermissionInfo {
     /// exists or it does not, so those rows are green or red and the card must
     /// not offer a third colour there.
     pub each_time: bool,
+    /// `true` when developer mode is currently turning this door's `ask` into a
+    /// local allow (`state` stays what the user chose; the switch turns this
+    /// flag off again). Only ever set for doors in `permissions::DEV_EDITABLE`.
+    pub dev_override: bool,
 }
 
 /// 卡 G：一个贡献点，宿主侧的样子。`url` 由宿主拼，`reachable` 说实话：
@@ -499,6 +503,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
         )
         .unwrap_or_default();
     let scopes = all_scopes(db, &manifest.id);
+    let dev_on = crate::user::is_dev_mode(db);
 
     let permissions = manifest
         .permission_list()
@@ -516,6 +521,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                 .unwrap_or(PermissionState::Deny)
                 .as_str()
                 .to_string();
+            let dev_override = dev_effective(dev_on, &name, &state) != state;
             let circle: Vec<String> = scopes
                 .iter()
                 .filter(|(perm, _)| perm == &name)
@@ -524,6 +530,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             PermissionInfo {
                 risk: risk_of(&name).as_str().to_string(),
                 state,
+                dev_override,
                 layer: layer_of(&name).map(|l| l.as_str().to_string()),
                 default_state: layered_default(&name).as_str().to_string(),
                 each_time: asks_every_time(&name),
@@ -554,7 +561,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             let granted = stored
                 .iter()
                 .find(|(p, _)| p == gate)
-                .map(|(_, s)| s == "allow")
+                .map(|(_, s)| dev_effective(dev_on, &gate, s) == "allow")
                 .unwrap_or(false);
             let (reachable, blocked) = if !is_enabled {
                 (false, "not-enabled".to_string())
@@ -932,16 +939,43 @@ pub fn recent_audit(db: &Database, id: &str, limit: usize) -> Result<Vec<AuditLi
     .map_err(|e| format!("could not read the audit: {e}"))
 }
 
-/// One permission's stored state (`allow` / `ask` / `deny`), None if the
-/// manifest never declared it. Read the row, never the package: a user's
-/// decision lives in the database.
-pub fn grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
+/// What the user actually chose for one door (`allow` / `ask` / `deny` /
+/// `restricted`), None if the manifest never declared it. This is the raw row;
+/// use [`grant_of`] for "what the host will honour right now".
+pub fn stored_grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
     db.query_row(
         "SELECT state FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
         rusqlite::params![id, permission],
         |r| r.get::<_, String>(0),
     )
     .ok()
+}
+
+/// Apply the developer-mode override on top of a stored state.
+///
+/// Only `ask` on a door named in `permissions::DEV_EDITABLE` moves, and only to
+/// `allow`. `deny` and `restricted` stay as stored; a door outside the list is
+/// never touched. Turning the switch off restores the stored state verbatim
+/// because the row is never rewritten.
+fn dev_effective(dev_on: bool, permission: &str, stored: &str) -> String {
+    if dev_on && stored == "ask" && dev_editable(permission) {
+        "allow".to_string()
+    } else {
+        stored.to_string()
+    }
+}
+
+/// One permission's effective state (`allow` / `ask` / `deny` / `restricted`),
+/// None if the manifest never declared it. Read the row, never the package: a
+/// user's decision lives in the database. This is the single place developer
+/// mode is applied — every caller sees the same answer.
+pub fn grant_of(db: &Database, id: &str, permission: &str) -> Option<String> {
+    let stored = stored_grant_of(db, id, permission)?;
+    Some(dev_effective(
+        crate::user::is_dev_mode(db),
+        permission,
+        &stored,
+    ))
 }
 
 /// Would `permission` be granted for `scope` right now, without asking anybody?
@@ -2454,5 +2488,72 @@ mod tests {
         assert_eq!(recent_audit(&fx.db, "cc.notes", 100_000).unwrap().len(), 3);
         let bad = recent_audit(&fx.db, "../cc.notes", 5).unwrap_err();
         assert!(bad.contains("not a valid extension id"), "{bad}");
+    }
+
+    /// 开发者模式（本机调试档）：只把「可改档名单」里的 `ask` 变成本机放行，
+    /// 关掉开关原样恢复；名单外的门、deny 一概不动，底层存档不被改写。
+    #[test]
+    fn developer_mode_lifts_only_ask_on_editable_doors() {
+        let fx = fixture("devmode");
+        // storage 在可改档名单里，read:messages 不在。
+        install(
+            &fx,
+            "cc.notes",
+            &notes_manifest(r#""storage","read:messages""#),
+        );
+        let _ = scan_at(&fx.db, &fx.root);
+        fx.db
+            .execute(
+                "UPDATE plugin_grants SET state='ask' WHERE plugin_id='cc.notes'
+                   AND permission IN ('storage','read:messages')",
+                &[],
+            )
+            .unwrap();
+
+        // 开关关着：读到的就是用户选的 ask。
+        assert_eq!(grant_of(&fx.db, "cc.notes", "storage").as_deref(), Some("ask"));
+        assert_eq!(
+            grant_of(&fx.db, "cc.notes", "read:messages").as_deref(),
+            Some("ask")
+        );
+
+        // 打开：名单内的 storage 本机放行，名单外的 read:messages 仍是 ask。
+        crate::user::set_dev_mode(&fx.db, true);
+        assert_eq!(grant_of(&fx.db, "cc.notes", "storage").as_deref(), Some("allow"));
+        assert_eq!(
+            grant_of(&fx.db, "cc.notes", "read:messages").as_deref(),
+            Some("ask")
+        );
+        // 底层存档没被改写。
+        assert_eq!(
+            stored_grant_of(&fx.db, "cc.notes", "storage").as_deref(),
+            Some("ask")
+        );
+        // 卡片能看出来哪一行是开发者模式放行的。
+        let list = scan_at(&fx.db, &fx.root);
+        let perms = &list[0].permissions;
+        let storage = perms.iter().find(|p| p.name == "storage").unwrap();
+        let read = perms.iter().find(|p| p.name == "read:messages").unwrap();
+        assert_eq!(storage.state, "ask", "state stays what the user chose");
+        assert!(storage.dev_override, "editable ask is lifted locally");
+        assert_eq!(read.state, "ask");
+        assert!(!read.dev_override, "a door outside the list is never lifted");
+
+        // deny 不受影响：开发者模式不打开被明确拒绝的门。
+        set_permission(&fx.db, "cc.notes", "storage", "deny").unwrap();
+        assert_eq!(grant_of(&fx.db, "cc.notes", "storage").as_deref(), Some("deny"));
+        assert!(!scan_at(&fx.db, &fx.root)[0].permissions.iter()
+            .find(|p| p.name == "storage")
+            .unwrap()
+            .dev_override);
+
+        // 关掉开关：原样恢复。
+        set_permission(&fx.db, "cc.notes", "storage", "ask").unwrap();
+        crate::user::set_dev_mode(&fx.db, false);
+        assert_eq!(grant_of(&fx.db, "cc.notes", "storage").as_deref(), Some("ask"));
+        assert!(!scan_at(&fx.db, &fx.root)[0].permissions.iter()
+            .find(|p| p.name == "storage")
+            .unwrap()
+            .dev_override);
     }
 }

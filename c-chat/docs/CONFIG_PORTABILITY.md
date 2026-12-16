@@ -81,9 +81,9 @@ magic "CCCFG" | ver(1) | salt16 | nonce12 | payload_len u64 ‖ AES-256-GCM( Arg
 | 节 | 白名单 |
 |---|---|
 | `profile_settings` | `privacy_mode`、`relay_addr`、`language` |
-| `ui_prefs` | `cchat-lang`、`cchat-dark`、`cchat-theme-color`、`cchat-texture`、`cchat-notify-content`、`cchat-muted-chats`、`cchat-dev-mode` |
+| `ui_prefs` | `cchat-lang`、`cchat-dark`、`cchat-theme-color`、`cchat-texture`、`cchat-notify-content`、`cchat-muted-chats` |
 
-**永不进包**（§3 红线逐条对应实现）：`identity.key`/`x25519.key`/群密钥（不读）、`messages`/`file_transfers`（不读）、`plugin_audit`/`ext_fingerprints`（不读；指纹必须随重装重算）、`compliance_accepted`（白名单外——合规确认逐机发生，导入后 UI 提示"需重新确认"）、`profiles.json`/`.active`（D8：不导 Profile 结构）、未读角标、票据。
+**永不进包**（§3 红线逐条对应实现）：`identity.key`/`x25519.key`/群密钥（不读）、`messages`/`file_transfers`（不读）、`plugin_audit`/`ext_fingerprints`（不读；指纹必须随重装重算）、`compliance_accepted`（白名单外——合规确认逐机发生，导入后 UI 提示"需重新确认"）、`dev_mode`（开发者模式仅限本机本账号，settings 白名单外）、`profiles.json`/`.active`（D8：不导 Profile 结构）、未读角标、票据。
 
 **插件本体与 KV**：只导清单不打包（防"从导入包执行任意代码"）；各插件 `storage.db` v1 不导（B0 §9-1 拍板，`plugin_storage` 节位已预留）。
 

@@ -57,7 +57,7 @@ WebView2 用户数据目录（按 identifier，非 .cchat-data）   【全局】
 
 | 节 | 内容 | 作用域 | 来源 |
 |---|---|---|---|
-| `ui_prefs` | localStorage 白名单：`cchat-lang`、`cchat-dark`、`cchat-theme-color`、`cchat-texture`、`cchat-notify-content`、`cchat-muted-chats`、`cchat-dev-mode` | 全局（WebView） | 前端收集（`appStore.ts:239-242,262,271`） |
+| `ui_prefs` | localStorage 白名单：`cchat-lang`、`cchat-dark`、`cchat-theme-color`、`cchat-texture`、`cchat-notify-content`、`cchat-muted-chats`（`cchat-dev-mode` 已移出：开发者模式仅限本机本账号，存 settings.dev_mode，不进包） | 全局（WebView） | 前端收集（`appStore.ts:239-242,262,271`） |
 | `profile_settings` | settings 表白名单：`privacy_mode`、`relay_addr`、`language` | 目标 Profile | Rust 读 data.db（user/mod.rs:219-234） |
 | `plugins` | tier1+tier4 清单：id/version/tier/ext_kind/state/manifest_json/三态授权（含 critical） | 目标 Profile | Rust 读 plugins+plugin_grants 表 |
 

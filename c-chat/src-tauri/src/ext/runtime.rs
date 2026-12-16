@@ -264,13 +264,9 @@ fn read_manifest(dir: &Path) -> Result<Manifest, String> {
 }
 
 fn granted(db: &Database, id: &str, permission: &str) -> bool {
-    db.query_all(
-        "SELECT state FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
-        rusqlite::params![id, permission],
-        |r| r.get::<_, String>(0),
-    )
-    .map(|rows| rows.first().map(|s| s == "allow").unwrap_or(false))
-    .unwrap_or(false)
+    // Go through the single permission reader so developer mode's override
+    // applies here exactly as it does at the door.
+    crate::ext::grant_of(db, id, permission).as_deref() == Some("allow")
 }
 
 /// Deliver one event to one extension.

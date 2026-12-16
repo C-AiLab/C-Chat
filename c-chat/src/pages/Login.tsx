@@ -114,6 +114,7 @@ export default function Login() {
         store.refreshFriends(),
         store.refreshGroups(),
         store.refreshAssistantTasks(),
+        store.loadDevMode(),
       ]);
       setStage('main');
     } catch (e) {

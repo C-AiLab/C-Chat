@@ -903,6 +903,26 @@ pub fn get_setting_cmd(mgr: State<'_, Arc<AccountManager>>, key: String) -> Opti
     user::get_setting(&state.db, &key)
 }
 
+/// Developer mode: per-account, per-machine only. Stored in the active
+/// profile's settings table — never synced, never part of an export package.
+/// It is a debuggable stance, not a key: the worst it can do is turn the
+/// `ask` state of doors in `permissions::DEV_EDITABLE` into a local allow.
+#[tauri::command]
+pub fn get_dev_mode(mgr: State<'_, Arc<AccountManager>>) -> bool {
+    let state = mgr.current();
+    user::is_dev_mode(&state.db)
+}
+
+#[tauri::command]
+pub fn set_dev_mode(mgr: State<'_, Arc<AccountManager>>, on: bool) -> Result<bool, String> {
+    let state = mgr.current();
+    user::set_dev_mode(&state.db, on);
+    // Services a package sees are computed from grants; rebuild the list so
+    // the override (or its removal) takes effect without a restart.
+    crate::ext::runtime::refresh(&state.db, &crate::ext::extensions_root());
+    Ok(user::is_dev_mode(&state.db))
+}
+
 /// Dev-mode telemetry for one message: transport, size, latency and
 /// encryption recorded while the message flowed through the wire pipeline.
 /// In-memory cache only (FIFO, 1000 entries) — nothing older than the

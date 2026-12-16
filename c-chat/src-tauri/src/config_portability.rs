@@ -68,6 +68,8 @@ const GENERATOR: &str = concat!("c-chat/", env!("CARGO_PKG_VERSION"));
 pub const SETTING_KEYS: &[&str] = &["privacy_mode", "relay_addr", "language"];
 
 /// WebView localStorage whitelist (§3), collected by the frontend.
+/// `cchat-dev-mode` is deliberately NOT here: developer mode is a per-account,
+/// per-machine stance and must never travel inside an export package.
 pub const UI_PREF_KEYS: &[&str] = &[
     "cchat-lang",
     "cchat-dark",
@@ -75,7 +77,6 @@ pub const UI_PREF_KEYS: &[&str] = &[
     "cchat-texture",
     "cchat-notify-content",
     "cchat-muted-chats",
-    "cchat-dev-mode",
 ];
 
 /// Sections this host knows how to read. Anything else in a package is
@@ -1716,6 +1717,7 @@ mod tests {
         set_setting(&db, "relay_addr", "https://relay.example");
         set_setting(&db, "language", "zh-CN");
         set_setting(&db, "compliance_accepted", "1"); // must NOT be exported
+        set_setting(&db, "dev_mode", "1"); // personal, per machine — must NOT be exported
         seed_plugin(&db, "cc.a", 1, "enabled", &[("read:messages", "allow")]);
         seed_plugin(&db, "cc.b", 1, "disabled", &[]);
         seed_plugin(&db, "cc.t4", 4, "enabled", &[("native:fs", "ask")]);
@@ -1724,11 +1726,11 @@ mod tests {
         let out = export_to(&db, UI_PREFS_FULL, &dest, None).unwrap();
         assert_eq!(
             out.settings_count, 3,
-            "whitelist only — compliance excluded"
+            "whitelist only — compliance and dev_mode excluded"
         );
         assert_eq!(out.plugins_count, 3);
-        assert_eq!(out.ui_prefs_count, 7);
-        assert_eq!(out.dropped_ui_keys, 1, "cchat-sneaky dropped");
+        assert_eq!(out.ui_prefs_count, 6);
+        assert_eq!(out.dropped_ui_keys, 2, "cchat-dev-mode and cchat-sneaky dropped");
         assert!(!out.encrypted);
 
         // Package plaintext must not contain keys / secrets / compliance.
@@ -1739,6 +1741,8 @@ mod tests {
         assert!(!st.settings.contains_key("compliance_accepted"));
         let raw = String::from_utf8_lossy(&bytes);
         assert!(!raw.contains("compliance_accepted"));
+        assert!(!raw.contains("dev_mode"));
+        assert!(!raw.contains("cchat-dev-mode"));
         assert!(!raw.contains("identity.key"));
 
         // Wipe the target state (settings whitelist + plugin tables).
@@ -1796,8 +1800,9 @@ mod tests {
             .any(|r| r.kind == "l4_plugin"));
 
         // ui prefs handed back to the frontend — whitelist only.
-        assert_eq!(applied.ui_prefs.len(), 7);
+        assert_eq!(applied.ui_prefs.len(), 6);
         assert!(!applied.ui_prefs.contains_key("cchat-sneaky"));
+        assert!(!applied.ui_prefs.contains_key("cchat-dev-mode"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

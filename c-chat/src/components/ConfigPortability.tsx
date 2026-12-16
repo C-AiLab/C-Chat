@@ -17,7 +17,9 @@ import {
 } from '../lib/api';
 import { useAppStore } from '../stores/appStore';
 
-/** localStorage whitelist — MUST mirror config_portability::UI_PREF_KEYS. */
+/** localStorage whitelist — MUST mirror config_portability::UI_PREF_KEYS.
+ *  `cchat-dev-mode` is deliberately absent: developer mode is per-account,
+ *  per-machine and never travels inside an export package. */
 const UI_PREF_KEYS = [
   'cchat-lang',
   'cchat-dark',
@@ -25,7 +27,6 @@ const UI_PREF_KEYS = [
   'cchat-texture',
   'cchat-notify-content',
   'cchat-muted-chats',
-  'cchat-dev-mode',
 ] as const;
 
 /** Collect the whitelisted ui prefs for export. Shared with the backup

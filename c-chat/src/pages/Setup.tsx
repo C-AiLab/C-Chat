@@ -93,6 +93,7 @@ export default function Setup() {
         store.refreshFriends(),
         store.refreshGroups(),
         store.refreshAssistantTasks(),
+        store.loadDevMode(),
       ]);
       setStage('main');
     } catch (e) {
