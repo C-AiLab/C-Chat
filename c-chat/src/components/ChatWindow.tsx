@@ -8,6 +8,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open, save, confirm } from '@tauri-apps/plugin-dialog';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { copyFile } from '@tauri-apps/plugin-fs';
 import { api, type MemberRow, type MessageRow, type SlashCommand, type ExtensionInfo, type ExtensionViewInfo } from '../lib/api';
@@ -296,6 +297,9 @@ function MessageBubble({
     onRetryMessage,
     onRetryFile,
     onCancelFile,
+    onReply,
+    onEdit,
+    onJumpQuote,
 }: {
   msg: MessageRow;
   own: boolean;
@@ -316,6 +320,12 @@ function MessageBubble({
     onRetryFile: (m: MessageRow) => void;
     /** Cancel an in-flight outbound file transfer from the bubble. */
     onCancelFile: (m: MessageRow) => void;
+    /** Start a quoted reply to this message. */
+    onReply: (m: MessageRow) => void;
+    /** Start editing this own text message. */
+    onEdit: (m: MessageRow) => void;
+    /** Scroll to the quoted original (if it is still in the loaded page). */
+    onJumpQuote: (refId: string) => void;
 }) {
   const badge = statusBadge(msg.file_status, own, msg.transfer_id, msg.file_name);
   const delivery = msg.delivery_state || (msg.is_sent ? 'sent' : 'pending');
@@ -377,6 +387,26 @@ function MessageBubble({
           }`}
           onContextMenu={(e) => onContextMenu(e, msg)}
         >
+          {msg.reply_to && (
+            <button
+              type="button"
+              className={`mb-1.5 flex w-full max-w-full items-center gap-1 rounded-lg px-2 py-1 text-left text-[11px] leading-snug transition-colors ${
+                own ? 'bg-white/15 hover:bg-white/25' : 'bg-surface-alt hover:bg-border/40'
+              }`}
+              title={t('chat.jumpToQuote')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onJumpQuote(msg.reply_to!.msg_id);
+              }}
+            >
+              <span className={`shrink-0 font-medium ${own ? 'text-white/90' : 'text-primary'}`}>
+                {msg.reply_to.sender}
+              </span>
+              <span className={`truncate ${own ? 'text-white/70' : 'text-text-secondary'}`}>
+                {msg.reply_to.content}
+              </span>
+            </button>
+          )}
           {msg.content_type.startsWith('plugin:') || msg.content_type === 'card' ? (
             <PluginMessageBody msg={msg} own={own} />
           ) : (
@@ -461,6 +491,11 @@ function MessageBubble({
             competes with the text and nothing shifts when icons show up. */}
         <div className="flex select-none items-center gap-1 self-start pl-1.5 text-[11px] leading-none text-text-secondary/70">
           <span className="tabular-nums">{formatTime(msg.timestamp, t)}</span>
+          {msg.is_edited && (
+            <span className="italic opacity-70" title={msg.edited_at ?? undefined}>
+              {t('chat.edited')}
+            </span>
+          )}
           {own && delivery === 'failed' && (
             <button
               className="text-red-500 font-bold leading-none px-0.5 hover:text-red-600"
@@ -486,6 +521,33 @@ function MessageBubble({
               Copy and forward only exist for text rows (there is no text
               payload to copy elsewhere); details is dev-mode only. */}
           <span className="ml-0.5 flex items-center gap-0.5 transition-opacity duration-150 opacity-100 md:opacity-0 md:group-hover:opacity-100">
+            <button
+              className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
+              title={t('chat.replyAction')}
+              onClick={(e) => {
+                e.stopPropagation();
+                onReply(msg);
+              }}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6.6 4.1 2.4 7.6l4.2 3.5" />
+                <path d="M2.6 7.6h5.8a4 4 0 0 1 4 4v1.2" />
+              </svg>
+            </button>
+            {own && msg.content_type === 'text' && (
+              <button
+                className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
+                title={t('chat.editAction')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(msg);
+                }}
+              >
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M10.9 2.9 13.1 5.1 5.6 12.6 2.7 13.3l.7-2.9z" />
+                </svg>
+              </button>
+            )}
             {msg.content_type === 'text' && (
               <button
                 className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
@@ -552,6 +614,8 @@ export default function ChatWindow() {
   const failedSends = useAppStore((s) => s.failedSends);
   const addFailedSend = useAppStore((s) => s.addFailedSend);
   const removeFailedSend = useAppStore((s) => s.removeFailedSend);
+  const setStoreDraft = useAppStore((s) => s.setDraft);
+  const unreadDivider = useAppStore((s) => s.unreadDivider);
 
   // Canvas container (card 5b): enabled extensions that declare a `canvas`
   // view get an entry in the chat header, drawn as a right-side panel. The
@@ -657,7 +721,15 @@ export default function ChatWindow() {
     return msg;
   };
 
-  const [draft, setDraft] = useState('');
+  const [draft, setDraftRaw] = useState('');
+  const draftChatRef = useRef<string | null>(null);
+  const changeDraft = (v: string) => {
+    setDraftRaw(v);
+    if (draftChatRef.current) setStoreDraft(draftChatRef.current, v);
+  };
+  const [replyTo, setReplyTo] = useState<MessageRow | null>(null);
+  const [editing, setEditing] = useState<MessageRow | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [showMembers, setShowMembers] = useState(false);
@@ -696,6 +768,18 @@ export default function ChatWindow() {
   const [telemetryMsg, setTelemetryMsg] = useState<MessageRow | null>(null);
   // Message being forwarded; non-null opens the target picker.
   const [forwarding, setForwarding] = useState<MessageRow | null>(null);
+
+  // Drafts are per conversation: switching chats swaps the composer text and
+  // drops any half-finished reply/edit context from the previous chat.
+  useEffect(() => {
+    const id = activeChat?.id ?? null;
+    draftChatRef.current = id;
+    setDraftRaw(id ? useAppStore.getState().drafts[id] ?? '' : '');
+    setReplyTo(null);
+    setEditing(null);
+    setMentionOpen(false);
+    setSlashOpen(false);
+  }, [activeChat?.id]);
 
   // --- Composer: @-mentions + /-commands ---------------------------------
   //
@@ -779,6 +863,13 @@ export default function ChatWindow() {
     flush();
     return out;
   }, [merged, t, i18n.language]);
+
+  /** First message id at/after the unread anchor (divider sits above it). */
+  const dividerId = useMemo(() => {
+    if (!activeChat || !unreadDivider || unreadDivider.chatId !== activeChat.id) return null;
+    const hit = list.find((m) => m.id >= unreadDivider.fromId);
+    return hit?.id ?? null;
+  }, [activeChat, unreadDivider, list]);
 
   const friend = useMemo(
     () =>
@@ -884,7 +975,7 @@ export default function ChatWindow() {
 
   /** Composer change hook: drives BOTH popovers from the live caret. */
   const onDraftChange = (v: string, cursor: number) => {
-    setDraft(v);
+    changeDraft(v);
     // A leading '/' takes over the whole composer: command mode. '@' is
     // then just an argument (e.g. /kick @Alice) — never mention-parsed.
     if (v.startsWith('/')) {
@@ -952,7 +1043,7 @@ export default function ChatWindow() {
     const before = draft.slice(0, at);
     const rest = draft.slice(at + tokenLen);
     const inserted = `@${label} `;
-    setDraft(before + inserted + rest);
+    changeDraft(before + inserted + rest);
     // Remember the pick so send() can resolve it back to a Peer ID.
     pickedMentionsRef.current.set(label, item.key);
     closeMention();
@@ -962,7 +1053,7 @@ export default function ChatWindow() {
 
   /** Confirm a command pick: complete "/name " (args may follow). */
   const applyCommand = (item: SuggestItem) => {
-    setDraft(`${item.label} `);
+    changeDraft(`${item.label} `);
     setSlashOpen(false);
     setSlashIdx(0);
     const caret = item.label.length + 1;
@@ -994,9 +1085,25 @@ export default function ChatWindow() {
     lastIdRef.current = lastId;
     lastFailCountRef.current = failedList.length;
     if (grewAtBottom) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      const st = useAppStore.getState();
+      if (!(st.unreadDivider && st.unreadDivider.chatId === activeChat?.id)) {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
     }
   }, [list.length, failedList.length, activeChat?.id]);
+
+  // Opening a chat with unread messages lands on the red divider line
+  // instead of the very bottom, so "what did I miss" starts at the right row.
+  useEffect(() => {
+    if (!activeChat || !unreadDivider || unreadDivider.chatId !== activeChat.id) return;
+    if (dividerId === null) return;
+    const tmr = setTimeout(() => {
+      scrollRef.current
+        ?.querySelector('[data-unread-divider]')
+        ?.scrollIntoView({ block: 'start' });
+    }, 60);
+    return () => clearTimeout(tmr);
+  }, [activeChat, unreadDivider, dividerId, list.length]);
 
   // --- Global-search jump ---------------------------------------------------
   //
@@ -1099,6 +1206,21 @@ export default function ChatWindow() {
     };
   }, [ctx]);
 
+  // Escape cancels a half-finished reply or edit (context menu handles its own).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || ctx) return;
+      if (editing) {
+        setEditing(null);
+        changeDraft('');
+      } else if (replyTo) {
+        setReplyTo(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
   if (!activeChat) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center text-text-secondary gap-3">
@@ -1111,6 +1233,34 @@ export default function ChatWindow() {
   const send = async () => {
     const text = draft.trim();
     if (!text || sending) return;
+    // Editing an existing text message: save in place (no new bubble).
+    if (editing) {
+      if (text === editing.content.trim()) {
+        setEditing(null);
+        changeDraft('');
+        return;
+      }
+      setSending(true);
+      try {
+        await api.editMessage(editing.id, text);
+        setEditing(null);
+        changeDraft('');
+        pickedMentionsRef.current.clear();
+      } catch (e) {
+        const msg = String(e);
+        showToast(
+          msg === 'edit_forbidden'
+            ? t('chat.editForbidden')
+            : msg === 'edit_recalled'
+              ? t('chat.recallOwn')
+              : msg,
+          'err',
+        );
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     // A leading '/' is NEVER sent as a chat message — it always routes to
     // the backend command dispatcher (native Rust core or WASM plugin).
     if (text.startsWith('/')) {
@@ -1118,7 +1268,7 @@ export default function ChatWindow() {
       const cmd = (sp === -1 ? text : text.slice(0, sp)).replace(/^\//, '').toLowerCase();
       const args = sp === -1 ? '' : text.slice(sp + 1).trim();
       setSending(true);
-      setDraft('');
+      changeDraft('');
       setSlashOpen(false);
       closeMention();
       try {
@@ -1133,7 +1283,7 @@ export default function ChatWindow() {
             : s,
           'err',
         );
-        setDraft(text); // let the user fix the input and retry
+        changeDraft(text); // let the user fix the input and retry
       } finally {
         setSending(false);
       }
@@ -1146,7 +1296,7 @@ export default function ChatWindow() {
       if (text.includes(`@${display}`) && !mentions.includes(id)) mentions.push(id);
     }
     setSending(true);
-    setDraft('');
+    changeDraft('');
     closeMention();
     try {
       const row = await api.sendMessage(
@@ -1154,8 +1304,10 @@ export default function ChatWindow() {
         activeChat.type,
         text,
         mentions.length ? mentions : undefined,
+        replyTo?.id ?? null,
       );
       pickedMentionsRef.current.clear();
+      setReplyTo(null);
       // Friendly offline notice: the backend already queued the message for
       // redelivery — the bubble's ⏳ shows it hasn't gone out yet.
       if (activeChat.type === 'direct' && row?.queued) {
@@ -1329,6 +1481,125 @@ export default function ChatWindow() {
     }
   };
 
+  const previewOf = (m: MessageRow) =>
+    m.content_type === 'text'
+      ? m.content
+      : m.content_type === 'image'
+        ? `🖼 ${m.file_name ?? ''}`
+        : m.content_type === 'file'
+          ? `📄 ${m.file_name ?? ''}`
+          : m.content;
+
+  const startReply = (m: MessageRow) => {
+    if (m.is_recalled) return;
+    setEditing(null);
+    setReplyTo(m);
+    taRef.current?.focus();
+  };
+
+  const startEdit = (m: MessageRow) => {
+    if (!profile || m.sender_peer_id !== profile.peer_id) return;
+    if (m.is_recalled || m.content_type !== 'text') return;
+    setReplyTo(null);
+    setEditing(m);
+    changeDraft(m.content);
+    requestAnimationFrame(() => taRef.current?.focus());
+  };
+
+  const jumpToQuote = (quoteId: string) => {
+    const target = list.find((m) => m.msg_id === quoteId || `#${m.id}` === quoteId);
+    if (!target) {
+      showToast(t('chat.quoteMissing'), 'ok', 2500);
+      return;
+    }
+    const el = scrollRef.current?.querySelector<HTMLElement>(`[data-mid="${target.id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('search-flash');
+    setTimeout(() => el.classList.remove('search-flash'), 1600);
+  };
+
+  // Drag files from the OS onto the window → send to the open conversation.
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | undefined;
+    getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const p = event.payload;
+        if (p.type === 'enter' || p.type === 'over') {
+          setDragOver(true);
+        } else if (p.type === 'leave') {
+          setDragOver(false);
+        } else if (p.type === 'drop') {
+          setDragOver(false);
+          const chat = useAppStore.getState().activeChat;
+          if (!chat) return;
+          void (async () => {
+            for (const path of p.paths) {
+              try {
+                if (chat.type === 'group') await api.sendGroupFile(chat.id, path);
+                else await api.sendFile(chat.id, path);
+              } catch (e) {
+                const msg = String(e);
+                if (!msg.includes('cancelled')) showToast(msg, 'err');
+              }
+            }
+          })();
+        }
+      })
+      .then((fn) => {
+        if (alive) unlisten = fn;
+        else fn();
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [showToast]);
+
+  // Paste an image from the clipboard straight into the conversation.
+  const onPasteImage = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData?.files ?? []).filter(
+      (f) => f.type === 'image/png' || f.type === 'image/jpeg',
+    );
+    if (!files.length) return;
+    e.preventDefault();
+    for (const f of files) {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const ext = f.type === 'image/png' ? 'png' : 'jpg';
+          await api.sendPastedImage(
+            activeChat.id,
+            activeChat.type,
+            String(reader.result ?? ''),
+            ext,
+          );
+        } catch (err) {
+          showToast(String(err), 'err');
+        }
+      };
+      reader.readAsDataURL(f);
+    }
+  };
+
+  const exportChat = async () => {
+    if (!activeChat) return;
+    const dest = await save({
+      title: t('chat.exportTitle'),
+      defaultPath: `${activeChat.name || 'chat'}.zip`,
+      filters: [{ name: 'ZIP', extensions: ['zip'] }],
+    });
+    if (!dest || typeof dest !== 'string') return;
+    try {
+      await api.exportChatZip(activeChat.id, activeChat.name, dest);
+      showToast(t('chat.exported'), 'ok');
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
   const openCtxMenu = (e: React.MouseEvent, m: MessageRow) => {
     e.preventDefault();
     setCtx({ x: e.clientX, y: e.clientY, msg: m });
@@ -1364,6 +1635,12 @@ export default function ChatWindow() {
     if (!ctx) return [];
     const m = ctx.msg;
     const items: { label: string; action: () => void; danger?: boolean }[] = [];
+    if (!m.is_recalled) {
+      items.push({ label: t('chat.replyAction'), action: () => startReply(m) });
+      if (m.sender_peer_id === profile?.peer_id && m.content_type === 'text') {
+        items.push({ label: t('chat.editAction'), action: () => startEdit(m) });
+      }
+    }
     // PC muscle memory (P2-5): right-click copy for plain-text bubbles.
     // Image/file rows hide the entry — there is no text payload to copy
     // (the file actions below cover them).
@@ -1434,6 +1711,13 @@ export default function ChatWindow() {
       onRetryMessage={retryMessage}
       onRetryFile={retryFile}
       onCancelFile={cancelFile}
+      onReply={(x) => {
+        if (!opts?.noMenu) startReply(x);
+      }}
+      onEdit={(x) => {
+        if (!opts?.noMenu) startEdit(x);
+      }}
+      onJumpQuote={jumpToQuote}
       receiptCount={
         activeChat.type === 'group' && m.msg_id
           ? receipts[activeChat.id]?.[m.msg_id]
@@ -1505,6 +1789,13 @@ export default function ChatWindow() {
           `canvas-wash` is the only background in here — header, stream and
           composer all stay transparent on purpose. */}
       <div className="canvas-wash relative flex flex-1 flex-col min-w-0">
+        {dragOver && (
+          <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center rounded-inherit bg-primary/10 backdrop-blur-[1px]">
+            <div className="rounded-2xl border-2 border-dashed border-primary bg-surface/90 px-6 py-4 text-sm font-medium text-primary shadow">
+              {t('chat.dropToSend')}
+            </div>
+          </div>
+        )}
         {/* Header. On phones it grows a back button (the sidebar is hidden
             while a chat is open) and scrolls sideways instead of wrapping
             when a group has many toolbar chips. */}
@@ -1600,6 +1891,15 @@ export default function ChatWindow() {
               ◉ {c.room.title}
             </button>
           ))}
+          {!isMobile && (
+            <button
+              className="btn-secondary text-xs !px-2.5 !py-1.5"
+              onClick={exportChat}
+              title={t('chat.exportTitle')}
+            >
+              💾
+            </button>
+          )}
           {!selectMode && list.length > 0 && (
             <button
               className="btn-secondary text-xs !px-2.5 !py-1.5"
@@ -1679,6 +1979,16 @@ export default function ChatWindow() {
               if (it.kind === 'msg') {
                 return (
                   <div key={it.m.id} data-mid={it.m.id}>
+                    {dividerId === it.m.id && (
+                      <div
+                        data-unread-divider
+                        className="my-3 flex select-none items-center gap-2 px-2 text-[11px] text-red-500/80"
+                      >
+                        <span className="h-px flex-1 bg-red-400/40" />
+                        {t('chat.unreadDivider')}
+                        <span className="h-px flex-1 bg-red-400/40" />
+                      </div>
+                    )}
                     {bubble(it.m)}
                   </div>
                 );
@@ -1774,6 +2084,35 @@ export default function ChatWindow() {
           </div>
         )}
 
+        {/* Reply / edit context bar, sitting right above the composer. */}
+        {(replyTo || editing) && (
+          <div className="mx-4 mb-1 flex items-center gap-2 rounded-xl border bg-surface/90 px-3 py-1.5 text-xs text-text-secondary backdrop-blur">
+            <span className="shrink-0 font-medium text-primary">
+              {editing ? `✎ ${t('chat.editing')}` : `↩ ${t('chat.replyAction')}`}
+            </span>
+            <span className="min-w-0 flex-1 truncate">
+              {editing
+                ? editing.content
+                : replyTo
+                  ? `${replyTo.sender_username || t('common.unknown')}：${previewOf(replyTo)}`
+                  : ''}
+            </span>
+            <button
+              className="shrink-0 rounded px-1 text-text-secondary hover:bg-surface-alt"
+              title={t('common.cancel')}
+              onClick={() => {
+                if (editing) {
+                  setEditing(null);
+                  changeDraft('');
+                } else {
+                  setReplyTo(null);
+                }
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {/* Input. No background and no top border: the column wallpaper runs
             straight through, so the field below is glass on the canvas.
             relative: the shared suggest popover floats above the textarea
@@ -1810,9 +2149,10 @@ export default function ChatWindow() {
               onDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)
             }
             onKeyDown={onComposerKeyDown}
+            onPaste={onPasteImage}
           />
           <button className="btn-primary shrink-0" onClick={send} disabled={!draft.trim() || sending}>
-            {t('chat.send')}
+            {editing ? t('chat.saveEdit') : t('chat.send')}
           </button>
         </div>
       </div>

@@ -446,7 +446,35 @@ fn persist_manifest(
     // permissions this manifest no longer declares are dropped so the UI cannot
     // show phantom toggles.
     let declared = manifest.permission_list();
+    // Upgrade detection: a package that already had a registered version and
+    // now declares a permission with no existing grant row is asking for
+    // something NEW. New doors never inherit a default "allow" — per-call
+    // doors start at `ask` (confirm on next use), host-chrome doors at `deny`.
+    let is_upgrade = db
+        .query_row(
+            "SELECT version FROM plugins WHERE id = ?1",
+            rusqlite::params![manifest.id],
+            |r| r.get::<_, String>(0),
+        )
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
     for perm in &declared {
+        let had_row = db
+            .exists(
+                "SELECT COUNT(*) FROM plugin_grants WHERE plugin_id = ?1 AND permission = ?2",
+                rusqlite::params![manifest.id, perm],
+            )
+            .unwrap_or(false);
+        let initial = if is_upgrade && !had_row {
+            let st = if asks_every_time(perm) { "ask" } else { "deny" };
+            let _ = db.execute(
+                "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, ?2, ?3)",
+                rusqlite::params![manifest.id, "permission-added", format!("{perm} → {st}")],
+            );
+            st
+        } else {
+            layered_default(perm).as_str()
+        };
         db.execute(
             "INSERT INTO plugin_grants (plugin_id, permission, host_version, state, risk_level)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -456,7 +484,7 @@ fn persist_manifest(
                 manifest.id,
                 perm,
                 HOST_VERSION,
-                layered_default(perm).as_str(),
+                initial,
                 risk_of(perm).as_str()
             ],
         )

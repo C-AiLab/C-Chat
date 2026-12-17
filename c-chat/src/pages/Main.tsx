@@ -47,6 +47,62 @@ export default function Main() {
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const [tab, setTab] = useState<'friends' | 'groups' | 'ext'>('friends');
+
+  // Keyboard shortcuts: Ctrl/Cmd+1..9 opens the Nth conversation (pinned
+  // first, then friends, then groups); Alt+↑/↓ jumps between unread chats.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const st = useAppStore.getState();
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const friends = st.friends.filter((f) => f.is_accepted);
+        const sortedFriends = [...friends].sort(
+          (a, b) =>
+            Number(st.pinnedChats.includes(b.peer_id)) - Number(st.pinnedChats.includes(a.peer_id)),
+        );
+        const sortedGroups = [...st.groups].sort(
+          (a, b) =>
+            Number(st.pinnedChats.includes(b.topic)) - Number(st.pinnedChats.includes(a.topic)),
+        );
+        const chats = [
+          ...sortedFriends.map((f) => ({ id: f.peer_id, type: 'direct' as const, name: f.username })),
+          ...sortedGroups
+            .filter((g) => !g.disbanded)
+            .map((g) => ({ id: g.topic, type: 'group' as const, name: g.name, groupId: g.id })),
+        ];
+        const pick = chats[Number(e.key) - 1];
+        if (pick) {
+          e.preventDefault();
+          st.openChat(pick);
+        }
+        return;
+      }
+      if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && !typing) {
+        const unreadIds = Object.entries(st.unread)
+          .filter(([, n]) => n > 0)
+          .map(([id]) => id);
+        if (!unreadIds.length) return;
+        e.preventDefault();
+        const idx = st.activeChat ? unreadIds.indexOf(st.activeChat.id) : -1;
+        const next =
+          e.key === 'ArrowDown'
+            ? unreadIds[(idx + 1 + unreadIds.length) % unreadIds.length]
+            : unreadIds[(idx - 1 + unreadIds.length) % unreadIds.length];
+        const f = st.friends.find((x) => x.is_accepted && x.peer_id === next);
+        if (f) {
+          st.openChat({ id: f.peer_id, type: 'direct', name: f.username });
+          return;
+        }
+        const g = st.groups.find((x) => x.topic === next);
+        if (g) st.openChat({ id: g.topic, type: 'group', name: g.name, groupId: g.id });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   // The work area hosts "chat" plus any enabled `tab` view. `null` = chat.
   const [tabViews, setTabViews] = useState<SidebarViewItem[]>([]);
   const [activeTabView, setActiveTabView] = useState<string | null>(null);

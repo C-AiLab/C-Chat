@@ -1,6 +1,6 @@
 // Friend panel: list with online status, pending requests, add friend
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
@@ -41,13 +41,21 @@ export default function FriendPanel() {
   const refreshFriends = useAppStore((s) => s.refreshFriends);
   const refreshDiscovered = useAppStore((s) => s.refreshDiscovered);
   const showToast = useAppStore((s) => s.showToast);
+  const pinnedChats = useAppStore((s) => s.pinnedChats);
+  const togglePinChat = useAppStore((s) => s.togglePinChat);
 
   const [showAdd, setShowAdd] = useState(false);
   const [peerIdInput, setPeerIdInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [addingPeer, setAddingPeer] = useState('');
 
-  const accepted = friends.filter((f) => f.is_accepted);
+  const accepted = useMemo(() => {
+    const list = friends.filter((f) => f.is_accepted);
+    return [...list].sort(
+      (a, b) =>
+        Number(pinnedChats.includes(b.peer_id)) - Number(pinnedChats.includes(a.peer_id)),
+    );
+  }, [friends, pinnedChats]);
   const incoming = friends.filter((f) => f.is_incoming && !f.is_accepted);
   // A pending non-incoming row IS an outgoing request, even after a Hello
   // filled in the peer's username — do not filter on `username === ''`, that
@@ -77,7 +85,10 @@ export default function FriendPanel() {
   };
 
   const addById = async () => {
-    const id = peerIdInput.trim();
+    let id = peerIdInput.trim();
+    // Accept either a raw Peer ID or a shared friend link (cchat://friend/<id>).
+    const m = id.match(/^cchat:\/\/friend\/([0-9a-fA-F]+)/);
+    if (m) id = m[1];
     if (!id || busy) return;
     setBusy(true);
     if (await addByPeerId(id)) setPeerIdInput('');
@@ -182,6 +193,36 @@ export default function FriendPanel() {
               </button>
             </div>
             <p className="text-[11px] text-text-secondary leading-relaxed">{t('friends.enterPeerId')}</p>
+            {profile?.peer_id && (
+              <div className="flex gap-1.5">
+                <button
+                  className="btn-secondary text-xs flex-1"
+                  onClick={async () => {
+                    try {
+                      await api.copyText(profile.peer_id);
+                      showToast(t('common.copied'), 'ok');
+                    } catch (e) {
+                      showToast(String(e), 'err');
+                    }
+                  }}
+                >
+                  {t('friends.copyMyId')}
+                </button>
+                <button
+                  className="btn-secondary text-xs flex-1"
+                  onClick={async () => {
+                    try {
+                      await api.copyText(`cchat://friend/${profile.peer_id}`);
+                      showToast(t('friends.shareLinkCopied'), 'ok');
+                    } catch (e) {
+                      showToast(String(e), 'err');
+                    }
+                  }}
+                >
+                  {t('friends.copyShareLink')}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -216,9 +257,12 @@ export default function FriendPanel() {
 
         {/* Friend list */}
         {accepted.length === 0 && incoming.length === 0 ? (
-          <p className="text-xs text-text-secondary text-center mt-8 px-6 leading-relaxed">
-            {t('friends.noFriends')}
-          </p>
+          <div className="mx-auto mt-8 max-w-[15rem] space-y-2 px-4 text-left text-xs leading-relaxed text-text-secondary">
+            <p className="text-center font-medium text-text-primary/80">{t('friends.emptyTitle')}</p>
+            <p>1️⃣ {t('friends.emptyStep1')}</p>
+            <p>2️⃣ {t('friends.emptyStep2')}</p>
+            <p>3️⃣ {t('friends.emptyStep3')}</p>
+          </div>
         ) : (
           accepted.map((f) => (
             <div
@@ -230,6 +274,20 @@ export default function FriendPanel() {
             >
               <Avatar type={f.avatar_type} data={f.avatar_data} name={f.username} size={36} />
               <span className="text-sm flex-1 truncate">{f.username}</span>
+              <button
+                className={`shrink-0 w-6 h-6 rounded-md text-xs transition-all hover:bg-primary/10 ${
+                  pinnedChats.includes(f.peer_id)
+                    ? 'opacity-100 text-primary'
+                    : 'opacity-0 group-hover:opacity-100 text-text-secondary'
+                }`}
+                title={pinnedChats.includes(f.peer_id) ? t('chat.unpin') : t('chat.pin')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePinChat(f.peer_id);
+                }}
+              >
+                📌
+              </button>
               {f.kind === 'assistant' && (
                 <span
                   className="shrink-0 text-[10px] px-1 rounded bg-primary/10 text-primary"

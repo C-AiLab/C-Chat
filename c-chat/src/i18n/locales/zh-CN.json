@@ -135,7 +135,21 @@
     "yesterday": "昨天",
     "title": "会话",
     "viaAssistant": "AI 起草",
-    "viaPlugin": "由 {{name}} 起草"
+    "viaPlugin": "由 {{name}} 起草",
+    "replyAction": "回复",
+    "editAction": "编辑",
+    "edited": "已编辑",
+    "editing": "正在编辑消息",
+    "saveEdit": "保存",
+    "jumpToQuote": "跳到原消息",
+    "quoteMissing": "原消息不在当前记录里",
+    "unreadDivider": "以下为新消息",
+    "dropToSend": "松开即可发送文件",
+    "exportTitle": "导出聊天记录 (zip)",
+    "exported": "聊天记录已导出",
+    "pin": "置顶会话",
+    "unpin": "取消置顶",
+    "editForbidden": "只能编辑自己的消息"
   },
   "command": {
     "badge": "指令",
@@ -372,7 +386,11 @@
     "theme_needs-grant": "· 没答应换配色",
     "presetNoDoor": "这个包在 L{{level}} 没有任何请求，拨到这一层不会改变什么。宿主这一层有 {{host}} 道门，展开「自定义」能看到。",
     "permAskHint": "设成“每次问”：它每次要动这一步都会先问你，允许一次只对那一次生效。",
-    "permBinaryHint": "（界面门只有允许/拒绝）"
+    "permBinaryHint": "（界面门只有允许/拒绝）",
+    "newPermsUpgrade": "更新完成：新增权限已设为「询问」，用到时会先问你",
+    "revokeAll": "一键撤销全部权限",
+    "revokeAllConfirm": "撤销「{{name}}」的全部权限？插件仍保留，但需要重新授权才能做事。",
+    "revokeAllDone": "已撤销该插件的全部权限"
   },
   "files": {
     "badgeCancelled": "[已取消]",
@@ -440,7 +458,14 @@
     "linkRelay": "经中继（打洞失败，走第三方或自定义中继）",
     "linkFailed": "连接失败（之前能连上，这次没连上）",
     "linkOffline": "对方不在线",
-    "assistantBadge": "AI"
+    "assistantBadge": "AI",
+    "copyMyId": "复制我的好友码",
+    "copyShareLink": "复制分享链接",
+    "shareLinkCopied": "分享链接已复制，对方粘贴即可添加",
+    "emptyTitle": "还没有好友，三步开始",
+    "emptyStep1": "点上方「添加好友」或复制你的好友码发给对方",
+    "emptyStep2": "对方添加后会出现在「待处理请求」里，点 ✓ 接受",
+    "emptyStep3": "回到这里点开好友，发第一条消息"
   },
   "groups": {
     "alreadyJoined": "你已经在这个群里了",
@@ -502,7 +527,10 @@
     "uses1": "限 1 人",
     "uses5": "限 5 人",
     "usesMany": "不限人数",
-    "you": "我"
+    "you": "我",
+    "emptyTitle": "还没有群聊",
+    "emptyStep1": "点「创建群聊」拉朋友进来，或",
+    "emptyStep2": "用邀请码「加入群聊」"
   },
   "login": {
     "accountNotSetup": "未设置",
@@ -601,7 +629,23 @@
     "version": "版本",
     "resideSuggestOne": "{{name}} 建议开启：{{reason}}",
     "resideSuggestMany": "{{count}} 个插件建议驻留后台",
-    "resideSuggestTurnOn": "开启"
+    "resideSuggestTurnOn": "开启",
+    "testNotify": "测试系统通知",
+    "testNotifyHint": "收不到消息提醒时先点这里，确认系统允许 C-Chat 发通知",
+    "testNotifyBtn": "发一条测试通知",
+    "testNotifyBody": "通知测试成功，收到消息时会像这样提醒你。",
+    "testNotifySent": "已发送测试通知",
+    "autoBackup": "自动本地备份",
+    "autoBackupHint": "每天首次登录自动存一份未加密快照在本机，只留最近 5 份",
+    "autoBackupOn": "本地快照已保存：{{path}}",
+    "backupNow": "立即备份一次",
+    "updateTitle": "版本更新",
+    "updateHint": "当前版本 v{{version}}，点击检查 Gitee 最新发布",
+    "checkUpdate": "检查更新",
+    "upToDate": "已是最新版本 v{{version}}",
+    "updateAvailable": "发现新版本 v{{version}}，已打开下载页",
+    "updateAvailableToast": "发现新版本 v{{version}}，可在设置里查看",
+    "updateCheckFailed": "暂时无法检查更新（网络或暂无发布）"
   },
   "setup": {
     "avatar": "头像",

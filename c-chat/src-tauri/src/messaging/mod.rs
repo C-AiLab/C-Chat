@@ -24,6 +24,15 @@ pub use pipeline::{InboundContext, InboundPipeline, MessagePipeline, PipelineOut
 // Types
 // ---------------------------------------------------------------------------
 
+/// Snapshot of the message a bubble quotes (stored as JSON in `messages.reply_to`).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ReplyRef {
+    #[serde(default)]
+    pub msg_id: String,
+    pub sender: String,
+    pub content: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct MessageRow {
     pub id: i64,
@@ -90,6 +99,14 @@ pub struct MessageRow {
     /// (mute-bypassing) desktop notification.
     #[serde(default)]
     pub mentions: Vec<String>,
+    /// Quoted reply snapshot (None when this message is not a reply).
+    #[serde(default)]
+    pub reply_to: Option<ReplyRef>,
+    /// True after the author edited the text; the UI shows an "edited" tag.
+    #[serde(default)]
+    pub is_edited: bool,
+    #[serde(default)]
+    pub edited_at: Option<String>,
 }
 
 /// Maximum base64 length accepted for a remotely-provided image thumbnail
@@ -124,7 +141,7 @@ pub fn insert_message(
 ) -> MessageRow {
     insert_message_inner(
         db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
-        file_name, file_size, thumbnail, timestamp, is_sent, msg_id, "", &[],
+        file_name, file_size, thumbnail, timestamp, is_sent, msg_id, "", &[], None,
     )
 }
 
@@ -146,7 +163,28 @@ pub fn insert_message_with_mentions(
 ) -> MessageRow {
     insert_message_inner(
         db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
-        None, None, None, timestamp, is_sent, msg_id, "", mentions,
+        None, None, None, timestamp, is_sent, msg_id, "", mentions, None,
+    )
+}
+
+/// Text-message variant that also carries a quoted reply snapshot.
+pub fn insert_message_with_mentions_reply(
+    db: &Database,
+    chat_id: &str,
+    chat_type: &str,
+    sender_peer_id: &str,
+    sender_username: &str,
+    content_type: &str,
+    content: &str,
+    timestamp: &str,
+    is_sent: bool,
+    msg_id: &str,
+    mentions: &[String],
+    reply_to: Option<&ReplyRef>,
+) -> MessageRow {
+    insert_message_inner(
+        db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
+        None, None, None, timestamp, is_sent, msg_id, "", mentions, reply_to,
     )
 }
 
@@ -168,7 +206,7 @@ pub fn insert_message_with_transfer(
 ) -> MessageRow {
     insert_message_inner(
         db, chat_id, chat_type, sender_peer_id, sender_username, content_type, content,
-        file_name, file_size, thumbnail, timestamp, is_sent, msg_id, transfer_id, &[],
+        file_name, file_size, thumbnail, timestamp, is_sent, msg_id, transfer_id, &[], None,
     )
 }
 
@@ -239,6 +277,7 @@ fn insert_message_inner(
     msg_id: &str,
     transfer_id: &str,
     mentions: &[String],
+    reply_to: Option<&ReplyRef>,
 ) -> MessageRow {
     // Central DB-write guard: never persist an oversized/empty thumbnail, no
     // matter which code path inserts the message.
@@ -246,11 +285,14 @@ fn insert_message_inner(
     let delivery_state = if is_sent { "sent" } else { "pending" };
     // `metadata.mentions` persisted as a JSON array ("[]" when empty).
     let mentions_json = serde_json::to_string(mentions).unwrap_or_else(|_| "[]".into());
+    let reply_json = reply_to
+        .and_then(|r| serde_json::to_string(r).ok())
+        .unwrap_or_default();
     let id = db
         .insert(
             "INSERT INTO messages (chat_id, chat_type, sender_peer_id, sender_username,
-                 content_type, content, file_name, file_size, thumbnail, timestamp, is_sent, delivery_state, msg_id, transfer_id, mentions)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                 content_type, content, file_name, file_size, thumbnail, timestamp, is_sent, delivery_state, msg_id, transfer_id, mentions, reply_to)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             &[
                 &chat_id,
                 &chat_type,
@@ -267,6 +309,7 @@ fn insert_message_inner(
                 &msg_id,
                 &transfer_id,
                 &mentions_json,
+                &reply_json,
             ],
         )
         .unwrap_or(0);
@@ -294,6 +337,9 @@ fn insert_message_inner(
         queued: None,
         mentions: mentions.to_vec(),
         via: String::new(),
+        reply_to: reply_to.cloned(),
+        is_edited: false,
+        edited_at: None,
     }
 }
 
@@ -303,6 +349,32 @@ fn parse_mentions(json: Option<String>) -> Vec<String> {
         return Vec::new();
     };
     serde_json::from_str(&json).unwrap_or_default()
+}
+
+/// Decode the persisted `reply_to` JSON column (""/invalid → None).
+fn parse_reply(json: Option<String>) -> Option<ReplyRef> {
+    let json = json.filter(|s| !s.is_empty())?;
+    serde_json::from_str(&json).ok()
+}
+
+/// Build the quote snapshot for replying to `target`.
+pub fn make_reply_ref(target: &MessageRow) -> ReplyRef {
+    let preview = match target.content_type.as_str() {
+        "text" => target.content.clone(),
+        "image" => format!("🖼 {}", target.file_name.clone().unwrap_or_default()),
+        "file" => format!("📄 {}", target.file_name.clone().unwrap_or_default()),
+        _ => target.content.clone(),
+    };
+    let clipped: String = preview.chars().take(120).collect();
+    ReplyRef {
+        msg_id: if target.msg_id.is_empty() {
+            format!("#{}", target.id)
+        } else {
+            target.msg_id.clone()
+        },
+        sender: target.sender_username.clone(),
+        content: clipped,
+    }
 }
 
 pub fn store_incoming_direct(db: &Database, msg: &ChatPayload) -> MessageRow {
@@ -326,6 +398,7 @@ pub fn store_incoming_direct(db: &Database, msg: &ChatPayload) -> MessageRow {
         &msg.msg_id,
         "",
         &msg.mentions,
+        msg.reply_to.as_ref(),
     );
     set_message_via(db, row.id, msg.via.as_deref().unwrap_or(""));
     row.via = msg.via.clone().unwrap_or_default();
@@ -348,7 +421,7 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
                 m.delivery_state, ft.status, ft.file_path, m.is_folded, m.is_recalled, m.recalled_at, m.mentions,
-                m.via
+                m.via, m.reply_to, m.is_edited, m.edited_at
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
          WHERE m.chat_id = ?1
@@ -377,6 +450,9 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
             recalled_at: r.get(19)?,
             mentions: parse_mentions(r.get(20)?),
             via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
+            reply_to: parse_reply(r.get::<_, Option<String>>(22)?),
+            is_edited: r.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0,
+            edited_at: r.get(24)?,
             queued: None,
         }),
     )
@@ -401,7 +477,8 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
                 m.delivery_state, ft.status, ft.file_path,
-                m.is_folded, m.is_recalled, m.recalled_at, m.mentions, m.via
+                m.is_folded, m.is_recalled, m.recalled_at, m.mentions, m.via,
+                m.reply_to, m.is_edited, m.edited_at
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
          WHERE m.id = ?1",
@@ -429,6 +506,9 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
             recalled_at: r.get(19)?,
             mentions: parse_mentions(r.get(20)?),
             via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
+            reply_to: parse_reply(r.get::<_, Option<String>>(22)?),
+            is_edited: r.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0,
+            edited_at: r.get(24)?,
             queued: None,
         }),
     )
@@ -669,6 +749,20 @@ pub async fn send_direct_typed_via<R: Runtime>(
     mentions: Vec<String>,
     via: &str,
 ) -> Result<MessageRow, String> {
+    send_direct_typed_full(state, app, peer_id, content_type, content, mentions, via, None).await
+}
+
+/// Full direct-send variant that also carries a quoted reply snapshot.
+pub async fn send_direct_typed_full<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    peer_id: &str,
+    content_type: &str,
+    content: &str,
+    mentions: Vec<String>,
+    via: &str,
+    reply_to: Option<ReplyRef>,
+) -> Result<MessageRow, String> {
     let peer = network::canonical_hex(peer_id).ok_or_else(|| "invalid peer id".to_string())?;
     // Captured BEFORE delivery spawns: the authoritative online flag decides
     // whether this message goes straight out or lands in the offline queue
@@ -692,7 +786,7 @@ pub async fn send_direct_typed_via<R: Runtime>(
     // the recall feature every outgoing direct message carries one.
     let msg_id = uuid::Uuid::new_v4().to_string();
 
-    let mut row = insert_message_with_mentions(
+    let mut row = insert_message_with_mentions_reply(
         &state.db,
         peer_id,
         "direct",
@@ -704,6 +798,7 @@ pub async fn send_direct_typed_via<R: Runtime>(
         false,
         &msg_id,
         &mentions,
+        reply_to.as_ref(),
     );
         if !via.is_empty() {
         set_message_via(&state.db, row.id, via);
@@ -755,6 +850,7 @@ events::emit_event(app, events::NEW_MESSAGE, &row);
                 msg_id,
                 mentions,
                 via: if via.is_empty() { None } else { Some(via.to_string()) },
+                reply_to: reply_to.clone(),
             };
             if privacy {
                 // Privacy mode forbids the N0 relay fallback, so a send that
@@ -950,6 +1046,7 @@ pub async fn resend_direct_message<R: Runtime>(
         msg_id: row.msg_id.clone(),
         mentions: row.mentions.clone(),
         via: None,
+        reply_to: None,
     };
     if privacy {
         if let Err(e) = deliver_encrypted_strict(state, peer, session, payload).await {
@@ -1017,6 +1114,7 @@ pub fn flush_queue<R: Runtime>(
                 msg_id: payload_msg_id,
                 mentions,
                 via: None,
+                reply_to: None,
             };
             deliver_encrypted(&state, &app, peer.clone(), session.clone(), payload, msg_id).await;
         }
@@ -1067,6 +1165,20 @@ pub async fn send_group_typed_via<R: Runtime>(
     mentions: Vec<String>,
     via: &str,
 ) -> Result<MessageRow, String> {
+    send_group_typed_full(state, app, topic, content_type, content, mentions, via, None).await
+}
+
+/// Full group-send variant that also carries a quoted reply snapshot.
+pub async fn send_group_typed_full<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    topic: &str,
+    content_type: &str,
+    content: &str,
+    mentions: Vec<String>,
+    via: &str,
+    reply_to: Option<ReplyRef>,
+) -> Result<MessageRow, String> {
     let group_id = groups::group_id_by_topic(&state.db, topic).ok_or("group not found")?;
     let group = groups::get_group(&state.db, group_id).ok_or("group not found")?;
     if group.disbanded {
@@ -1090,7 +1202,7 @@ pub async fn send_group_typed_via<R: Runtime>(
     let timestamp = chrono::Utc::now().to_rfc3339();
     let msg_id = uuid::Uuid::new_v4().to_string();
 
-    let mut row = insert_message_with_mentions(
+    let mut row = insert_message_with_mentions_reply(
         &state.db,
         topic,
         "group",
@@ -1102,6 +1214,7 @@ pub async fn send_group_typed_via<R: Runtime>(
         false,
         &msg_id,
         &mentions,
+        reply_to.as_ref(),
     );
     if !via.is_empty() {
         set_message_via(&state.db, row.id, via);
@@ -1120,6 +1233,7 @@ pub async fn send_group_typed_via<R: Runtime>(
         timestamp,
         msg_id,
         roster_version: group.roster_version,
+        reply_to: reply_to.clone(),
         signature: String::new(),
         mentions,
     };
@@ -1230,6 +1344,7 @@ pub async fn resend_group_message<R: Runtime>(
         timestamp: row.timestamp.clone(),
         msg_id: row.msg_id.clone(),
         roster_version: group.roster_version,
+        reply_to: None,
         signature: String::new(),
         mentions: row.mentions.clone(),
     };
@@ -1417,6 +1532,7 @@ pub async fn send_plugin_frame(
         msg_id,
         mentions: Vec::new(),
         via: None,
+        reply_to: None,
     };
     let session = ensure_session(state, peer.clone()).await?;
     // Outbound pipeline seam — identical walk to every other direct send.
@@ -1823,6 +1939,7 @@ async fn send_direct_recall_payload<R: Runtime>(
         msg_id: uuid::Uuid::new_v4().to_string(),
         mentions: Vec::new(),
         via: None,
+        reply_to: None,
     };
     deliver_encrypted(state, app, peer, session, payload, 0).await;
     Ok(())
@@ -1866,6 +1983,196 @@ fn send_group_recall_payload(
         timestamp: chrono::Utc::now().to_rfc3339(),
         msg_id: uuid::Uuid::new_v4().to_string(),
         roster_version: group.roster_version,
+        reply_to: None,
+        signature: String::new(),
+        mentions: Vec::new(),
+    };
+    network::sign_group_payload(&state.identity, &mut payload);
+    publish_group_envelope(state, topic, &msg_key, &payload);
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Editing (in-place update + control message to peers)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct EditPayload {
+    pub target_msg_id: String,
+    pub content: String,
+}
+
+/// Longest edited body accepted (matches the composer's practical limit).
+pub const EDIT_MAX_CHARS: usize = 8000;
+
+/// Apply a remote edit to the matching row. Only the original author (as
+/// authenticated by the transport / group signature) may edit a live text
+/// message. Returns the updated row so callers can emit `message-updated`.
+pub fn apply_message_edit(
+    db: &Database,
+    chat_type: &str,
+    chat_id: &str,
+    sender_peer_id: &str,
+    target_msg_id: &str,
+    new_content: &str,
+) -> Option<MessageRow> {
+    let target_msg_id = target_msg_id.trim();
+    if target_msg_id.is_empty() || new_content.trim().is_empty() {
+        return None;
+    }
+    let id: i64 = db
+        .query_row(
+            "SELECT id FROM messages
+             WHERE msg_id = ?1 AND sender_peer_id = ?2 AND chat_id = ?3 AND chat_type = ?4
+               AND content_type = 'text' AND is_recalled = 0",
+            &[&target_msg_id, &sender_peer_id, &chat_id, &chat_type],
+            |r| r.get(0),
+        )
+        .ok()?;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.execute(
+        "UPDATE messages SET content = ?1, is_edited = 1, edited_at = ?2 WHERE id = ?3",
+        &[&new_content, &now, &id],
+    )
+    .ok()?;
+    get_message(db, id)
+}
+
+/// Edit one of OUR OWN text messages and notify the peer(s).
+pub async fn edit_message<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    message_id: i64,
+    new_content: &str,
+) -> Result<MessageRow, String> {
+    let new_content = new_content.trim();
+    if new_content.is_empty() {
+        return Err("message is empty".into());
+    }
+    if new_content.chars().count() > EDIT_MAX_CHARS {
+        return Err("message is too long".into());
+    }
+    let row = get_message(&state.db, message_id).ok_or("message_not_found")?;
+    if row.sender_peer_id != state.peer_id_str {
+        return Err("edit_forbidden".into());
+    }
+    if row.is_recalled {
+        return Err("edit_recalled".into());
+    }
+    if row.content_type != "text" {
+        return Err("edit_text_only".into());
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    state
+        .db
+        .execute(
+            "UPDATE messages SET content = ?1, is_edited = 1, edited_at = ?2 WHERE id = ?3",
+            &[&new_content, &now, &message_id],
+        )
+        .map_err(|e| e.to_string())?;
+    let updated = get_message(&state.db, message_id).ok_or("message_not_found")?;
+    events::emit_event(app, events::MESSAGE_UPDATED, &updated);
+
+    // If the original is still queued (never delivered), the pending
+    // redelivery reads the row's new content — no control message needed.
+    if updated.delivery_state == "pending" {
+        return Ok(updated);
+    }
+    let target_id = if updated.msg_id.is_empty() {
+        format!("#{}", updated.id)
+    } else {
+        updated.msg_id.clone()
+    };
+    let body = serde_json::to_string(&EditPayload {
+        target_msg_id: target_id,
+        content: new_content.to_string(),
+    })
+    .map_err(|_| "edit_failed".to_string())?;
+    if updated.chat_type == "group" {
+        send_group_control(state, &updated.chat_id, "edit", &body)?;
+    } else {
+        send_direct_control(state, app, &updated.chat_id, "edit", &body).await?;
+    }
+    Ok(updated)
+}
+
+/// Send a control payload (recall/edit/...) to a direct peer over the E2E
+/// session. Never stored as a message.
+async fn send_direct_control<R: Runtime>(
+    state: &Arc<AppState>,
+    app: &tauri::AppHandle<R>,
+    peer_id: &str,
+    content_type: &str,
+    content: &str,
+) -> Result<(), String> {
+    let peer = network::canonical_hex(peer_id).ok_or_else(|| "invalid peer id".to_string())?;
+    let own_username = state
+        .username
+        .lock()
+        .expect("username mutex")
+        .clone()
+        .unwrap_or_default();
+    let session = ensure_session(state, peer.clone())
+        .await
+        .map_err(|e| format!("{content_type}_failed: {e}"))?;
+    let payload = ChatPayload {
+        chat_id: peer_id.to_string(),
+        chat_type: "direct".into(),
+        content_type: content_type.to_string(),
+        content: content.to_string(),
+        file_name: None,
+        file_size: None,
+        thumbnail: None,
+        sender_peer_id: state.peer_id_str.clone(),
+        sender_username: own_username,
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        msg_id: uuid::Uuid::new_v4().to_string(),
+        mentions: Vec::new(),
+        via: None,
+        reply_to: None,
+    };
+    deliver_encrypted(state, app, peer, session, payload, 0).await;
+    Ok(())
+}
+
+/// Broadcast a control payload (edit/...) on a group topic, signed and
+/// encrypted like every other group message.
+fn send_group_control(
+    state: &Arc<AppState>,
+    topic: &str,
+    content_type: &str,
+    content: &str,
+) -> Result<(), String> {
+    let group_id = groups::group_id_by_topic(&state.db, topic).ok_or("group not found")?;
+    let group = groups::get_group(&state.db, group_id).ok_or("group not found")?;
+    if group.disbanded {
+        return Err("group is disbanded".into());
+    }
+    let secret = groups::group_secret(&state.db, group_id).ok_or("missing group secret")?;
+    if secret.len() != 32 {
+        return Err("invalid group secret".into());
+    }
+    let mut s = [0u8; 32];
+    s.copy_from_slice(&secret);
+    let (msg_key, _) = groups::derive_keys(&s);
+    let own_username = state
+        .username
+        .lock()
+        .expect("username mutex")
+        .clone()
+        .unwrap_or_default();
+    let mut payload = network::GroupPayload {
+        group_name: group.name.clone(),
+        content_type: content_type.to_string(),
+        content: content.to_string(),
+        sender_peer_id: state.peer_id_str.clone(),
+        sender_username: own_username,
+        avatar_type: String::new(),
+        avatar_data: String::new(),
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        msg_id: uuid::Uuid::new_v4().to_string(),
+        roster_version: group.roster_version,
+        reply_to: None,
         signature: String::new(),
         mentions: Vec::new(),
     };
@@ -1908,6 +2215,7 @@ mod tests {
             msg_id: String::new(),
             mentions: Vec::new(),
             via: None,
+            reply_to: None,
         };
         let row = store_incoming_direct(&db, &payload);
         // Bob's UI opens the conversation keyed by Alice's peer id.
@@ -1947,6 +2255,7 @@ mod tests {
             timestamp: "2026-08-29T00:00:00Z".into(),
             msg_id: "uuid-1".into(),
             roster_version: 0,
+            reply_to: None,
             signature: String::new(),
             mentions: Vec::new(),
         };
@@ -2165,6 +2474,7 @@ mod tests {
             msg_id: "uuid-late".into(),
             mentions: Vec::new(),
             via: None,
+            reply_to: None,
         };
         let row = store_incoming_direct(&db, &payload);
         let row = reconcile_pending_recall(&db, &row);

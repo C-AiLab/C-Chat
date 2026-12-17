@@ -166,6 +166,64 @@ pub fn extension_audit(
     ext::recent_audit(&state.db, &id, limit.unwrap_or(5))
 }
 
+/// Safe mode: a view that fails to become ready (timeout / load error) reports
+/// one strike. Three consecutive strikes disable the package and leave an
+/// audit line, so one broken extension can never keep breaking the client.
+#[tauri::command]
+pub fn ext_report_failure(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<bool, String> {
+    let state = mgr.current();
+    let key = format!("ext_fail:{id}");
+    let n = crate::user::get_setting(&state.db, &key)
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0)
+        + 1;
+    if n >= 3 {
+        let _ = crate::user::set_setting(&state.db, &key, "0");
+        ext::set_enabled(&state.db, &id, false)?;
+        let _ = state.db.execute(
+            "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, 'safe-mode', '连续 3 次启动失败，已自动禁用')",
+            rusqlite::params![id],
+        );
+        Ok(true)
+    } else {
+        let _ = crate::user::set_setting(&state.db, &key, &n.to_string());
+        Ok(false)
+    }
+}
+
+/// A view reached `cc:ready`: clear its consecutive-failure counter.
+#[tauri::command]
+pub fn ext_report_ok(mgr: State<'_, Arc<AccountManager>>, id: String) {
+    let state = mgr.current();
+    let _ = crate::user::set_setting(&state.db, &format!("ext_fail:{id}"), "0");
+}
+
+/// One-click revoke: close every permission door of a package (all grants
+/// become `deny`). The package stays installed; it simply cannot act until
+/// the user re-opens specific doors.
+#[tauri::command]
+pub fn ext_revoke_all(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<Vec<ExtensionEntry>, String> {
+    let state = mgr.current();
+    state
+        .db
+        .execute(
+            "UPDATE plugin_grants SET state = 'deny' WHERE plugin_id = ?1",
+            rusqlite::params![id],
+        )
+        .map_err(|e| e.to_string())?;
+    let _ = state.db.execute(
+        "INSERT INTO plugin_audit (plugin_id, action, detail) VALUES (?1, 'revoke-all', '所有权限已撤销')",
+        rusqlite::params![id],
+    );
+    Ok(ext::scan(&state.db))
+}
+
 // ---------------------------------------------------------------------------
 // Realtime band (card 8). Called by a view, never by the wasm guest.
 // ---------------------------------------------------------------------------

@@ -211,6 +211,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("018_perm_scopes", PERM_SCOPES_SQL),
     ("019_message_via", MESSAGE_VIA_SQL),
     ("020_launch_targets", LAUNCH_SQL),
+    ("021_message_reply_edit", MESSAGE_REPLY_EDIT_SQL),
 ];
 
 // Migration 018 (卡 E): the circled subset.
@@ -441,6 +442,17 @@ CREATE TABLE IF NOT EXISTS message_recalls (
     sender_peer_id TEXT NOT NULL,
     recalled_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+"#;
+
+// Migration 021: quoted replies + edited messages.
+// `reply_to` is a JSON snapshot of the quoted message ({msg_id, sender,
+// content}) so history stays readable even if the original is later recalled
+// or no longer in the loaded page. `is_edited`/`edited_at` drive the small
+// "edited" marker on a bubble.
+const MESSAGE_REPLY_EDIT_SQL: &str = r#"
+ALTER TABLE messages ADD COLUMN reply_to TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN is_edited INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN edited_at TEXT;
 "#;
 
 // Migration 008: three-state permission control (P0-b). Every grant row

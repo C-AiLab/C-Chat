@@ -170,6 +170,20 @@ export interface MessageRow {
    *  "all" sentinel (@所有人). Drives bubble highlighting and the
    *  mute-bypassing high-priority desktop notification. */
   mentions?: string[];
+  /** Quoted reply snapshot (None when not a reply). */
+  reply_to?: { msg_id: string; sender: string; content: string } | null;
+  /** True after the author edited the text. */
+  is_edited?: boolean;
+  edited_at?: string | null;
+}
+
+/** Result of `check_update` (Gitee latest release check). */
+export interface UpdateInfo {
+  current: string;
+  latest: string;
+  url: string;
+  notes: string;
+  has_update: boolean;
 }
 
 /** One entry of `list_commands` — native (Rust core) or plugin-declared. */
@@ -753,8 +767,19 @@ export const api = {
   leaveGroup: (groupId: number) => invoke<void>('leave_group', { groupId }),
   getReceiptCounts: (chatId: string) => invoke<[string, number][]>('get_receipt_counts', { chatId }),
 
-  sendMessage: (chatId: string, chatType: string, content: string, mentions?: string[]) =>
-    invoke<MessageRow>('send_message', { chatId, chatType, content, mentions }),
+  sendMessage: (
+    chatId: string,
+    chatType: string,
+    content: string,
+    mentions?: string[],
+    replyTo?: number | null,
+  ) => invoke<MessageRow>('send_message', { chatId, chatType, content, mentions, replyTo: replyTo ?? null }),
+  editMessage: (messageId: number, content: string) =>
+    invoke<MessageRow>('edit_message', { messageId, content }),
+  exportChatZip: (chatId: string, chatName: string, destPath: string) =>
+    invoke<string>('export_chat_zip', { chatId, chatName, destPath }),
+  sendPastedImage: (chatId: string, chatType: string, dataBase64: string, ext: string) =>
+    invoke<TransferInfo>('send_pasted_image', { chatId, chatType, dataBase64, ext }),
   // Copy a text message into another conversation as a forward card.
   forwardMessage: (messageId: number, chatId: string, chatType: string) =>
     invoke<MessageRow>('forward_message', { messageId, chatId, chatType }),
@@ -818,6 +843,10 @@ export const api = {
   ) => invoke<void>('export_backup', { destPath, password, includeEnv, uiPrefsJson }),
   restoreBackup: (path: string, password: string, overwrite: boolean) =>
     invoke<RestoreOutcome>('restore_backup', { path, password, overwrite }),
+  backupLocalNow: () => invoke<string>('backup_local_now'),
+  autoBackupIfDue: () => invoke<string | null>('auto_backup_if_due'),
+  checkUpdate: () => invoke<UpdateInfo>('check_update'),
+  setTrayUnread: (count: number) => invoke<void>('set_tray_unread', { count }),
   cancelRestore: () => invoke<void>('cancel_restore'),
   finishRestore: () => invoke<void>('finish_restore'),
   /** Path of the `.ccconfig` a restored backup carried, if any (card 1).
@@ -856,6 +885,9 @@ export const api = {
   /** Card 19: the last few things the host did on this package's behalf. */
   extensionAudit: (id: string, limit = 5) =>
     invoke<ExtensionAuditLine[]>('extension_audit', { id, limit }),
+  extReportFailure: (id: string) => invoke<boolean>('ext_report_failure', { id }),
+  extReportOk: (id: string) => invoke<void>('ext_report_ok', { id }),
+  extRevokeAll: (id: string) => invoke<ExtensionInfo[]>('ext_revoke_all', { id }),
   /**
    * Card 18: one request, through the host. `id` is the frame's own package,
    * supplied by ExtensionFrame — never by the page.
@@ -1052,6 +1084,7 @@ export const EVENTS = {
   groupRemoved: 'group-removed',
   groupReceipt: 'group-receipt',
   messageRecalled: 'message-recalled',
+  messageUpdated: 'message-updated',
   accountSwitched: 'account-switched',
   lanPeerFound: 'lan-peer-found',
   lanPeerLost: 'lan-peer-lost',

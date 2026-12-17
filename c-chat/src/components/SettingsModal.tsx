@@ -7,6 +7,7 @@ import { confirm, open, save } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api } from '../lib/api';
+import { notify } from '../lib/notify';
 import { useScrimClose } from '../lib/scrim';
 import { useAppStore, type ThemeColor } from '../stores/appStore';
 import Avatar from './Avatar';
@@ -84,6 +85,9 @@ export default function SettingsModal() {
   const [privacyMode, setPrivacyMode] = useState(false);
   /** 卡 F：关窗收进托盘，而不是退出。默认关，和后端的缺省一致。 */
   const [reside, setReside] = useState(false);
+  const [autoBackup, setAutoBackup] = useState(false);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState('');
   /** 卡 F 修正：插件的"建议"，只显示，不写入。一个包一条，多个包合成一行。 */
   const [suggestions, setSuggestions] = useState<
     { name: string; reason: string }[]
@@ -150,12 +154,14 @@ export default function SettingsModal() {
         api.getSetting('privacy_mode'),
         api.getSetting('relay_addr'),
         api.getSetting('close_to_tray'),
+        api.getSetting('auto_backup_local'),
       ])
-        .then(([privacy, addr, tray]) => {
+        .then(([privacy, addr, tray, autoBk]) => {
           setPrivacyMode(privacy === '1');
           setRelay(addr ?? '');
           // 只有明确的 '1' / 'true' 算驻留，和后端 `tray::enabled` 同一口径。
           setReside(tray === '1' || tray === 'true');
+          setAutoBackup(autoBk === '1');
         })
         .catch(() => {});
       api
@@ -338,6 +344,54 @@ export default function SettingsModal() {
     } catch (e) {
       showToast(String(e), 'err');
     }
+  };
+
+  const checkForUpdate = async () => {
+    if (updateBusy) return;
+    setUpdateBusy(true);
+    setUpdateMsg('');
+    try {
+      const info = await useAppStore.getState().checkUpdate();
+      if (!info) {
+        setUpdateMsg(t('settings.updateCheckFailed'));
+      } else if (info.has_update) {
+        setUpdateMsg(t('settings.updateAvailable', { version: info.latest }));
+        showToast(t('settings.updateAvailableToast', { version: info.latest }), 'ok', 5000);
+        if (info.url) openUrl(info.url).catch(() => {});
+      } else {
+        setUpdateMsg(t('settings.upToDate', { version: info.current }));
+      }
+    } finally {
+      setUpdateBusy(false);
+    }
+  };
+
+  const toggleAutoBackup = async () => {
+    const next = !autoBackup;
+    setAutoBackup(next);
+    try {
+      await api.setSetting('auto_backup_local', next ? '1' : '0');
+      if (next) {
+        const path = await api.backupLocalNow();
+        showToast(t('settings.autoBackupOn', { path }), 'ok', 5000);
+      }
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  const backupNow = async () => {
+    try {
+      const path = await api.backupLocalNow();
+      showToast(t('settings.autoBackupOn', { path }), 'ok', 5000);
+    } catch (e) {
+      showToast(String(e), 'err');
+    }
+  };
+
+  const testNotification = async () => {
+    await notify(t('app.name'), t('settings.testNotifyBody'));
+    showToast(t('settings.testNotifySent'), 'ok');
   };
 
   const exportBackup = async () => {
@@ -730,6 +784,52 @@ export default function SettingsModal() {
                 }`}
               />
             </button>
+          </div>
+
+          {/* Notifications test, local auto-backup, update check */}
+          <div className="rounded-xl border p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-medium">{t('settings.testNotify')}</h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">{t('settings.testNotifyHint')}</p>
+              </div>
+              <button className="btn-secondary text-xs shrink-0" onClick={testNotification}>
+                {t('settings.testNotifyBtn')}
+              </button>
+            </div>
+            <div className="flex items-center justify-between gap-3 border-t pt-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-medium">{t('settings.autoBackup')}</h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">{t('settings.autoBackupHint')}</p>
+              </div>
+              <button
+                aria-label={t('settings.autoBackup')}
+                className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${autoBackup ? 'bg-primary' : 'bg-border'}`}
+                onClick={toggleAutoBackup}
+              >
+                <span
+                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                    autoBackup ? 'left-[22px]' : 'left-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {autoBackup && (
+              <button className="btn-secondary text-xs" onClick={backupNow}>
+                {t('settings.backupNow')}
+              </button>
+            )}
+            <div className="flex items-center justify-between gap-3 border-t pt-3">
+              <div className="min-w-0">
+                <h3 className="text-sm font-medium">{t('settings.updateTitle')}</h3>
+                <p className="text-[11px] text-text-secondary mt-0.5">
+                  {updateMsg || t('settings.updateHint', { version })}
+                </p>
+              </div>
+              <button className="btn-secondary text-xs shrink-0" onClick={checkForUpdate} disabled={updateBusy}>
+                {updateBusy ? '…' : t('settings.checkUpdate')}
+              </button>
+            </div>
           </div>
 
           {/* Avatar */}

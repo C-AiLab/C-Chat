@@ -926,7 +926,7 @@ pub fn store_incoming_group_message(
             &meta.transfer_id,
         );
     }
-    crate::messaging::insert_message_with_mentions(
+    crate::messaging::insert_message_with_mentions_reply(
         db,
         topic,
         "group",
@@ -938,6 +938,7 @@ pub fn store_incoming_group_message(
         true,
         &payload.msg_id,
         &payload.mentions,
+        payload.reply_to.as_ref(),
     )
 }
 
@@ -1170,6 +1171,7 @@ mod tests {
             timestamp: chrono::Utc::now().to_rfc3339(),
             msg_id: "m-1".into(),
             roster_version: 1,
+            reply_to: None,
             signature: String::new(),
             mentions: Vec::new(),
         };

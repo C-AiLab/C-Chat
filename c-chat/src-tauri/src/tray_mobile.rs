@@ -20,3 +20,5 @@ pub fn build(_app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn sync_menu<R: tauri::Runtime>(_app: &tauri::AppHandle<R>, _on: bool) {}
+
+pub fn set_unread<R: tauri::Runtime>(_app: &tauri::AppHandle<R>, _count: u32) {}

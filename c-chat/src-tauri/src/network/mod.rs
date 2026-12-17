@@ -115,6 +115,9 @@ pub struct ChatPayload {
     /// exact same bytes they always did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
+    /// Quoted reply snapshot; absent on the wire for ordinary messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<crate::messaging::ReplyRef>,
 }
 
 /// Inner requests, always E2E encrypted between friends.
@@ -215,6 +218,9 @@ pub struct GroupPayload {
     /// clients while empty (cross-version signature compatibility).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mentions: Vec<String>,
+    /// Quoted reply snapshot (signed like every other field; skipped when None).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<crate::messaging::ReplyRef>,
     /// ed25519 signature (base64) over the canonical payload with this
     /// field set to the empty string.
     #[serde(default)]
@@ -2108,6 +2114,24 @@ async fn handle_inbound_request<R: Runtime>(
                             }
                         }
                         respond_encrypted(state, &mut respond, peer, InnerResponse::Ack);
+                    } else if msg.content_type == "edit" {
+                        // In-place edit control: the authenticated peer may
+                        // only change their own text rows in this conversation.
+                        if let Ok(target) =
+                            serde_json::from_str::<messaging::EditPayload>(&msg.content)
+                        {
+                            if let Some(row) = messaging::apply_message_edit(
+                                &state.db,
+                                "direct",
+                                peer,
+                                peer,
+                                &target.target_msg_id,
+                                &target.content,
+                            ) {
+                                events::emit_event(app, events::MESSAGE_UPDATED, &row);
+                            }
+                        }
+                        respond_encrypted(state, &mut respond, peer, InnerResponse::Ack);
                     } else if !msg.msg_id.is_empty()
                         && state
                             .db
@@ -2428,6 +2452,22 @@ fn handle_group_chat<R: Runtime>(
         }
         return;
     }
+    if payload.content_type == "edit" {
+        if let Ok(target) = serde_json::from_str::<messaging::EditPayload>(&payload.content) {
+            if let Some(row) = messaging::apply_message_edit(
+                &state.db,
+                "group",
+                topic,
+                &payload.sender_peer_id,
+                &target.target_msg_id,
+                &target.content,
+            ) {
+                events::emit_event(app, events::MESSAGE_UPDATED, &row);
+            }
+        }
+        send_group_receipt(state, topic, &payload.sender_peer_id, &payload.msg_id);
+        return;
+    }
     // TODO(Hyper-Extension): inbound group traffic does not cross the
     // inbound pipeline yet (different wire unit — see the matching note on
     // `publish_group_envelope` in messaging).
@@ -2627,6 +2667,7 @@ pub fn build_history_blocks(
                 timestamp: m.timestamp,
                 msg_id: m.msg_id,
                 roster_version: 0,
+                reply_to: None,
                 signature: String::new(),
                 mentions: m.mentions.clone(),
             };
@@ -2749,6 +2790,7 @@ mod tests {
             timestamp: "2026-08-29T00:00:00Z".into(),
             msg_id: "uuid".into(),
             roster_version: 0,
+            reply_to: None,
             signature: String::new(),
             mentions: Vec::new(),
         };

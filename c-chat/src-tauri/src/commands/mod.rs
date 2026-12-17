@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::Serialize;
 use tauri::State;
 
@@ -613,6 +614,8 @@ pub async fn send_message(
     // `metadata.mentions`: @-mentioned Peer IDs and/or the "all" sentinel,
     // extracted by the UI from the composer. Optional for older callers.
     mentions: Option<Vec<String>>,
+    // Local row id of the message being quoted (None = normal message).
+    reply_to: Option<i64>,
 ) -> Result<messaging::MessageRow, String> {
     let state = mgr.current();
     let content = content.trim();
@@ -620,11 +623,136 @@ pub async fn send_message(
         return Err("message is empty".into());
     }
     let mentions = mentions.unwrap_or_default();
+    let reply = reply_to.and_then(|id| {
+        messaging::get_message(&state.db, id).map(|m| messaging::make_reply_ref(&m))
+    });
     if chat_type == "group" {
         // chat_id is the group's gossipsub topic (stable identifier)
-        messaging::send_group_typed(&state, &app, &chat_id, "text", content, mentions).await
+        messaging::send_group_typed_full(&state, &app, &chat_id, "text", content, mentions, "", reply)
+            .await
     } else {
-        messaging::send_direct_typed(&state, &app, &chat_id, "text", content, mentions).await
+        messaging::send_direct_typed_full(&state, &app, &chat_id, "text", content, mentions, "", reply)
+            .await
+    }
+}
+
+/// Edit one of our own text messages in place. Updates the local row, emits
+/// `message-updated`, and sends a signed/encrypted edit control to the peer(s).
+#[tauri::command]
+pub async fn edit_message(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    message_id: i64,
+    content: String,
+) -> Result<messaging::MessageRow, String> {
+    let state = mgr.current();
+    messaging::edit_message(&state, &app, message_id, &content).await
+}
+
+/// Export one conversation's full text history into a zip (chat.txt + messages.json).
+/// Pure local file writing — no network, no process launch.
+#[tauri::command]
+pub fn export_chat_zip(
+    mgr: State<'_, Arc<AccountManager>>,
+    chat_id: String,
+    chat_name: String,
+    dest_path: String,
+) -> Result<String, String> {
+    use std::io::Write;
+    let state = mgr.current();
+    let mut rows = messaging::get_messages(&state.db, &chat_id, 200_000, 0);
+    rows.reverse();
+    let mut txt = String::new();
+    txt.push_str(&format!("# {}\n\n", chat_name.trim()));
+    for m in &rows {
+        let who = if m.sender_username.is_empty() {
+            m.sender_peer_id.chars().take(8).collect::<String>()
+        } else {
+            m.sender_username.clone()
+        };
+        if m.is_recalled {
+            txt.push_str(&format!("[{}] {} · {}\n\n", m.timestamp, who, "消息已撤回"));
+            continue;
+        }
+        if let Some(r) = &m.reply_to {
+            txt.push_str(&format!("  > 回复 {}：{}\n", r.sender, r.content.replace('\n', " ")));
+        }
+        let body = match m.content_type.as_str() {
+            "text" => m.content.clone(),
+            "image" => format!("[图片] {}", m.file_name.clone().unwrap_or_default()),
+            "file" => format!("[文件] {}", m.file_name.clone().unwrap_or_default()),
+            "card" => {
+                let card = serde_json::from_str::<serde_json::Value>(&m.content).ok();
+                card.and_then(|v| {
+                    v.pointer("/card/rows")
+                        .and_then(|r| r.as_array())
+                        .and_then(|rows| rows.iter().find_map(|r| r.get("text").and_then(|t| t.as_str()).map(|s| s.to_string())))
+                        .or_else(|| v.pointer("/card/title").and_then(|t| t.as_str()).map(|s| s.to_string()))
+                })
+                .unwrap_or_else(|| m.content.clone())
+            }
+            other if other.starts_with("plugin:") => m.content.clone(),
+            _ => m.content.clone(),
+        };
+        txt.push_str(&format!(
+            "[{}] {}：{}{}\n\n",
+            m.timestamp,
+            who,
+            body,
+            if m.is_edited { "（已编辑）" } else { "" }
+        ));
+    }
+    let json = serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?;
+    let dest = if dest_path.to_ascii_lowercase().ends_with(".zip") {
+        std::path::PathBuf::from(dest_path)
+    } else {
+        std::path::PathBuf::from(format!("{dest_path}.zip"))
+    };
+    let file = std::fs::File::create(&dest).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    zip.start_file("chat.txt", opts).map_err(|e| e.to_string())?;
+    zip.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
+    zip.start_file("messages.json", opts).map_err(|e| e.to_string())?;
+    zip.write_all(json.as_bytes()).map_err(|e| e.to_string())?;
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(dest.display().to_string())
+}
+
+/// Send an image pasted from the clipboard: decode base64 → temp file → file
+/// transfer (so it still bubbles/previews like a normal image message).
+#[tauri::command]
+pub async fn send_pasted_image(
+    mgr: State<'_, Arc<AccountManager>>,
+    app: tauri::AppHandle,
+    chat_id: String,
+    chat_type: String,
+    data_base64: String,
+    ext: String,
+) -> Result<files::TransferInfo, String> {
+    let state = mgr.current();
+    let ext = ext.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg") {
+        return Err("unsupported_image_type".into());
+    }
+    let cleaned = data_base64
+        .rsplit_once(',')
+        .map(|(_, b)| b)
+        .unwrap_or(&data_base64);
+    let bytes = B64.decode(cleaned.trim()).map_err(|_| "invalid_image".to_string())?;
+    if bytes.is_empty() || bytes.len() > 25 * 1024 * 1024 {
+        return Err("image_too_large".into());
+    }
+    let dir = state.data_dir.join("pasted");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("pasted-{}.{}", &uuid::Uuid::new_v4().to_string()[..8], ext));
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    let path_str = path.display().to_string();
+    if chat_type == "group" {
+        files::send_group_file(&state, &app, &chat_id, &path_str).await
+    } else {
+        files::send_file(&state, &app, &chat_id, &path_str).await
     }
 }
 
@@ -1042,6 +1170,152 @@ pub fn finish_restore(app: tauri::AppHandle) {
     // The staged swap is applied on the next startup (before the database is
     // reopened), so restart the application to complete the restore.
     app.restart();
+}
+
+// ---------------------------------------------------------------------------
+// Local automatic snapshots (unencrypted, this machine only)
+// ---------------------------------------------------------------------------
+
+/// Where automatic local snapshots live: <data-root>/auto-backups/<account>/.
+fn local_backup_dir(state: &AppState) -> std::path::PathBuf {
+    crate::data_dir_root().join("auto-backups").join(&state.account_id)
+}
+
+fn prune_local_backups(dir: &Path, keep: usize) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<std::path::PathBuf> = read
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.starts_with("snapshot-") && n.ends_with(".zip"))
+                .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+    while files.len() > keep {
+        let old = files.remove(0);
+        let _ = std::fs::remove_file(old);
+    }
+}
+
+#[tauri::command]
+pub fn backup_local_now(mgr: State<'_, Arc<AccountManager>>) -> Result<String, String> {
+    let state = mgr.current();
+    let dir = local_backup_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let bytes = crate::backup::create_backup_bytes(&state.data_dir)?;
+    let name = format!("snapshot-{}.zip", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
+    let dest = dir.join(name);
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    prune_local_backups(&dir, 5);
+    Ok(dest.display().to_string())
+}
+
+/// Called after login: if the user enabled local auto-backup and the newest
+/// snapshot is older than 24 h (or none exists), take one. Returns Some(path)
+/// when a snapshot was written.
+#[tauri::command]
+pub fn auto_backup_if_due(mgr: State<'_, Arc<AccountManager>>) -> Result<Option<String>, String> {
+    let state = mgr.current();
+    if crate::user::get_setting(&state.db, "auto_backup_local").as_deref() != Some("1") {
+        return Ok(None);
+    }
+    let dir = local_backup_dir(&state);
+    let fresh = std::fs::read_dir(&dir)
+        .ok()
+        .and_then(|rd| {
+            rd.flatten()
+                .filter_map(|e| e.metadata().ok().and_then(|m| m.modified().ok()))
+                .max()
+        })
+        .map(|t| t.elapsed().map(|d| d.as_secs() < 24 * 3600).unwrap_or(false))
+        .unwrap_or(false);
+    if fresh {
+        return Ok(None);
+    }
+    backup_local_now(mgr).map(Some)
+}
+
+// ---------------------------------------------------------------------------
+// Update check (Gitee releases)
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct UpdateInfo {
+    pub current: String,
+    pub latest: String,
+    pub url: String,
+    pub notes: String,
+    pub has_update: bool,
+}
+
+fn strip_v(s: &str) -> &str {
+    s.trim().trim_start_matches(['v', 'V'])
+}
+
+#[tauri::command]
+pub async fn check_update() -> Result<UpdateInfo, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let current = env!("CARGO_PKG_VERSION").to_string();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .user_agent("C-Chat-Updater")
+            .build()
+            .map_err(|e| e.to_string())?;
+        let resp = client
+            .get("https://gitee.com/api/v5/repos/C-Space-AI-Project-Lab/c-chat/releases/latest")
+            .send()
+            .map_err(|e| format!("network: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("http {}", resp.status().as_u16()));
+        }
+        let body = resp.text().map_err(|e| e.to_string())?;
+        let v: serde_json::Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        let tag = v
+            .get("tag_name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        if tag.is_empty() {
+            return Err("no_release".into());
+        }
+        let latest = strip_v(&tag).to_string();
+        let has_update = match (
+            semver::Version::parse(strip_v(&current)),
+            semver::Version::parse(strip_v(&latest)),
+        ) {
+            (Ok(c), Ok(l)) => l > c,
+            _ => false,
+        };
+        Ok(UpdateInfo {
+            current,
+            latest,
+            url: v
+                .get("html_url")
+                .and_then(|x| x.as_str())
+                .unwrap_or("https://gitee.com/C-Space-AI-Project-Lab/c-chat/releases")
+                .to_string(),
+            notes: v
+                .get("body")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            has_update,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Mirror the total unread count into the tray tooltip (desktop only; mobile
+/// tray is a no-op).
+#[tauri::command]
+pub fn set_tray_unread(app: tauri::AppHandle, count: u32) {
+    crate::tray::set_unread(&app, count);
 }
 
 // ---------------------------------------------------------------------------

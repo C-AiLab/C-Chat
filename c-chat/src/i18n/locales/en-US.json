@@ -135,7 +135,21 @@
     "yesterday": "Yesterday",
     "title": "Chat",
     "viaAssistant": "AI drafted",
-    "viaPlugin": "Drafted by {{name}}"
+    "viaPlugin": "Drafted by {{name}}",
+    "replyAction": "Reply",
+    "editAction": "Edit",
+    "edited": "edited",
+    "editing": "Editing message",
+    "saveEdit": "Save",
+    "jumpToQuote": "Jump to original",
+    "quoteMissing": "Original message is not in this view",
+    "unreadDivider": "New messages below",
+    "dropToSend": "Drop to send file",
+    "exportTitle": "Export chat history (zip)",
+    "exported": "Chat history exported",
+    "pin": "Pin chat",
+    "unpin": "Unpin chat",
+    "editForbidden": "You can only edit your own messages"
   },
   "command": {
     "badge": "Command",
@@ -372,7 +386,11 @@
     "theme_needs-grant": "· repaint not allowed",
     "presetNoDoor": "This package asks for nothing on L{{level}}, so this rung would change nothing. The host has {{host}} door(s) there — expand 自定义 to see them.",
     "permAskHint": "“Asks first”: every time it reaches for this door it asks you, and “allow once” covers that one call.",
-    "permBinaryHint": "(chrome doors are green or red only)"
+    "permBinaryHint": "(chrome doors are green or red only)",
+    "newPermsUpgrade": "Updated: new permissions start at \"Ask\" and will prompt when used",
+    "revokeAll": "Revoke all",
+    "revokeAllConfirm": "Revoke every permission of \"{{name}}\"? It stays installed but needs re-authorization.",
+    "revokeAllDone": "All permissions revoked"
   },
   "files": {
     "badgeCancelled": "[Cancelled]",
@@ -440,7 +458,14 @@
     "linkRelay": "Via relay (punch failed; third-party or custom relay)",
     "linkFailed": "Connection failed (they were reachable before)",
     "linkOffline": "Offline",
-    "assistantBadge": "AI"
+    "assistantBadge": "AI",
+    "copyMyId": "Copy my friend ID",
+    "copyShareLink": "Copy share link",
+    "shareLinkCopied": "Share link copied — paste it to add you",
+    "emptyTitle": "No friends yet — three steps",
+    "emptyStep1": "Tap \"Add friend\" above or send them your friend ID",
+    "emptyStep2": "When they add you, accept the request on the left",
+    "emptyStep3": "Open the friend here and send the first message"
   },
   "groups": {
     "alreadyJoined": "You are already in this group",
@@ -502,7 +527,10 @@
     "uses1": "1 person",
     "uses5": "5 people",
     "usesMany": "Unlimited",
-    "you": "you"
+    "you": "you",
+    "emptyTitle": "No group chats yet",
+    "emptyStep1": "Create a group and invite friends, or",
+    "emptyStep2": "Join one with an invite code"
   },
   "login": {
     "accountNotSetup": "not set up",
@@ -601,7 +629,23 @@
     "version": "Version",
     "resideSuggestOne": "{{name}} suggests keeping the app resident: {{reason}}",
     "resideSuggestMany": "{{count}} plugins suggest keeping the app resident",
-    "resideSuggestTurnOn": "Turn on"
+    "resideSuggestTurnOn": "Turn on",
+    "testNotify": "Test system notification",
+    "testNotifyHint": "If you miss message alerts, test here to confirm the OS allows C-Chat notifications",
+    "testNotifyBtn": "Send test",
+    "testNotifyBody": "Test successful — message alerts look like this.",
+    "testNotifySent": "Test notification sent",
+    "autoBackup": "Automatic local backup",
+    "autoBackupHint": "Once a day on first login, keep an unencrypted local snapshot; last 5 kept",
+    "autoBackupOn": "Local snapshot saved: {{path}}",
+    "backupNow": "Back up now",
+    "updateTitle": "Updates",
+    "updateHint": "Current v{{version}} — check the latest Gitee release",
+    "checkUpdate": "Check for updates",
+    "upToDate": "You are on the latest v{{version}}",
+    "updateAvailable": "v{{version}} available — download page opened",
+    "updateAvailableToast": "v{{version}} is available — see Settings",
+    "updateCheckFailed": "Could not check for updates (network or no release yet)"
   },
   "setup": {
     "avatar": "Avatar",

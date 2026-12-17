@@ -832,6 +832,7 @@ pub async fn send_group_file<R: Runtime>(
         timestamp,
         msg_id,
         roster_version: group.roster_version,
+        reply_to: None,
         signature: String::new(),
         mentions: Vec::new(),
     };

@@ -22,6 +22,7 @@ import {
   type ProfileInfo,
   type SafetyCodeInfo,
   type TransferInfo,
+  type UpdateInfo,
 } from '../lib/api';
 
 export type Stage = 'loading' | 'error' | 'compliance' | 'setup' | 'login' | 'main';
@@ -150,8 +151,22 @@ interface AppStore {
   /** Muted group chats (chat ids): no desktop notification for plain
    *  messages — a mention of THIS account still forces one through. */
   mutedChats: string[];
+  /** Pinned conversations (chat ids), pinned first in the lists. */
+  pinnedChats: string[];
+  /** Per-chat composer drafts (survive switching chats and restarts). */
+  drafts: Record<string, string>;
+  /** Divider anchor when opening a chat that had unread messages. */
+  unreadDivider: { chatId: string; fromId: number } | null;
+  /** Latest release info when the silent startup check finds a newer build. */
+  updateInfo: UpdateInfo | null;
   /** Toggle a group chat's mute (persisted to localStorage). */
   toggleMuteChat: (chatId: string) => void;
+  /** Pin/unpin a conversation (pinned rows sort to the top). */
+  togglePinChat: (chatId: string) => void;
+  /** Save/clear a chat's draft (persisted per account). */
+  setDraft: (chatId: string, text: string) => void;
+  /** Silent startup update check (also callable from Settings). */
+  checkUpdate: () => Promise<UpdateInfo | null>;
   /** Developer mode: per-account, per-machine debugging stance. Read from the
    *  backend (the active profile's settings table), never from localStorage
    *  and never part of an export package. Reveals the telemetry panel entry
@@ -257,6 +272,32 @@ function loadMutedChats(): string[] {
   }
 }
 
+function loadPinnedChats(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem('cchat-pinned-chats') ?? '[]');
+    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function draftsKey(peerId: string) {
+  return `cchat-drafts-${peerId}`;
+}
+function loadDrafts(peerId: string): Record<string, string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(draftsKey(peerId)) ?? '{}');
+    if (!raw || typeof raw !== 'object') return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string' && v) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 // --- Unread persistence (P2-1) --------------------------------------------
 //
 // The unread map survives restarts: it lives in localStorage, keyed by the
@@ -320,6 +361,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
   rosterTick: 0,
   notifyContent: localStorage.getItem('cchat-notify-content') !== '0',
   mutedChats: loadMutedChats(),
+  pinnedChats: loadPinnedChats(),
+  drafts: {},
+  unreadDivider: null,
+  updateInfo: null,
+  togglePinChat: (chatId) => {
+    const next = get().pinnedChats.includes(chatId)
+      ? get().pinnedChats.filter((c) => c !== chatId)
+      : [...get().pinnedChats, chatId];
+    localStorage.setItem('cchat-pinned-chats', JSON.stringify(next));
+    set({ pinnedChats: next });
+  },
+  setDraft: (chatId, text) => {
+    const drafts = { ...get().drafts, [chatId]: text };
+    if (!text) delete drafts[chatId];
+    set({ drafts });
+    const peer = get().profile?.peer_id;
+    if (peer) {
+      try {
+        localStorage.setItem(draftsKey(peer), JSON.stringify(drafts));
+      } catch {
+        /* storage full — draft stays in memory */
+      }
+    }
+  },
+  checkUpdate: async () => {
+    try {
+      const info = await api.checkUpdate();
+      set({ updateInfo: info });
+      return info;
+    } catch {
+      return null;
+    }
+  },
   toggleMuteChat: (chatId) => {
     const next = get().mutedChats.includes(chatId)
       ? get().mutedChats.filter((c) => c !== chatId)
@@ -355,8 +429,16 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   setStage: (stage) => set({ stage }),
-  setProfile: (profile) =>
-    set({ profile, unread: loadPersistedUnread(profile.peer_id) }),
+  setProfile: (profile) => {
+    set({ profile, unread: loadPersistedUnread(profile.peer_id), drafts: loadDrafts(profile.peer_id), unreadDivider: null });
+    // Silent local snapshot (only if enabled in Settings) + release check.
+    api.autoBackupIfDue().catch(() => {});
+    void get().checkUpdate().then((info) => {
+      if (info?.has_update) {
+        get().showToast(i18n.t('settings.updateAvailableToast', { version: info.latest }), 'ok', 6000);
+      }
+    });
+  },
   setLanguage: (lang) => {
     localStorage.setItem('cchat-lang', lang);
     // Persist for the backend too (used to pick the preferred relay region)
@@ -511,15 +593,24 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   openChat: async (chat) => {
+    const unreadCount = get().unread[chat.id] ?? 0;
     set({ activeChat: chat });
     get().clearUnread(chat.id);
+    set({ unreadDivider: null });
     await get().loadMessages(chat.id);
+    if (unreadCount > 0) {
+      const list = get().messages[chat.id] ?? [];
+      const own = get().profile?.peer_id;
+      const incoming = list.filter((m) => m.sender_peer_id !== own);
+      const anchor = incoming.length >= unreadCount ? incoming[incoming.length - unreadCount] : incoming[0];
+      if (anchor) set({ unreadDivider: { chatId: chat.id, fromId: anchor.id } });
+    }
     if (chat.type === 'group') {
       get().loadReceipts(chat.id).catch(() => {});
     }
   },
 
-  closeChat: () => set({ activeChat: null }),
+  closeChat: () => set({ activeChat: null, unreadDivider: null }),
 
   loadMessages: async (chatId) => {
     try {
@@ -655,6 +746,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       receipts: {},
       safetyDialog: null,
       jumpTarget: null,
+      drafts: {},
+      unreadDivider: null,
       // Developer mode belongs to the account on this machine; switching or
       // logging out drops it until the next account's own switch is read.
       devMode: false,
@@ -672,6 +765,7 @@ const BASE_TITLE = 'C-Chat';
 
 function applyWindowTitle(unread: Record<string, number>) {
   const total = Object.values(unread).reduce((a, b) => a + b, 0);
+  api.setTrayUnread(total).catch(() => {});
   const title = total > 0 ? `${BASE_TITLE} (${total})` : BASE_TITLE;
   document.title = title;
   try {
@@ -922,6 +1016,18 @@ function registerEventHandlers(
       });
     },
   );
+
+  listenEvent<MessageRow>(EVENTS.messageUpdated, (row) => {
+    set((s) => {
+      const list = s.messages[row.chat_id];
+      if (!list) return {};
+      const has = list.some((m) => m.id === row.id);
+      const next = has
+        ? list.map((m) => (m.id === row.id ? row : m))
+        : [...list, row].sort((a, b) => a.id - b.id);
+      return { messages: { ...s.messages, [row.chat_id]: next } };
+    });
+  });
 
   listenEvent<FriendRow | null>(EVENTS.friendRequest, (req) => {
     get().refreshFriends();

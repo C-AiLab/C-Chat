@@ -42,6 +42,9 @@ pub const GROUP_RECEIPT: &str = "group-receipt";
 /// bubble into the compact "recalled" notice; the row itself is never
 /// deleted, only flagged and cleared.
 pub const MESSAGE_RECALLED: &str = "message-recalled";
+/// A message row changed in place: edited text or an attached reply snapshot.
+/// Payload is the full updated `MessageRow`; the frontend replaces the row.
+pub const MESSAGE_UPDATED: &str = "message-updated";
 /// Multi-account: lifecycle of a hot account switch. Phases: "preparing",
 /// "teardown", "done" (new account active), "failed" (aborted, previous
 /// state intact).

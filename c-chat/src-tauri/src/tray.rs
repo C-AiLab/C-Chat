@@ -144,6 +144,19 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEven
     }
 }
 
+/// Reflect the total unread count in the tray tooltip.
+pub fn set_unread<R: Runtime>(app: &tauri::AppHandle<R>, count: u32) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let resident = setting_now(app).unwrap_or(false);
+        let tip = if count > 0 {
+            format!("C-Chat ({count} 条未读){}", if resident { "（关窗后驻留）" } else { "" })
+        } else {
+            resident_tip(resident).to_string()
+        };
+        let _ = tray.set_tooltip(Some(&tip));
+    }
+}
+
 /// 前端把设置改了之后，让托盘菜单的勾跟着变（两边读同一张表，这里只补界面）。
 pub fn sync_menu<R: Runtime>(app: &tauri::AppHandle<R>, on: bool) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {

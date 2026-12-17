@@ -380,8 +380,16 @@ export default function ExtensionsSection() {
         });
         if (go) {
           try {
-            setList(await api.installExtensionZip(picked, true));
-            showToast(t('extensions.installDone'), 'ok');
+            const next = await api.installExtensionZip(picked, true);
+            setList(next);
+            const hasNewAsk = next.some((e) =>
+              e.permissions.some((p) => p.state === 'ask'),
+            );
+            showToast(
+              hasNewAsk ? t('extensions.newPermsUpgrade') : t('extensions.installDone'),
+              'ok',
+              hasNewAsk ? 6000 : undefined,
+            );
           } catch (e2) {
             showToast(String(e2), 'err');
           }
@@ -582,6 +590,25 @@ export default function ExtensionsSection() {
                 }}
               >
                 {auditFor[e.id] ? t('extensions.auditHide') : t('extensions.auditShow')}
+              </button>
+              <button
+                className="btn-chip ml-1 text-[10px] px-2 py-0.5 text-red-600 dark:text-red-400"
+                onClick={async () => {
+                  const ok = await confirm(t('extensions.revokeAllConfirm', { name: e.name }), {
+                    title: t('extensions.revokeAll'),
+                    kind: 'warning',
+                  });
+                  if (!ok) return;
+                  try {
+                    setList(await api.extRevokeAll(e.id));
+                    if (auditFor[e.id]) void showAudit(e.id);
+                    showToast(t('extensions.revokeAllDone'), 'ok');
+                  } catch (err) {
+                    showToast(String(err), 'err');
+                  }
+                }}
+              >
+                {t('extensions.revokeAll')}
               </button>
               {auditFor[e.id] && (
                 <div className="mt-1 max-h-40 overflow-auto rounded-lg bg-black/5 dark:bg-white/10 p-2 font-mono text-[10px] leading-relaxed space-y-0.5">

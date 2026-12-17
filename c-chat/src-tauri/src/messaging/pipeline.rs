@@ -220,6 +220,7 @@ mod tests {
             msg_id: msg_id.into(),
             mentions: Vec::new(),
             via: None,
+            reply_to: None,
         }
     }
 

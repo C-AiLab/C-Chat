@@ -82,6 +82,17 @@ export default function ExtensionFrame({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const [height, setHeight] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
+
+  // Safe mode: a view that never reaches `cc:ready` within 10 s counts as a
+  // startup failure. Three consecutive failures auto-disable the package
+  // backend-side (so a broken extension cannot keep breaking the client).
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => {
+      api.extReportFailure(extensionId).catch(() => {});
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [ready, extensionId]);
   /** The package folder moved on disk while this view was open (card 13). */
   const [stale, setStale] = useState(false);
   /** Bumped to remount the iframe — React reloads an iframe when its key
@@ -425,6 +436,7 @@ export default function ExtensionFrame({
       if (!data || typeof data !== 'object') return;
       if (data.type === 'cc:ready') {
         setReady(true);
+        api.extReportOk(extensionId).catch(() => {});
       } else if (data.type === 'cc:resize' && typeof data.height === 'number') {
         // A view may ask for room, within reason. It cannot ask for the window.
         setHeight(Math.min(MAX_H, Math.max(MIN_H, Math.round(data.height))));
