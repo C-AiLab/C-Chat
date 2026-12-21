@@ -887,6 +887,43 @@ export default function ChatWindow() {
   /** 卡 J：助手会话的右侧面板画工具表，而不是画布。 */
   const isAssistantChat = activeChat?.type === 'direct' && friend?.kind === 'assistant';
 
+  // 助手会话：先问后端"配好了没有"（地址、模型名、key 三样齐全才算 ready）。
+  // 没配好时不让消息发出去换回一句"收到：xxx"，而是停下来引导用户去设置；
+  // 从设置页回来（settingsOpen 变化）会重新读一次，配好立刻恢复聊天。
+  const openSettings = useAppStore((s) => s.openSettings);
+  const settingsOpen = useAppStore((s) => s.settingsOpen);
+  const [assistantReady, setAssistantReady] = useState<boolean | null>(null);
+  const [guideHit, setGuideHit] = useState(0);
+  const [guideFlash, setGuideFlash] = useState(false);
+  useEffect(() => {
+    if (!isAssistantChat) {
+      setAssistantReady(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getAssistantConfig()
+      .then((cfg) => {
+        if (cancelled) return;
+        const fallback = !!(cfg.base_url.trim() && cfg.model.trim() && cfg.has_key);
+        setAssistantReady(typeof cfg.ready === 'boolean' ? cfg.ready : fallback);
+      })
+      .catch(() => {
+        // 读不到配置时别把用户拦在门外：放行，让后端兜底回话。
+        if (!cancelled) setAssistantReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAssistantChat, activeChat?.id, settingsOpen]);
+  useEffect(() => {
+    if (!guideHit) return;
+    setGuideFlash(true);
+    const id = window.setTimeout(() => setGuideFlash(false), 1200);
+    return () => window.clearTimeout(id);
+  }, [guideHit]);
+  const assistantNeedsSetup = isAssistantChat && assistantReady === false;
+
   // --- Composer: data sources + interaction ------------------------------
 
   // Command registry (native + enabled plugin commands), refreshed per chat.
@@ -1286,6 +1323,13 @@ export default function ChatWindow() {
       }
       return;
     }
+    // 助手还没完成设置（接口地址 / 模型名 / API Key）：先引导去设置，不把
+    // 这条消息发出去换回一句"收到：xxx"。草稿原样留着，配好回来接着发。
+    if (assistantNeedsSetup) {
+      setGuideHit((n) => n + 1);
+      showToast(t('assistant.setupBlocked'), 'ok', 3500);
+      return;
+    }
     // Resolve the confirmed @-picks that survived editing into Peer IDs
     // (metadata.mentions; "all" = @所有人).
     const mentions: string[] = [];
@@ -1328,6 +1372,11 @@ export default function ChatWindow() {
    *  failure keeps it and shows the error again. */
   const retryFailedSend = async (f: FailedSend) => {
     if (!activeChat || sending) return;
+    if (assistantNeedsSetup) {
+      setGuideHit((n) => n + 1);
+      showToast(t('assistant.setupBlocked'), 'ok', 3500);
+      return;
+    }
     try {
       const row = await api.sendMessage(
         activeChat.id,
@@ -2063,7 +2112,7 @@ export default function ChatWindow() {
           </div>
         )}
 
-        {/* Reply / edit context bar, sitting right above the composer. */}
+{/* Reply / edit context bar, sitting right above the composer. */}
         {(replyTo || editing) && (
           <div className="mx-4 mb-1 flex items-center gap-2 rounded-xl border bg-surface/90 px-3 py-1.5 text-xs text-text-secondary backdrop-blur">
             <span className="shrink-0 font-medium text-primary">
@@ -2092,6 +2141,48 @@ export default function ChatWindow() {
             </button>
           </div>
         )}
+
+        {/* Assistant setup guide: shown while the local assistant has no
+            model configured. Sending is intercepted above and flashes this
+            card instead of posting a message that would only echo back. */}
+        {assistantNeedsSetup && (
+          <div
+            className={`mx-4 mb-1 rounded-xl border px-4 py-3 flex items-start gap-3 transition-all ${
+              guideFlash
+                ? 'border-primary bg-primary/10 ring-2 ring-primary/50'
+                : 'border-amber-500/50 bg-amber-500/5'
+            }`}
+          >
+            <span className="text-lg leading-none mt-0.5" aria-hidden>
+              ⚙️
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium">{t('assistant.setupTitle')}</p>
+              <p className="text-xs text-text-secondary mt-1">{t('assistant.setupHint')}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {[
+                  t('assistant.setupStepUrl'),
+                  t('assistant.setupStepModel'),
+                  t('assistant.setupStepKey'),
+                ].map((s, i) => (
+                  <span
+                    key={i}
+                    className="text-[11px] px-2 py-0.5 rounded-full bg-surface-alt text-text-secondary"
+                  >
+                    {i + 1}. {s}
+                  </span>
+                ))}
+              </div>
+            </div>
+            <button
+              className="btn-primary text-xs shrink-0"
+              onClick={() => openSettings('assistant')}
+            >
+              {t('assistant.setupAction')}
+            </button>
+          </div>
+        )}
+
         {/* Input. No background and no top border: the column wallpaper runs
             straight through, so the field below is glass on the canvas.
             relative: the shared suggest popover floats above the textarea

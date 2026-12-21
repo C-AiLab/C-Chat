@@ -51,6 +51,8 @@ export interface AssistantConfig {
   base_url: string;
   model: string;
   has_key: boolean;
+  /** 三样都齐且 key 解得开——后端与前端共用这把尺子，false 时先引导去设置。 */
+  ready: boolean;
 }
 
 /** A scheduled request to the local assistant (卡 B). */

@@ -50,6 +50,9 @@ pub struct Config {
     pub model: String,
     /// 只告诉前端"有没有"，永不回传 key 本身。
     pub has_key: bool,
+    /// 三样都齐、key 也解得开：现在真的能给模型发请求。
+    /// 前端靠它决定是直接放行消息，还是先引导用户完成设置。
+    pub ready: bool,
 }
 
 pub fn config(db: &Database, dir: &Path) -> Config {
@@ -57,7 +60,16 @@ pub fn config(db: &Database, dir: &Path) -> Config {
         base_url: crate::user::get_setting(db, BASE_URL_SETTING).unwrap_or_default(),
         model: crate::user::get_setting(db, MODEL_SETTING).unwrap_or_default(),
         has_key: dir.join(KEY_FILE).exists(),
+        ready: false,
     }
+}
+
+/// 带 `ready` 的完整配置：`ready` 和真正发请求时用的是同一把尺子
+/// （`ready()`），避免前端以为配好了、后端却仍然拒答。
+pub fn config_for(db: &Database, dir: &Path, identity: &Identity) -> Config {
+    let mut cfg = config(db, dir);
+    cfg.ready = ready(db, dir, identity).is_some();
+    cfg
 }
 
 /// 从 ed25519 身份种子派生存储密钥。
@@ -485,10 +497,16 @@ mod tests {
         let db = db(&dir);
         let id = identity(&dir);
         assert!(ready(&db, &dir, &id).is_none(), "什么都没配时不能用");
+        assert!(!config_for(&db, &dir, &id).ready, "没配好时前端要看到 ready=false");
         set_config(&db, &dir, &id, "", "m", Some("k")).unwrap();
         assert!(ready(&db, &dir, &id).is_none(), "缺地址不能用");
+        assert!(!config_for(&db, &dir, &id).ready);
+        set_config(&db, &dir, &id, "https://a.example.com/v1", "m", None).unwrap();
+        assert!(ready(&db, &dir, &id).is_none(), "缺 key 不能用");
+        assert!(!config_for(&db, &dir, &id).ready);
         set_config(&db, &dir, &id, "https://a.example.com/v1", "m", Some("k")).unwrap();
         assert!(ready(&db, &dir, &id).is_some());
+        assert!(config_for(&db, &dir, &id).ready, "三样齐了前端才放行");
     }
 
     /// 拿一个本地假服务端跑一次真实请求：验证路径、Bearer 头和解析。

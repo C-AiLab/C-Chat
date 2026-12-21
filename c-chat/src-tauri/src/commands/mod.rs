@@ -1453,7 +1453,7 @@ pub fn get_assistant_config(
     mgr: State<'_, Arc<AccountManager>>,
 ) -> crate::assistant::llm::Config {
     let state = mgr.current();
-    crate::assistant::llm::config(&state.db, &state.data_dir)
+    crate::assistant::llm::config_for(&state.db, &state.data_dir, &state.identity)
 }
 
 /// 保存配置。`api_key` 传 None = 只改地址/模型，保留已有 key；传空串 = 清掉。

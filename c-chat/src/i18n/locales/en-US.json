@@ -43,7 +43,14 @@
     "sendEmpty": "None of your friends can be ticked yet.",
     "sendRecent": "Recent sends",
     "sendNoRecent": "Nothing sent yet.",
-    "sendNobody": "Nobody ticked yet: the assistant cannot send messages for you."
+    "sendNobody": "Nobody ticked yet: the assistant cannot send messages for you.",
+    "setupTitle": "Finish setup to start chatting",
+    "setupHint": "The local assistant has no model configured yet. Fill in the API base URL, model name, and API key, then save. Your draft stays in the box.",
+    "setupStepUrl": "Base URL",
+    "setupStepModel": "Model name",
+    "setupStepKey": "API key",
+    "setupAction": "Finish setup",
+    "setupBlocked": "Finish setup first: fill in the base URL, model name, and API key."
   },
   "assistantTools": {
     "entry": "Tools",

@@ -43,7 +43,14 @@
     "sendEmpty": "你好友列表里还没有可勾选的人。",
     "sendRecent": "最近的代发",
     "sendNoRecent": "还没有代发记录。",
-    "sendNobody": "还没勾选任何人：助手现在不能替你发消息。"
+    "sendNobody": "还没勾选任何人：助手现在不能替你发消息。",
+    "setupTitle": "先完成设置，才能开始对话",
+    "setupHint": "本地助手还没配好模型。填好接口地址、模型名和 API Key 三样并保存，就能正常聊天；你打的字会留在输入框里。",
+    "setupStepUrl": "接口地址",
+    "setupStepModel": "模型名",
+    "setupStepKey": "API Key",
+    "setupAction": "去完成设置",
+    "setupBlocked": "先完成设置：填好接口地址、模型名和 API Key，再发消息。"
   },
   "assistantTools": {
     "entry": "工具",

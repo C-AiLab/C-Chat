@@ -143,6 +143,8 @@ interface AppStore {
   receipts: Record<string, Record<string, number>>;
   safetyDialog: SafetyCodeInfo | null;
   settingsOpen: boolean;
+  /** Which settings block to jump to when the modal opens (e.g. 'assistant'). */
+  settingsSection: string | null;
   toast: Toast | null;
   /** Bumped whenever a group roster op is applied; drives live member refetch. */
   rosterTick: number;
@@ -203,9 +205,9 @@ interface AppStore {
   /** Read the active account's developer-mode switch from the backend. */
   loadDevMode: () => Promise<void>;
   setSettingsOpen: (open: boolean) => void;
-  /** Open the settings modal. (The "plugins" section was removed with the
-   *  plugin subsystem — docs/PLUGIN_EXCISION.md.) */
-  openSettings: () => void;
+  /** Open the settings modal, optionally landing on a specific block
+   *  ('assistant' scrolls to and focuses the AI assistant model config). */
+  openSettings: (section?: string) => void;
   /** Open a chat and land on a specific message row (global search hit).
    *  Loads history pages upward until the row is present; the ChatWindow
    *  performs the actual scroll + flash once the element exists. */
@@ -354,6 +356,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   receipts: {},
   safetyDialog: null,
   settingsOpen: false,
+  settingsSection: null,
   toast: null,
   rosterTick: 0,
   notifyContent: localStorage.getItem('cchat-notify-content') !== '0',
@@ -483,8 +486,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
       set({ devMode: false });
     }
   },
-  setSettingsOpen: (open) => set({ settingsOpen: open }),
-  openSettings: () => set({ settingsOpen: true }),
+  setSettingsOpen: (open) =>
+    set((s) => ({ settingsOpen: open, settingsSection: open ? s.settingsSection : null })),
+  openSettings: (section) => set({ settingsOpen: true, settingsSection: section ?? null }),
   clearJumpTarget: () => set({ jumpTarget: null }),
   jumpToMessage: async (chat, messageId) => {
     // Generation guard: a newer jump (or an account reset) invalidates any

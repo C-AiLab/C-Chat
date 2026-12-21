@@ -40,6 +40,13 @@ pub mod tools;
 /// 好友栏里显示的默认名字（可被 `assistant_name` 设置覆盖）。
 pub const DEFAULT_NAME: &str = "本地助手";
 
+/// 还没完成设置（接口地址 / 模型名 / API Key 没配齐）时，助手给用户的回话。
+///
+/// 不再回显"收到：xxx"——那句话看着像在正常工作，其实什么都没干，用户也
+/// 不知道下一步该去哪。改成一条明确的引导：说清楚缺的是什么、入口在哪。
+pub const SETUP_GUIDE_REPLY: &str =
+    "（还没完成设置）请打开「设置 → AI 助手」，填好接口地址、模型名和 API Key，保存后再发消息给我。";
+
 /// 助手私钥落在账户目录下，和 `identity.key` 平级但互不相干。
 pub const KEY_FILE: &str = "assistant.key";
 
@@ -366,9 +373,10 @@ pub async fn on_scheduled<R: Runtime>(
 
 /// 唯一的"说什么"的地方。
 ///
-/// 配好 key 就走模型；没配就回显 —— 回显不是敷衍，是"装完就能对话"的底线：
-/// 设置页还没填东西的时候，用户至少应该看到自己说的话被收到了，而不是一个
-/// 永远不回的空白会话。
+/// 配好 key 就走模型；没配就回一条完成设置的引导，而不是假装收到的回显。
+/// 前端在单聊里会提前拦下发往未配置助手的消息并展示设置卡片；这里兜住
+/// 群聊、定时任务、旧客户端等绕过前端的入口——哪里都不能用"收到：xxx"
+/// 假装一切正常。
 async fn respond<R: Runtime>(
     state: &Arc<AppState>,
     app: &tauri::AppHandle<R>,
@@ -386,7 +394,7 @@ async fn respond<R: Runtime>(
     let Some((base_url, model, key)) =
         llm::ready(&state.db, &state.data_dir, &state.identity)
     else {
-        return format!("收到：{trimmed}");
+        return SETUP_GUIDE_REPLY.to_string();
     };
 
     // 卡 D：这段对话的最近若干轮 + 当轮这一句。当轮那句话已经落库了（发送路径
@@ -702,7 +710,9 @@ mod route_tests {
             .iter()
             .find(|m| m.sender_peer_id == peer)
             .unwrap();
-        assert_eq!(reply.content, "收到：你好");
+        assert_eq!(reply.content, SETUP_GUIDE_REPLY, "没完成设置时要引导用户去设置，而不是回显");
+        assert!(reply.content.contains("AI 助手"), "引导里要说清入口在哪");
+        assert!(!reply.content.contains("收到："), "不能再假装收到");
         assert!(!reply.is_sent, "对用户来说是收到的");
         assert_eq!(reply.sender_username, DEFAULT_NAME);
         assert_eq!(reply.chat_type, "direct");
@@ -766,7 +776,7 @@ mod route_tests {
             .iter()
             .find(|m| m.chat_type == "group" && m.sender_peer_id != state.peer_id_str)
             .unwrap();
-        assert_eq!(reply.content, "收到：群里有人吗");
+        assert_eq!(reply.content, SETUP_GUIDE_REPLY, "群里没配好也先引导去设置");
         assert_eq!(reply.chat_id, topic);
     }
 
@@ -813,7 +823,7 @@ mod route_tests {
         let rows = crate::messaging::get_messages(&state.db, &peer, 50, 0);
         let fired = rows
             .iter()
-            .filter(|m| m.sender_peer_id == peer && m.content == "收到：早报正文")
+            .filter(|m| m.sender_peer_id == peer && m.content == SETUP_GUIDE_REPLY)
             .count();
         assert_eq!(fired, 1, "同一班只能发一次");
 

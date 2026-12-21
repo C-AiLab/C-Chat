@@ -1,6 +1,6 @@
 // Settings modal: language, dark mode, avatar change, relay server, about
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getVersion } from '@tauri-apps/api/app';
 import { confirm, open, save } from '@tauri-apps/plugin-dialog';
@@ -61,6 +61,7 @@ export default function SettingsModal() {
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const showToast = useAppStore((s) => s.showToast);
+const settingsSection = useAppStore((s) => s.settingsSection);
 
   // Turning developer mode ON is the one thing that needs an explicit
   // confirmation; turning it off restores everything and needs none.
@@ -120,6 +121,10 @@ export default function SettingsModal() {
   const [aiKey, setAiKey] = useState('');
   const [aiHasKey, setAiHasKey] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
+  // 「去完成设置」跳过来时，滚动到模型配置并高亮，光标直接落在接口地址上。
+  const aiSectionRef = useRef<HTMLDivElement>(null);
+  const aiBaseRef = useRef<HTMLInputElement>(null);
+  const [aiHighlight, setAiHighlight] = useState(false);
   // 卡 H：代发白名单。空数组 = 谁都不许，界面上要说清楚这件事，别让它
   // 看起来像"还没加载完"。
   const [sendTo, setSendTo] = useState<string[]>([]);
@@ -217,6 +222,22 @@ export default function SettingsModal() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
+
+  // 从助手引导卡片点「去完成设置」进来：滚到模型配置区并高亮几秒。
+  useEffect(() => {
+    if (!open_ || settingsSection !== 'assistant' || !profile) return;
+    let off = 0;
+    const timer = window.setTimeout(() => {
+      aiSectionRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      aiBaseRef.current?.focus({ preventScroll: true });
+      setAiHighlight(true);
+      off = window.setTimeout(() => setAiHighlight(false), 1800);
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(off);
+    };
+  }, [open_, settingsSection, profile]);
 
   // 这三个输入框的 Ctrl+V 由宿主自己读剪贴板，而不是交给 WebView。
   // 原因很具体：WebView 的粘贴偶尔会交出一份旧快照，于是"刚复制的 URL"
@@ -509,11 +530,17 @@ export default function SettingsModal() {
           </div>
 
           {/* Local assistant: model endpoint (卡 C) */}
-          <div>
+          <div
+            ref={aiSectionRef}
+            className={`rounded-xl transition-all ${
+              aiHighlight ? 'ring-2 ring-primary ring-offset-4 ring-offset-transparent' : ''
+            }`}
+          >
             <h3 className="text-sm font-medium mb-1">{t('assistant.modelSection')}</h3>
             <p className="text-[11px] text-text-secondary mb-2">{t('assistant.modelHint')}</p>
             <div className="space-y-2">
               <input
+                ref={aiBaseRef}
                 className="input-field text-xs w-full"
                 value={aiBaseUrl}
                 onChange={(e) => setAiBaseUrl(e.target.value)}
