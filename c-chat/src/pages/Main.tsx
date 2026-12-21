@@ -16,7 +16,6 @@ import AssistantTasksDialog from '../components/AssistantTasksDialog';
 import AccountSwitcher from '../components/AccountSwitcher';
 import ExtensionSidebar, { type SidebarViewItem } from '../components/ExtensionSidebar';
 import ExtensionFrame from '../components/ExtensionFrame';
-import { useIsMobile } from '../lib/useIsMobile';
 
 const FALLBACK_KEYS: Record<string, string> = {
   empty: 'settings.relayFallbackEmpty',
@@ -42,8 +41,6 @@ export default function Main() {
   );
   const markAllRead = useAppStore((s) => s.markAllRead);
   const refreshNetStatus = useAppStore((s) => s.refreshNetStatus);
-  const activeChat = useAppStore((s) => s.activeChat);
-  const isMobile = useIsMobile();
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const [tab, setTab] = useState<'friends' | 'groups' | 'ext'>('friends');
@@ -175,7 +172,7 @@ export default function Main() {
   }, [refreshNetStatus]);
 
   return (
-    <div className="h-full flex flex-col">
+    <div className="h-screen flex flex-col">
       {/* Global search strip: spans the whole window, above the sidebar
           AND the chat area — results pop up as a centered card below it.
           (Formerly mounted through the window.titlebar.center slot;
@@ -198,14 +195,8 @@ export default function Main() {
       )}
 
       <div className="flex flex-1 min-h-0">
-        {/* Sidebar. On phones the two columns become one pane at a time:
-            the list fills the screen until a chat is opened, then the chat
-            takes over (its header carries the back button). */}
-        <aside
-          className={`panel border-r flex flex-col shrink-0 ${
-            isMobile ? (activeChat ? 'hidden' : 'flex-1 w-full !border-r-0') : 'w-72'
-          }`}
-        >
+        {/* Sidebar */}
+        <aside className="panel w-72 border-r flex flex-col shrink-0">
           {/* Profile header */}
           <div className="p-3 flex items-center gap-2.5 border-b">
             <Avatar
@@ -315,11 +306,7 @@ export default function Main() {
 
         {/* Work area: chat plus any `tab` views. With no tab views this is
             exactly the single-pane chat it has always been. */}
-        <main
-          className={`flex-1 flex min-w-0 flex-col min-h-0 ${
-            isMobile && !activeChat ? 'hidden' : ''
-          }`}
-        >
+        <main className="flex-1 flex min-w-0 flex-col min-h-0">
           {tabViews.length > 0 && (
             <div className="flex items-center gap-1 px-3 py-1.5 border-b overflow-x-auto shrink-0">
               <button

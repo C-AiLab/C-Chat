@@ -3,32 +3,6 @@
 @tailwind utilities;
 
 @layer base {
-
-  /* Full-height shell + iOS safe areas.
-     `#root` takes the whole window (100%), and its padding keeps content out
-     from under the notch / home indicator; on desktop every env() is 0 so this
-     is indistinguishable from the old 100vh screens. Pages use h-full (not
-     h-screen) so they fill exactly this box. */
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-  #root {
-    box-sizing: border-box;
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-right: env(safe-area-inset-right, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    padding-left: env(safe-area-inset-left, 0px);
-  }
-  body {
-    overscroll-behavior: none;
-    -webkit-tap-highlight-color: transparent;
-  }
-  /* Phone chat header: toolbar chips never squash, the row scrolls instead. */
-  .chat-header > button {
-    flex-shrink: 0;
-  }
   :root {
     --color-primary: 59 130 246;      /* blue-500 (default theme) */
     --color-accent: 99 102 241;       /* indigo-500 */

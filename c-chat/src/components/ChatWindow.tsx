@@ -21,7 +21,6 @@ import ExtensionFrame from './ExtensionFrame';
 import SuggestPopover, { type SuggestItem } from './SuggestPopover';
 import ForwardPicker from './ForwardPicker';
 import AssistantToolsPanel from './AssistantToolsPanel';
-import { useIsMobile } from '../lib/useIsMobile';
 
 interface CtxMenu {
   x: number;
@@ -520,7 +519,7 @@ function MessageBubble({
           {/* Trailing actions: quiet gray line icons, revealed on hover.
               Copy and forward only exist for text rows (there is no text
               payload to copy elsewhere); details is dev-mode only. */}
-          <span className="ml-0.5 flex items-center gap-0.5 transition-opacity duration-150 opacity-100 md:opacity-0 md:group-hover:opacity-100">
+<span className="ml-0.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
             <button
               className="rounded-md p-1 transition-colors hover:bg-surface-alt hover:text-text-secondary"
               title={t('chat.replyAction')}
@@ -606,8 +605,6 @@ export default function ChatWindow() {
   const historyExhausted = useAppStore((s) => s.historyExhausted);
   const loadOlder = useAppStore((s) => s.loadOlder);
   const loadMessages = useAppStore((s) => s.loadMessages);
-  const closeChat = useAppStore((s) => s.closeChat);
-  const isMobile = useIsMobile();
   const devMode = useAppStore((s) => s.devMode);
   const toggleMuteChat = useAppStore((s) => s.toggleMuteChat);
   const chatMuted = useAppStore((s) => !!s.activeChat && s.mutedChats.includes(s.activeChat.id));
@@ -1789,38 +1786,22 @@ export default function ChatWindow() {
           `canvas-wash` is the only background in here — header, stream and
           composer all stay transparent on purpose. */}
       <div className="canvas-wash relative flex flex-1 flex-col min-w-0">
-        {dragOver && (
+{dragOver && (
           <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center rounded-inherit bg-primary/10 backdrop-blur-[1px]">
             <div className="rounded-2xl border-2 border-dashed border-primary bg-surface/90 px-6 py-4 text-sm font-medium text-primary shadow">
               {t('chat.dropToSend')}
             </div>
           </div>
         )}
-        {/* Header. On phones it grows a back button (the sidebar is hidden
-            while a chat is open) and scrolls sideways instead of wrapping
-            when a group has many toolbar chips. */}
-        <div
-          className={`border-b flex items-center gap-3 shrink-0 ${
-            isMobile ? 'chat-header px-3 py-2 min-h-16 overflow-x-auto' : 'h-16 px-5'
-          }`}
-        >
-          {isMobile && (
-            <button
-              className="btn-secondary !px-2 !py-1 text-base shrink-0"
-              aria-label={t('common.back')}
-              title={t('common.back')}
-              onClick={() => closeChat()}
-            >
-              ←
-            </button>
-          )}
+        {/* Header */}
+        <div className="h-16 border-b flex items-center px-5 gap-3 shrink-0">
           <Avatar
             type={activeChat.type === 'direct' ? friend?.avatar_type : undefined}
             data={activeChat.type === 'direct' ? friend?.avatar_data : undefined}
             name={activeChat.name}
             size={38}
           />
-          <div className={`min-w-0 flex-1 ${isMobile ? 'min-w-[6rem]' : ''}`}>
+          <div className="min-w-0 flex-1">
             <h2 className="font-semibold truncate">{activeChat.name}</h2>
             {activeChat.type === 'direct' && (
               <p className="text-xs text-text-secondary flex items-center gap-1">
@@ -1891,15 +1872,13 @@ export default function ChatWindow() {
               ◉ {c.room.title}
             </button>
           ))}
-          {!isMobile && (
-            <button
-              className="btn-secondary text-xs !px-2.5 !py-1.5"
-              onClick={exportChat}
-              title={t('chat.exportTitle')}
-            >
-              💾
-            </button>
-          )}
+          <button
+            className="btn-secondary text-xs !px-2.5 !py-1.5"
+            onClick={exportChat}
+            title={t('chat.exportTitle')}
+          >
+            💾
+          </button>
           {!selectMode && list.length > 0 && (
             <button
               className="btn-secondary text-xs !px-2.5 !py-1.5"

@@ -27,7 +27,6 @@
         }
       ]
     },
-    "clipboard-manager:default",
     "opener:default",
     "opener:allow-open-path",
     "notification:default"

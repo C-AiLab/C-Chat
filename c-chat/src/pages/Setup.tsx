@@ -109,7 +109,7 @@ export default function Setup() {
       : { type: 'pixel', data: pixel };
 
   return (
-    <div className="h-full overflow-y-auto bg-surface-alt">
+    <div className="h-screen overflow-y-auto bg-surface-alt">
       <div className="min-h-full flex items-center justify-center p-4">
         <div className="card w-full max-w-md p-6">
           {/* Header */}

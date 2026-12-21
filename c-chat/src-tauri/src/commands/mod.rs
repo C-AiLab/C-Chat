@@ -1311,8 +1311,7 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Mirror the total unread count into the tray tooltip (desktop only; mobile
-/// tray is a no-op).
+/// Mirror the total unread count into the tray tooltip.
 #[tauri::command]
 pub fn set_tray_unread(app: tauri::AppHandle, count: u32) {
     crate::tray::set_unread(&app, count);

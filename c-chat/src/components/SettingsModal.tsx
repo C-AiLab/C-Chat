@@ -13,7 +13,6 @@ import { useAppStore, type ThemeColor } from '../stores/appStore';
 import Avatar from './Avatar';
 import PixelArtEditor from './PixelArtEditor';
 import ConfigPortability, { collectUiPrefs } from './ConfigPortability';
-import { useIsMobile } from '../lib/useIsMobile';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
 import LaunchPrograms from './LaunchPrograms';
@@ -62,7 +61,6 @@ export default function SettingsModal() {
   const devMode = useAppStore((s) => s.devMode);
   const toggleDevMode = useAppStore((s) => s.toggleDevMode);
   const showToast = useAppStore((s) => s.showToast);
-  const isMobile = useIsMobile();
 
   // Turning developer mode ON is the one thing that needs an explicit
   // confirmation; turning it off restores everything and needs none.
@@ -621,80 +619,72 @@ export default function SettingsModal() {
             </div>
           </div>
 
-          {/* 卡 K：外部程序 + 卡 F：托盘常驻 —— 都是桌面专属能力，手机上没有
-              对应物（应用退后台由系统接管），这两块不出现。 */}
-          {!isMobile && (
-            <>
-            {/* 卡 K：外部程序（宿主动词，插件没有入口） */}
-            <LaunchPrograms />
+          {/* 卡 K：外部程序（宿主动词，插件没有入口） */}
+          <LaunchPrograms />
 
-            {/* 卡 F：后台常驻 */}
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="text-sm font-medium">{t('settings.reside')}</h3>
-                <p className="text-[11px] text-text-secondary mt-0.5">
-                  {t('settings.resideHint')}
-                </p>
-              </div>
-              <button
-                className={`w-11 h-6 mt-0.5 rounded-full transition-colors relative shrink-0 ${
-                  reside ? 'bg-primary' : 'bg-border'
-                }`}
-                role="switch"
-                aria-checked={reside}
-                onClick={toggleReside}
-              >
-                <span
-                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
-                    reside ? 'left-[22px]' : 'left-0.5'
-                  }`}
-                />
-              </button>
+          {/* 卡 F：后台常驻 */}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-medium">{t('settings.reside')}</h3>
+              <p className="text-[11px] text-text-secondary mt-0.5">
+                {t('settings.resideHint')}
+              </p>
             </div>
-            {/* 建议行：一个包就点名道姓说清理由；多个包先给个数，点开再看到底是谁
-                在劝、劝的理由。开关就在上面，按钮等于用户自己拨一下 —— 它不是
-                安装流程的一部分，也不弹窗。 */}
-            {suggestions.length > 0 && (
-              <div className="-mt-1 ml-0 text-[11px] text-text-secondary">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {suggestions.length === 1 ? (
-                    <span className="truncate">
-                      {t('settings.resideSuggestOne', {
-                        name: suggestions[0].name,
-                        reason: suggestions[0].reason,
-                      })}
-                    </span>
-                  ) : (
-                    <button
-                      className="flex items-center gap-1 hover:text-text-primary transition-colors"
-                      aria-expanded={suggestOpen}
-                      onClick={() => setSuggestOpen((v) => !v)}
-                    >
-                      <span>{t('settings.resideSuggestMany', { count: suggestions.length })}</span>
-                      <span className="text-[9px] opacity-70">{suggestOpen ? '▾' : '▸'}</span>
-                    </button>
-                  )}
-                  {!reside && (
-                    <button className="btn-chip text-[10px] !px-2 !py-0.5" onClick={toggleReside}>
-                      {t('settings.resideSuggestTurnOn')}
-                    </button>
-                  )}
-                </div>
-                {suggestions.length > 1 && suggestOpen && (
-                  <ul className="mt-1 space-y-0.5 pl-1">
-                    {suggestions.map((s) => (
-                      <li key={s.name} className="flex gap-1.5">
-                        <span className="text-text-primary shrink-0">{s.name}</span>
-                        <span className="truncate">{s.reason}</span>
-                      </li>
-                    ))}
-                  </ul>
+            <button
+              className={`w-11 h-6 mt-0.5 rounded-full transition-colors relative shrink-0 ${
+                reside ? 'bg-primary' : 'bg-border'
+              }`}
+              role="switch"
+              aria-checked={reside}
+              onClick={toggleReside}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
+                  reside ? 'left-[22px]' : 'left-0.5'
+                }`}
+              />
+            </button>
+          </div>
+          {/* 建议行：一个包就点名道姓说清理由；多个包先给个数，点开再看到底是谁
+              在劝、劝的理由。开关就在上面，按钮等于用户自己拨一下 —— 它不是
+              安装流程的一部分，也不弹窗。 */}
+          {suggestions.length > 0 && (
+            <div className="-mt-1 ml-0 text-[11px] text-text-secondary">
+              <div className="flex items-center gap-2 flex-wrap">
+                {suggestions.length === 1 ? (
+                  <span className="truncate">
+                    {t('settings.resideSuggestOne', {
+                      name: suggestions[0].name,
+                      reason: suggestions[0].reason,
+                    })}
+                  </span>
+                ) : (
+                  <button
+                    className="flex items-center gap-1 hover:text-text-primary transition-colors"
+                    aria-expanded={suggestOpen}
+                    onClick={() => setSuggestOpen((v) => !v)}
+                  >
+                    <span>{t('settings.resideSuggestMany', { count: suggestions.length })}</span>
+                    <span className="text-[9px] opacity-70">{suggestOpen ? '▾' : '▸'}</span>
+                  </button>
+                )}
+                {!reside && (
+                  <button className="btn-chip text-[10px] !px-2 !py-0.5" onClick={toggleReside}>
+                    {t('settings.resideSuggestTurnOn')}
+                  </button>
                 )}
               </div>
-            )}
-
-
-            </>
+              {suggestions.length > 1 && suggestOpen && (
+                <ul className="mt-1 space-y-0.5 pl-1">
+                  {suggestions.map((s) => (
+                    <li key={s.name} className="flex gap-1.5">
+                      <span className="text-text-primary shrink-0">{s.name}</span>
+                      <span className="truncate">{s.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
 
           {/* Dark mode */}

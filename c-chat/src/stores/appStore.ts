@@ -224,9 +224,6 @@ interface AppStore {
   /** 「全部跳过」——清零所有待处理任务。 */
   assistantSkipAllTasks: () => Promise<void>;
   openChat: (chat: ActiveChat) => Promise<void>;
-  /** Close the open conversation (mobile back button; desktop keeps the
-   *  empty-state pane). */
-  closeChat: () => void;
   loadMessages: (chatId: string) => Promise<void>;
   /** Prepend one older history page to a chat (infinite scroll upward). */
   loadOlder: (chatId: string) => Promise<void>;
@@ -610,9 +607,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 
-  closeChat: () => set({ activeChat: null, unreadDivider: null }),
-
-  loadMessages: async (chatId) => {
+loadMessages: async (chatId) => {
     try {
       // Backend returns newest-first; reverse for chronological display
       const rows = await api.getMessages(chatId, HISTORY_PAGE_SIZE, 0);

@@ -3,25 +3,21 @@ name = "c-chat"
 version = "0.9.0"
 edition = "2021"
 
-# The shipped executable must be named main.exe (see PRD deliverables).
-# Mobile builds (Tauri iOS/Android) link against the library target instead;
-# the `main` binary stays the desktop entry point.
+# The shipped executable must be named main.exe (see PRD deliverables)
 [[bin]]
 name = "main"
 path = "src/main.rs"
 
-[lib]
-name = "c_chat_lib"
-path = "src/lib.rs"
-crate-type = ["staticlib", "cdylib", "rlib"]
-
 [dependencies]
-tauri = { version = "2", features = ["custom-protocol", "test"] }
-tauri-plugin-clipboard-manager = "2"
+# Card 22: clipboard:write. arboard is pure-Rust on X11 and Windows, so an
+# extension door does not add a system library to the build.
+arboard = "3"
+tauri = { version = "2", features = ["custom-protocol", "tray-icon", "test"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
@@ -69,18 +65,6 @@ reqwest = { version = "0.13", default-features = false, features = [
     "rustls",
     "charset",
 ] }
-
-# Desktop-only pieces. None of these exist on iOS/Android:
-#   * tray-icon        — no system tray on mobile
-#   * single-instance  — the OS already keeps one app instance per sandbox
-#   * arboard          — desktop clipboard library; mobile uses
-#                        tauri-plugin-clipboard-manager instead
-[target.'cfg(not(any(target_os = "ios", target_os = "android")))'.dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2"
-# Card 22: clipboard:write. arboard is pure-Rust on X11 and Windows, so an
-# extension door does not add a system library to the build.
-arboard = "3"
 
 [dev-dependencies]
 # Inline WAT fixtures for the sandbox tests (no external wasm toolchain).

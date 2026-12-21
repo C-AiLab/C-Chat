@@ -127,7 +127,7 @@ export default function Login() {
   const isSwitch = selected !== null && !selected.is_active;
 
   return (
-    <div className="relative flex h-full items-center justify-center bg-surface-alt px-6">
+    <div className="relative flex h-screen items-center justify-center bg-surface-alt px-6">
       {/* Ambient glow behind the borderless composition */}
       <div
         aria-hidden

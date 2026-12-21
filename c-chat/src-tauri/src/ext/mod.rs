@@ -1062,14 +1062,6 @@ pub fn attach_ask_window(app: &tauri::AppHandle) {
     let _ = ask_window().set(app.clone());
 }
 
-/// The process-wide app handle, once `attach_ask_window` has run. Mobile
-/// pieces that have no `AppHandle` parameter (the clipboard bridge) read it
-/// from here instead of threading a handle through every door.
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub(crate) fn host_handle() -> Option<&'static tauri::AppHandle> {
-    ask_window().get()
-}
-
 /// Answer a waiting question. `allow` = this once, `always` = stop asking,
 /// anything else = no.
 ///
