@@ -164,6 +164,8 @@ export default function SettingsModal() {
           setAutoBackup(autoBk === '1');
         })
         .catch(() => {});
+      // Phone lite mode: only basic settings are loaded; no plugins/assistant.
+      if (!isMobile) {
       api
         .listExtensions()
         .then((list) => {
@@ -216,6 +218,7 @@ export default function SettingsModal() {
         .getAssistantActions(10)
         .then(setSendActions)
         .catch(() => setSendActions([]));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
@@ -510,6 +513,9 @@ export default function SettingsModal() {
             </div>
           </div>
 
+          {/* Local assistant + send whitelist/audit: desktop automation, hidden in phone lite mode. */}
+          {!isMobile && (
+            <>
           {/* Local assistant: model endpoint (卡 C) */}
           <div>
             <h3 className="text-sm font-medium mb-1">{t('assistant.modelSection')}</h3>
@@ -620,6 +626,8 @@ export default function SettingsModal() {
               )}
             </div>
           </div>
+            </>
+          )}
 
           {/* 卡 K：外部程序 + 卡 F：托盘常驻 —— 都是桌面专属能力，手机上没有
               对应物（应用退后台由系统接管），这两块不出现。 */}
@@ -713,7 +721,8 @@ export default function SettingsModal() {
             </button>
           </div>
 
-          {/* Appearance: theme color + material */}
+          {/* Appearance: theme color + material (desktop only) */}
+          {!isMobile && (
           <div>
             <h3 className="text-sm font-medium mb-2.5">{t('settings.appearance')}</h3>
 
@@ -747,6 +756,7 @@ export default function SettingsModal() {
                 floating layer are both always on (globals.css owns the
                 recipe), so there is nothing here to toggle. */}
           </div>
+          )}
 
           {/* Notification privacy */}
           <div className="flex items-center justify-between">
@@ -767,7 +777,8 @@ export default function SettingsModal() {
             </button>
           </div>
 
-          {/* Developer mode: hover telemetry entry points on chat messages */}
+          {/* Developer mode: hover telemetry entry points on chat messages (desktop only) */}
+          {!isMobile && (
           <div className="flex items-center justify-between">
             <div className="pr-3">
               <h3 className="text-sm font-medium">{t('settings.devMode')}</h3>
@@ -785,8 +796,10 @@ export default function SettingsModal() {
               />
             </button>
           </div>
+          )}
 
-          {/* Notifications test, local auto-backup, update check */}
+          {/* Notifications test, local auto-backup, update check (desktop only) */}
+          {!isMobile && (
           <div className="rounded-xl border p-3.5 space-y-3">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -831,6 +844,7 @@ export default function SettingsModal() {
               </button>
             </div>
           </div>
+          )}
 
           {/* Avatar */}
           <div>
@@ -866,6 +880,9 @@ export default function SettingsModal() {
             )}
           </div>
 
+          {/* Data backup + extensions + config packages + relay: desktop only. */}
+          {!isMobile && (
+            <>
           {/* Data backup */}
           <div>
             <h3 className="text-sm font-medium mb-2">{t('backup.title')}</h3>
@@ -1011,6 +1028,8 @@ export default function SettingsModal() {
               </p>
             </div>
           </div>
+            </>
+          )}
 
           {/* About (P1): live version, Gitee repository link, MIT license */}
           <div className="border-t pt-4">

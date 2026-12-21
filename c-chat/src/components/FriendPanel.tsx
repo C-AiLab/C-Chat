@@ -6,6 +6,7 @@ import { confirm } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
 import { useAppStore } from '../stores/appStore';
 import Avatar from './Avatar';
+import { useIsMobile } from '../lib/useIsMobile';
 
 /**
  * One dot per friend, its colour is the transport's own verdict — the same
@@ -33,6 +34,7 @@ const LINK_KEY: Record<string, string> = {
 
 export default function FriendPanel() {
   const { t } = useTranslation();
+  const isMobile = useIsMobile();
   const friends = useAppStore((s) => s.friends);
   const discovered = useAppStore((s) => s.discovered);
   const profile = useAppStore((s) => s.profile);
@@ -50,12 +52,13 @@ export default function FriendPanel() {
   const [addingPeer, setAddingPeer] = useState('');
 
   const accepted = useMemo(() => {
-    const list = friends.filter((f) => f.is_accepted);
+    // Phone lite mode: only real people, no built-in assistant.
+    const list = friends.filter((f) => f.is_accepted && (!isMobile || f.kind !== 'assistant'));
     return [...list].sort(
       (a, b) =>
         Number(pinnedChats.includes(b.peer_id)) - Number(pinnedChats.includes(a.peer_id)),
     );
-  }, [friends, pinnedChats]);
+  }, [friends, pinnedChats, isMobile]);
   const incoming = friends.filter((f) => f.is_incoming && !f.is_accepted);
   // A pending non-incoming row IS an outgoing request, even after a Hello
   // filled in the peer's username — do not filter on `username === ''`, that
