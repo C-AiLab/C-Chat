@@ -423,6 +423,17 @@ fn persist_manifest(
     dir: &Path,
 ) -> Result<(), String> {
     let dir_str = dir.display().to_string();
+    // Upgrade detection has to look at the registry BEFORE the upsert below:
+    // after it, every scan looks like a registered package (including the
+    // first install) and every declared door would be treated as new.
+    let is_upgrade = db
+        .query_row(
+            "SELECT version FROM plugins WHERE id = ?1",
+            rusqlite::params![manifest.id],
+            |r| r.get::<_, String>(0),
+        )
+        .map(|v: String| !v.is_empty())
+        .unwrap_or(false);
     // A healthy package clears last run's fault note but must NOT flip the
     // user's enabled/disabled choice: that is theirs, not the scanner's.
     db.execute(
@@ -450,14 +461,6 @@ fn persist_manifest(
     // now declares a permission with no existing grant row is asking for
     // something NEW. New doors never inherit a default "allow" — per-call
     // doors start at `ask` (confirm on next use), host-chrome doors at `deny`.
-    let is_upgrade = db
-        .query_row(
-            "SELECT version FROM plugins WHERE id = ?1",
-            rusqlite::params![manifest.id],
-            |r| r.get::<_, String>(0),
-        )
-        .map(|v| !v.is_empty())
-        .unwrap_or(false);
     for perm in &declared {
         let had_row = db
             .exists(

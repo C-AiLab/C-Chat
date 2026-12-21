@@ -501,7 +501,7 @@ mod tests {
         set_config(&db, &dir, &id, "", "m", Some("k")).unwrap();
         assert!(ready(&db, &dir, &id).is_none(), "缺地址不能用");
         assert!(!config_for(&db, &dir, &id).ready);
-        set_config(&db, &dir, &id, "https://a.example.com/v1", "m", None).unwrap();
+        set_config(&db, &dir, &id, "https://a.example.com/v1", "m", Some("")).unwrap();
         assert!(ready(&db, &dir, &id).is_none(), "缺 key 不能用");
         assert!(!config_for(&db, &dir, &id).ready);
         set_config(&db, &dir, &id, "https://a.example.com/v1", "m", Some("k")).unwrap();
