@@ -112,12 +112,6 @@ export default function Main() {
   // app with no extensions looks exactly like it did before card 5.
   const [sidebarViews, setSidebarViews] = useState<SidebarViewItem[]>([]);
   useEffect(() => {
-    // Phone lite mode: no extension registry, no plugin tabs.
-    if (isMobile) {
-      setSidebarViews([]);
-      setTabViews([]);
-      return;
-    }
     let alive = true;
     api
       .listExtensions()
@@ -154,7 +148,7 @@ export default function Main() {
     };
     // devMode can change which `services` a package is offered, so the list
     // is re-read when the switch flips.
-  }, [devMode, isMobile]);
+  }, [devMode]);
 
   const totalUnread = Object.values(unread).reduce((a, b) => a + b, 0);
 
@@ -191,7 +185,7 @@ export default function Main() {
       {/* Developer mode is on for this account on this computer: say so on
           every screen until it is switched off again, with a one-click way
           back. */}
-      {!isMobile && devMode && (
+      {devMode && (
         <div className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs bg-amber-500/15 border-b border-amber-500/40 text-amber-700 dark:text-amber-300 shrink-0">
           <span className="truncate">{t('settings.devModeBanner')}</span>
           <button
@@ -286,8 +280,8 @@ export default function Main() {
             >
               {t('groups.title')}
             </button>
-            {/* Extensions tab exists only on desktop, when something is actually there. */}
-            {!isMobile && sidebarViews.length > 0 && (
+            {/* Extensions tab exists only when something is actually there. */}
+            {sidebarViews.length > 0 && (
               <button
                 className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
                   tab === 'ext' ? 'bg-primary/10 text-primary' : 'text-text-secondary hover:bg-surface-alt'
@@ -313,10 +307,10 @@ export default function Main() {
 
           {tab === 'friends' && <FriendPanel />}
           {tab === 'groups' && <GroupPanel />}
-          {tab === 'ext' && (isMobile ? <FriendPanel /> : <ExtensionSidebar items={sidebarViews} />)}
+          {tab === 'ext' && <ExtensionSidebar items={sidebarViews} />}
 
-          {/* Account switcher pinned to the sidebar bottom (desktop only). */}
-          {!isMobile && <AccountSwitcher />}
+          {/* Account switcher pinned to the sidebar bottom */}
+          <AccountSwitcher />
         </aside>
 
         {/* Work area: chat plus any `tab` views. With no tab views this is
@@ -326,7 +320,7 @@ export default function Main() {
             isMobile && !activeChat ? 'hidden' : ''
           }`}
         >
-          {!isMobile && tabViews.length > 0 && (
+          {tabViews.length > 0 && (
             <div className="flex items-center gap-1 px-3 py-1.5 border-b overflow-x-auto shrink-0">
               <button
                 className={`text-xs px-2.5 py-1 rounded transition-colors whitespace-nowrap ${
@@ -359,10 +353,10 @@ export default function Main() {
           )}
           {/* Chat stays mounted while a tab view is shown: a look at a panel
               must not throw away a half-written draft. */}
-          <div className={`flex-1 min-w-0 min-h-0 ${activeTabView === null || isMobile ? 'flex' : 'hidden'}`}>
+          <div className={`flex-1 min-w-0 min-h-0 ${activeTabView === null ? 'flex' : 'hidden'}`}>
             <ChatWindow />
           </div>
-          {!isMobile && activeTabView !== null && (
+          {activeTabView !== null && (
             <div className="flex-1 min-w-0 min-h-0 flex">
               {(() => {
                 const current =
@@ -387,7 +381,7 @@ export default function Main() {
       {/* Overlays */}
       <SettingsModal />
       <SafetyCodeDialog />
-      {!isMobile && <AssistantTasksDialog />}
+      <AssistantTasksDialog />
       {toast && (
         <div
           className={`fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl text-sm text-white shadow-lg z-50 cursor-pointer select-none ${

@@ -641,8 +641,6 @@ export default function ChatWindow() {
     { ext: ExtensionInfo; room: { id: string; title: string; seats: number }; view?: ExtensionViewInfo }[]
   >([]);
   useEffect(() => {
-    // Phone lite mode: no plugin canvas, rooms, or contributed header entries.
-    if (isMobile) return;
     let alive = true;
     api
       .listExtensions()
@@ -685,7 +683,7 @@ export default function ChatWindow() {
     return () => {
       alive = false;
     };
-  }, [isMobile]);
+  }, []);
 
   // 面板能画的东西：画布视图 + 贡献点指向的视图。后者可能是个 sidebar 视图，
   // 但在这个抽屉里它同样是"一页"，何必为容器再分一套开关。
@@ -890,19 +888,15 @@ export default function ChatWindow() {
   );
 
   /** 卡 J：助手会话的右侧面板画工具表，而不是画布。 */
-  const isAssistantChat = !isMobile && activeChat?.type === 'direct' && friend?.kind === 'assistant';
+  const isAssistantChat = activeChat?.type === 'direct' && friend?.kind === 'assistant';
 
   // --- Composer: data sources + interaction ------------------------------
 
   // Command registry (native + enabled plugin commands), refreshed per chat.
   useEffect(() => {
     if (!activeChat) return;
-    if (isMobile) {
-      setCommands([]);
-      return;
-    }
     api.listCommands().then(setCommands).catch(() => setCommands([]));
-  }, [activeChat?.id, isMobile]);
+  }, [activeChat?.id]);
 
   /** Short peer id hint for the member list. */
   const shortId = (id: string) => (id.length > 14 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id);
@@ -1853,8 +1847,8 @@ export default function ChatWindow() {
               🧰 {t('assistantTools.entry')}
             </button>
           )}
-          {/* Canvas entry: only on desktop while an enabled extension declares one. */}
-          {!isMobile && canvasViews.length > 0 && (
+          {/* Canvas entry: only while an enabled extension declares one. */}
+          {canvasViews.length > 0 && (
             <button
               className={`btn-secondary text-xs !px-2.5 !py-1.5 ${canvasOpen ? '!bg-primary/10' : ''}`}
               onClick={() => setCanvasOpen((v) => !v)}
@@ -1864,7 +1858,7 @@ export default function ChatWindow() {
             </button>
           )}
           {/* 卡 G：贡献点。宿主画按钮，包只提供视图；点了就在下面那块面板里打开。 */}
-          {!isMobile && headerContribs.slice(0, 4).map((c) => (
+          {headerContribs.slice(0, 4).map((c) => (
             <button
               key={`${c.ext.id}:${c.view.id}`}
               className="btn-chip text-[11px] !px-2 !py-1"
@@ -1880,7 +1874,7 @@ export default function ChatWindow() {
           {/* Card 19: rooms, in the open. One chip per reachable room; the
               package that owns it decides nothing about this row — the host
               drew it from the registry it built. */}
-          {!isMobile && roomChips.slice(0, 4).map((c) => (
+          {roomChips.slice(0, 4).map((c) => (
             <button
               key={`${c.ext.id}:${c.room.id}`}
               className="btn-chip text-[11px] !px-2 !py-1"
@@ -2192,12 +2186,12 @@ export default function ChatWindow() {
       {forwarding && <ForwardPicker msg={forwarding} onClose={() => setForwarding(null)} />}
 
       {/* Dev-mode message telemetry sidebar (ℹ entry on the hover bar) */}
-      {telemetryMsg && !isMobile && (
+      {telemetryMsg && (
         <TelemetryPanel msg={telemetryMsg} onClose={() => setTelemetryMsg(null)} />
       )}
 
       {/* Canvas container: host-drawn panel, extension fills the inside. */}
-      {!isMobile && canvasOpen && (canvasShown || isAssistantChat) && (
+      {canvasOpen && (canvasShown || isAssistantChat) && (
         <div className="panel w-[380px] border-l shrink-0 flex flex-col min-h-0">
           <div className="flex items-center gap-2 px-3 py-1.5 border-b shrink-0">
             <span className="text-[11px] text-text-secondary truncate flex-1">
