@@ -13,6 +13,7 @@ Windows（x86_64）可执行文件，双击运行。需要系统自带的 WebVie
 
 来源：在 `c-chat/src-tauri` 下用当前源码执行 `cargo build --release`（Rust 1.100.0，`x86_64-pc-windows-msvc`，静态链接 MSVC CRT）。
 这份产物包含多预设主题画廊与自带插件 `cc.themes`（主题工坊）。
+SHA-256：`eb13f8926a182d3f0ff3b36a43be5bf9ef7f4f3d2e52eb5bf5e49fee0c17bcbf`。
 
 ### c-chat_0.9.0_amd64.deb
 
@@ -58,6 +59,7 @@ App data (identity keys, chat history, SQLite database) lives in `.cchat-data/` 
 
 Source: run `cargo build --release` in `c-chat/src-tauri` with the current tree (Rust 1.100.0, `x86_64-pc-windows-msvc`, statically linked MSVC CRT).
 This build includes the multi-preset theme gallery and the bundled `cc.themes` (Theme Studio) extension.
+SHA-256: `eb13f8926a182d3f0ff3b36a43be5bf9ef7f4f3d2e52eb5bf5e49fee0c17bcbf`.
 
 ### c-chat_0.9.0_amd64.deb
 
