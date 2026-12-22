@@ -25,10 +25,13 @@ function App() {
     init();
   }, [init]);
 
-  // Dark mode class on <html>
+  // Dark mode class on <html>. A theme pack with its own surface decides
+  // whether the canvas is dark, so the host tokens (glass, borders) follow it.
+  const packSurface = themePack?.surfaceRgb;
+  const packDark = themePack?.dark;
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', darkMode);
-  }, [darkMode]);
+    document.documentElement.classList.toggle('dark', packSurface ? !!packDark : darkMode);
+  }, [darkMode, packSurface, packDark]);
 
   // Theme colour as a data attribute on <html>, so the CSS variables in
   // globals.css can respond without touching any component. (There is no
@@ -38,19 +41,30 @@ function App() {
     document.documentElement.dataset.theme = themeColor;
   }, [themeColor]);
 
-  // Theme pack (card 16): the package supplies two colours, the host decides
-  // everything else. Inline variables beat the `[data-theme]` rule on purpose —
-  // while a pack is worn it owns the hue, and taking it off restores the
-  // preset underneath without a reload.
+  // Theme pack (card 16): the package supplies the hue (and optionally a
+  // validated surface/ink pair + one closed backdrop token); the host derives
+  // the neutral palette and decides everything else. Inline variables beat
+  // the `[data-theme]` / `.dark` rules on purpose — while a pack is worn it
+  // owns them, and taking it off restores the preset underneath without a
+  // reload.
   useEffect(() => {
     const root = document.documentElement;
-    if (!themePack) {
-      root.style.removeProperty('--color-primary');
-      root.style.removeProperty('--color-accent');
-      return;
+    const vars: Array<[string, string | undefined]> = [
+      ['--color-primary', themePack?.primaryRgb],
+      ['--color-accent', themePack?.accentRgb],
+      ['--color-surface', themePack?.surfaceRgb],
+      ['--color-surface-alt', themePack?.surfaceAltRgb],
+      ['--color-bg-rgb', themePack?.surfaceRgb],
+      ['--color-text', themePack?.inkRgb],
+      ['--color-text-secondary', themePack?.textSecondaryRgb],
+      ['--color-border', themePack?.borderRgb],
+    ];
+    for (const [name, value] of vars) {
+      if (value) root.style.setProperty(name, value);
+      else root.style.removeProperty(name);
     }
-    root.style.setProperty('--color-primary', themePack.primaryRgb);
-    root.style.setProperty('--color-accent', themePack.accentRgb);
+    if (themePack?.backdrop) root.dataset.backdrop = themePack.backdrop;
+    else delete root.dataset.backdrop;
   }, [themePack]);
 
   // Apply stored language preference

@@ -200,6 +200,8 @@ pub struct CommandEntry {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ThemeInfo {
+    /// Preset slug inside the package (`default` for a legacy single theme).
+    pub id: String,
     /// Chip label: the declared name, or the extension's own name.
     pub name: String,
     /// Normalised `#rrggbb`, for the swatch the card draws.
@@ -209,7 +211,22 @@ pub struct ThemeInfo {
     /// frontend never has to know that the variables are space-separated.
     pub primary_rgb: String,
     pub accent_rgb: String,
-    /// Whether the pack can be worn right now (the package is enabled).
+    /// Neutral palette, when the preset declared `surface` + `ink`. Empty
+    /// strings for a plain two-colour pack. Everything else here is derived
+    /// by the host from that pair so contrast stays in host hands.
+    pub surface: String,
+    pub surface_rgb: String,
+    pub surface_alt_rgb: String,
+    pub ink: String,
+    pub ink_rgb: String,
+    pub text_secondary_rgb: String,
+    pub border_rgb: String,
+    /// True when the preset's own surface is dark (the host flips `dark`).
+    pub dark: bool,
+    /// `""` | `stars` | `meteor` — a closed vocabulary the host paints.
+    pub backdrop: String,
+    /// Whether the pack can be worn right now (the package is enabled and
+    /// `ui:theme` is granted).
     pub reachable: bool,
     /// Why not, when `reachable` is false. Empty otherwise.
     pub blocked: String,
@@ -260,8 +277,8 @@ pub struct ExtensionEntry {
     /// Slash commands the package offers, with the trigger it is typed as and
     /// whether it would run right now (card 15).
     pub commands: Vec<CommandEntry>,
-    /// The theme pack this package ships, if any (card 16).
-    pub theme: Option<ThemeInfo>,
+    /// The theme presets this package ships (card 16). Empty when it ships none.
+    pub themes: Vec<ThemeInfo>,
     /// The outbound hosts it declared, if any (card 18).
     pub http: Option<HttpInfo>,
     /// Host services live for this package under the user's current grants
@@ -293,7 +310,7 @@ impl ExtensionEntry {
             realtime: Vec::new(),
             rooms: Vec::new(),
             commands: Vec::new(),
-            theme: None,
+            themes: Vec::new(),
             http: None,
             services: Vec::new(),
             catalog: Vec::new(),
@@ -736,7 +753,7 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
                 })
                 .unwrap_or_default()
         },
-        theme: manifest.theme.as_ref().map(|t| {
+        themes: {
             // Card 16: the pack is a promise like everything else in this card.
             // A theme only exists while its package runs — wearing the colours
             // of a package the user just switched off would be the loudest
@@ -752,20 +769,64 @@ fn build_entry(db: &Database, dir: &Path, manifest: &Manifest, note: String) -> 
             } else {
                 (true, String::new())
             };
-            let (primary, accent) = (
-                manifest::parse_hex(&t.primary).unwrap_or_default(),
-                manifest::parse_hex(&t.accent).unwrap_or_default(),
-            );
-            ThemeInfo {
-                name: t.label(&manifest.name).to_string(),
-                primary_rgb: manifest::hex_to_triplet(&primary),
-                accent_rgb: manifest::hex_to_triplet(&accent),
-                primary,
-                accent,
-                reachable,
-                blocked,
-            }
-        }),
+            manifest
+                .all_themes()
+                .into_iter()
+                .map(|t| {
+                    let (primary, accent) = (
+                        manifest::parse_hex(&t.primary).unwrap_or_default(),
+                        manifest::parse_hex(&t.accent).unwrap_or_default(),
+                    );
+                    let mut info = ThemeInfo {
+                        id: t.pack_id().to_string(),
+                        name: t.label(&manifest.name).to_string(),
+                        primary_rgb: manifest::hex_to_triplet(&primary),
+                        accent_rgb: manifest::hex_to_triplet(&accent),
+                        primary,
+                        accent,
+                        surface: String::new(),
+                        surface_rgb: String::new(),
+                        surface_alt_rgb: String::new(),
+                        ink: String::new(),
+                        ink_rgb: String::new(),
+                        text_secondary_rgb: String::new(),
+                        border_rgb: String::new(),
+                        dark: false,
+                        backdrop: t.backdrop_token().to_string(),
+                        reachable,
+                        blocked: blocked.clone(),
+                    };
+                    // Host-derived neutral palette: the package only names the
+                    // two endpoints it can see in its own preview; every
+                    // surrounding token is mixed here so readability stays the
+                    // host's promise (contrast was checked at install time).
+                    if let (Some(surface), Some(ink)) = (&t.surface, &t.ink) {
+                        if let (Some(sc), Some(kc)) = (
+                            manifest::hex_rgb(surface),
+                            manifest::hex_rgb(ink),
+                        ) {
+                            let dark = manifest::is_dark_colour(sc);
+                            let alt = if dark {
+                                manifest::mix_rgb(sc, (0, 0, 0), 0.22)
+                            } else {
+                                manifest::mix_rgb(sc, kc, 0.035)
+                            };
+                            let secondary = manifest::mix_rgb(kc, sc, 0.35);
+                            let border = manifest::mix_rgb(kc, sc, 0.14);
+                            info.surface = manifest::parse_hex(surface).unwrap_or_default();
+                            info.surface_rgb = manifest::rgb_triplet(sc);
+                            info.surface_alt_rgb = manifest::rgb_triplet(alt);
+                            info.ink = manifest::parse_hex(ink).unwrap_or_default();
+                            info.ink_rgb = manifest::rgb_triplet(kc);
+                            info.text_secondary_rgb = manifest::rgb_triplet(secondary);
+                            info.border_rgb = manifest::rgb_triplet(border);
+                            info.dark = dark;
+                        }
+                    }
+                    info
+                })
+                .collect()
+        },
         http: manifest.http.as_ref().map(|h| {
             // Card 18: same honesty as every other promise. Both the switch and
             // the grant are needed, and the card says which one is missing.
@@ -2315,12 +2376,16 @@ mod tests {
 
         let e = scan_at(&fx.db, &fx.root).remove(0);
         assert_eq!(e.state, "disabled", "{}", e.fault_note);
-        let t = e.theme.as_ref().expect("a declared pack is indexed");
+        assert_eq!(e.themes.len(), 1, "one legacy pack is indexed as one row");
+        let t = &e.themes[0];
+        assert_eq!(t.id, "default");
         assert_eq!(t.name, "海盐夜");
         assert_eq!(t.primary, "#2f6df6");
         assert_eq!(t.accent, "#77cc55");
         assert_eq!(t.primary_rgb, "47 109 246");
         assert_eq!(t.accent_rgb, "119 204 85");
+        assert!(t.surface.is_empty(), "no surface/ink declared");
+        assert!(t.backdrop.is_empty());
         assert!(!t.reachable);
         assert_eq!(t.blocked, "not-enabled");
 
@@ -2328,17 +2393,69 @@ mod tests {
         // the switch, like every other `ask` rung.
         set_permission(&fx.db, "cc.sea", "ui:theme", "allow").unwrap();
         set_enabled_at(&fx.db, &fx.root, "cc.sea", true).unwrap();
-        let t = scan_at(&fx.db, &fx.root)
-            .remove(0)
-            .theme
-            .expect("still there");
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        let t = &e.themes[0];
         assert!(t.reachable);
         assert!(t.blocked.is_empty());
 
-        // A package without a pack has no theme row at all — not an empty one.
+        // A package without a pack has no theme rows at all — not an empty one.
         let fx2 = fixture("notheme");
         install(&fx2, "cc.notes", &notes_manifest(r#""storage""#));
-        assert!(scan_at(&fx2.db, &fx2.root)[0].theme.is_none());
+        assert!(scan_at(&fx2.db, &fx2.root)[0].themes.is_empty());
+    }
+
+    #[test]
+    fn a_theme_gallery_is_indexed_with_host_derived_palette_and_backdrop() {
+        // Card 16 v2: one package may ship several presets; a preset that names
+        // its own surface/ink gets the surrounding tokens derived by the host,
+        // and the backdrop is a closed token, never CSS.
+        let fx = fixture("themes");
+        let m = r##"{"manifest_version":2,"id":"cc.themes","name":"主题","version":"1.0.0",
+            "views":[{"id":"studio","title":"主题","container":"canvas","entry":"panel.html"}],
+            "permissions":["storage","ui:canvas","ui:theme"],
+            "themes":[
+              {"id":"meteor","name":"流星","primary":"#10A37F","accent":"#8AB4FF",
+               "surface":"#0B0D10","ink":"#E6E8EB","backdrop":"meteor"},
+              {"id":"paper","name":"纸墨","primary":"#2f6df6","accent":"#7c5cff"}
+            ]}"##;
+        install(&fx, "cc.themes", m);
+        // Themes stay unreachable until the package is enabled AND granted.
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        assert_eq!(e.themes.len(), 2);
+        assert!(!e.themes[0].reachable);
+        assert_eq!(e.themes[0].blocked, "not-enabled");
+
+        set_permission(&fx.db, "cc.themes", "ui:theme", "allow").unwrap();
+        set_enabled_at(&fx.db, &fx.root, "cc.themes", true).unwrap();
+        let e = scan_at(&fx.db, &fx.root).remove(0);
+        let meteor = &e.themes[0];
+        assert_eq!(meteor.id, "meteor");
+        assert_eq!(meteor.name, "流星");
+        assert_eq!(meteor.primary_rgb, "16 163 127");
+        assert_eq!(meteor.accent_rgb, "138 180 255");
+        assert!(meteor.dark);
+        assert_eq!(meteor.surface, "#0b0d10");
+        assert_eq!(meteor.surface_rgb, "11 13 16");
+        assert_eq!(meteor.ink, "#e6e8eb");
+        assert_eq!(meteor.ink_rgb, "230 232 235");
+        // Derived tokens are non-empty triplets, distinct from the endpoints.
+        for derived in [
+            &meteor.surface_alt_rgb,
+            &meteor.text_secondary_rgb,
+            &meteor.border_rgb,
+        ] {
+            assert_eq!(derived.split(' ').count(), 3, "{derived}");
+        }
+        assert_ne!(meteor.surface_alt_rgb, meteor.surface_rgb);
+        assert_eq!(meteor.backdrop, "meteor");
+        assert!(meteor.reachable);
+
+        let paper = &e.themes[1];
+        assert_eq!(paper.id, "paper");
+        assert!(paper.surface.is_empty());
+        assert!(!paper.dark);
+        assert!(paper.backdrop.is_empty());
+        assert!(paper.reachable);
     }
 
     #[test]

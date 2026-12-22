@@ -20,6 +20,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
 import { api } from '../lib/api';
+import { themePackFromCustom, themePackFromDeclared } from '../lib/themePack';
 import { useAppStore } from '../stores/appStore';
 
 export interface ExtensionViewProps {
@@ -104,6 +105,9 @@ export default function ExtensionFrame({
   const clipRid = useRef<unknown>(null);
   /** Rooms this view actually opened, so unmount can close them. */
   const joined = useRef<Set<string>>(new Set());
+  /** Latest granted services, read by the bridge listener without re-binding. */
+  const servicesRef = useRef<string[]>(services ?? []);
+  servicesRef.current = services ?? [];
 
   useEffect(() => {
     setReady(false);
@@ -429,6 +433,68 @@ export default function ExtensionFrame({
       }
     };
 
+    /** Card 16: a view with `ui:theme` granted may push a custom palette.
+     *  Colours only — host validates hex, contrast and the backdrop token,
+     *  derives the neutral palette, and keeps a clear only to its own pack. */
+    const handleTheme = (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyTheme = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:theme.result', rid, ...body },
+          '*',
+        );
+      };
+      if (!servicesRef.current.includes('theme')) {
+        replyTheme({ ok: false, error: 'ui:theme is not granted' });
+        return;
+      }
+      const store = useAppStore.getState();
+      if (data.type === 'cc:theme.clear') {
+        const current = store.themePack;
+        if (current && current.id !== extensionId) {
+          replyTheme({ ok: false, error: 'the current theme belongs to another package' });
+          return;
+        }
+        store.clearThemePack();
+        replyTheme({ ok: true });
+        return;
+      }
+      // A declared preset is applied by id, so it stays recognisable as that
+      // preset (the extensions card highlights it) instead of becoming "custom".
+      if (typeof data.preset === 'string') {
+        const preset = data.preset;
+        if (!/^[a-z0-9_-]{1,24}$/.test(preset)) {
+          replyTheme({ ok: false, error: 'invalid preset id' });
+          return;
+        }
+        api
+          .listExtensions()
+          .then((list) => {
+            const ext = list.find((x) => x.id === extensionId);
+            const th = ext?.themes?.find((t) => t.id === preset);
+            if (!ext || ext.state !== 'enabled' || !th) {
+              replyTheme({ ok: false, error: 'unknown theme preset' });
+              return;
+            }
+            if (!th.reachable) {
+              replyTheme({ ok: false, error: `theme preset is ${th.blocked || 'not reachable'}` });
+              return;
+            }
+            useAppStore.getState().setThemePack(themePackFromDeclared(extensionId, th));
+            replyTheme({ ok: true, packId: th.id, name: th.name });
+          })
+          .catch((e) => replyTheme({ ok: false, error: String(e) }));
+        return;
+      }
+      const res = themePackFromCustom(extensionId, data, '自定义主题');
+      if (!res.ok) {
+        replyTheme({ ok: false, error: res.error });
+        return;
+      }
+      store.setThemePack(res.pack);
+      replyTheme({ ok: true, packId: res.pack.packId, name: res.pack.name });
+    };
+
     const onMessage = (ev: MessageEvent) => {
       // Only this frame may talk to us.
       if (!frameRef.current || ev.source !== frameRef.current.contentWindow) return;
@@ -458,6 +524,8 @@ export default function ExtensionFrame({
         void handleClipboard(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:notify.')) {
         void handleNotify(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:theme.')) {
+        handleTheme(data);
       } else if (data.type === 'cc:log') {
         // The developer's own log line (card 13). Best effort: a throttled or
         // refused line must never break the view that wrote it.
@@ -531,6 +599,13 @@ export default function ExtensionFrame({
   };
 
   const sendInit = () => {
+    const worn = useAppStore.getState().themePack;
+    const toHex = (triplet?: string) => {
+      if (!triplet) return null;
+      const parts = triplet.split(' ').map(Number);
+      if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+      return `#${parts.map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0')).join('')}`;
+    };
     frameRef.current?.contentWindow?.postMessage(
       {
         type: 'cc:init',
@@ -541,6 +616,19 @@ export default function ExtensionFrame({
         rooms: rooms ?? [],
         services: services ?? [],
         host: hostFacts ?? {},
+        theme: worn
+          ? {
+              id: worn.id,
+              packId: worn.packId,
+              name: worn.name,
+              primary: toHex(worn.primaryRgb),
+              accent: toHex(worn.accentRgb),
+              surface: toHex(worn.surfaceRgb),
+              ink: toHex(worn.inkRgb),
+              dark: !!worn.dark,
+              backdrop: worn.backdrop ?? '',
+            }
+          : null,
         ...(context ?? {}),
       },
       '*', // the frame is an opaque origin; '* ' is the only target that works

@@ -39,17 +39,40 @@ const THEME_COLORS: ThemeColor[] = ['blue', 'purple', 'green', 'gray'];
 
 /** A theme pack worn from an extension (card 16). Colours only: the package
  *  may change the hue, never the material — blur, translucency and shadow
- *  belong to the host, which is what keeps text readable. */
+ *  belong to the host, which is what keeps text readable. A pack may also
+ *  carry a host-derived surface palette (surface/ink pair) and one closed
+ *  backdrop token the host paints (`stars` / `meteor`). */
 export interface ThemePack {
   /** Extension id that ships it (the pack disappears with the package). */
   id: string;
+  /** Preset slug inside the package (`default`, or `custom` when the
+   *  package's studio pushed colours live through the bridge). */
+  packId: string;
   name: string;
   /** Already in the stylesheet's triplet form: "47 109 246". */
   primaryRgb: string;
   accentRgb: string;
+  /** Host-derived neutral palette; absent on a plain two-colour pack. */
+  surfaceRgb?: string;
+  surfaceAltRgb?: string;
+  inkRgb?: string;
+  textSecondaryRgb?: string;
+  borderRgb?: string;
+  /** True when `surfaceRgb` is a dark canvas (the host flips `dark`). */
+  dark?: boolean;
+  /** Closed vocabulary the host paints behind the chat: `stars` | `meteor`. */
+  backdrop?: string;
 }
 
 const THEME_PACK_KEY = 'cchat-theme-pack';
+
+function isTriplet(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.split(' ').length === 3 &&
+    v.split(' ').every((p) => /^\d{1,3}$/.test(p))
+  );
+}
 
 function storedThemePack(): ThemePack | null {
   try {
@@ -58,14 +81,33 @@ function storedThemePack(): ThemePack | null {
     const v = JSON.parse(raw) as Partial<ThemePack>;
     // Garbage in storage must not paint the app black: every field has to be
     // there and shaped like what the host writes.
-    const ok =
-      typeof v.id === 'string' &&
-      typeof v.name === 'string' &&
-      typeof v.primaryRgb === 'string' &&
-      typeof v.accentRgb === 'string' &&
-      v.primaryRgb.split(' ').length === 3 &&
-      v.accentRgb.split(' ').length === 3;
-    return ok ? (v as ThemePack) : null;
+    if (
+      typeof v.id !== 'string' ||
+      typeof v.name !== 'string' ||
+      !isTriplet(v.primaryRgb) ||
+      !isTriplet(v.accentRgb)
+    ) {
+      return null;
+    }
+    const optionalTriplets = [
+      v.surfaceRgb,
+      v.surfaceAltRgb,
+      v.inkRgb,
+      v.textSecondaryRgb,
+      v.borderRgb,
+    ];
+    if (optionalTriplets.some((t) => t !== undefined && !isTriplet(t))) return null;
+    const hasSurface = typeof v.surfaceRgb === 'string';
+    if (hasSurface && !(typeof v.surfaceAltRgb === 'string' && typeof v.inkRgb === 'string' && typeof v.textSecondaryRgb === 'string' && typeof v.borderRgb === 'string')) {
+      return null;
+    }
+    if (v.backdrop !== undefined && !['stars', 'meteor'].includes(String(v.backdrop))) {
+      return null;
+    }
+    return {
+      ...(v as ThemePack),
+      packId: typeof v.packId === 'string' ? v.packId : 'default',
+    };
   } catch {
     return null;
   }

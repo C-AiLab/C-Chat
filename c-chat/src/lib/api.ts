@@ -455,8 +455,8 @@ export interface ExtensionInfo {
    * trigger the user actually types and whether it would run right now.
    */
   commands?: ExtensionCommandInfo[];
-  /** Card 16: the theme pack this package ships, if any. Colours only. */
-  theme?: ExtensionThemeInfo | null;
+  /** Card 16: the theme presets this package ships (empty = none). */
+  themes?: ExtensionThemeInfo[];
   /**
    * Card 18: the hosts this package may reach, if any. Present only when the
    * manifest declared `http.hosts`; `reachable` is the honest bit (on + granted).
@@ -512,9 +512,13 @@ export interface ExtensionRoomInfo {
   blocked: string;
 }
 
-/** A theme pack as the host indexes it (card 16). Colours only: no CSS, no
- *  radius, no material. `*_rgb` is already in the stylesheet's triplet form. */
+/** A theme preset as the host indexes it (card 16). Colours only: no CSS, no
+ *  radius, no material. `*_rgb` is already in the stylesheet's triplet form.
+ *  A preset may also carry a host-derived surface palette (`surface`/`ink`)
+ *  and one closed backdrop token (`stars` | `meteor`). */
 export interface ExtensionThemeInfo {
+  /** Preset slug inside the package. */
+  id: string;
   /** Chip label — the declared name, or the package's own name. */
   name: string;
   /** `#rrggbb`, for the swatch. */
@@ -523,9 +527,21 @@ export interface ExtensionThemeInfo {
   /** `47 109 246` — feed straight into `--color-primary`. */
   primary_rgb: string;
   accent_rgb: string;
-  /** False when the package is off. */
+  /** Neutral palette; empty strings on a plain two-colour preset. */
+  surface: string;
+  surface_rgb: string;
+  surface_alt_rgb: string;
+  ink: string;
+  ink_rgb: string;
+  text_secondary_rgb: string;
+  border_rgb: string;
+  /** True when the preset's surface is dark. */
+  dark: boolean;
+  /** `''` | `stars` | `meteor`. */
+  backdrop: string;
+  /** False when the package is off or `ui:theme` is not granted. */
   reachable: boolean;
-  /** `not-enabled` | '' */
+  /** `not-enabled` | `needs-grant` | '' */
   blocked: string;
 }
 

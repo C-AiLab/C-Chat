@@ -4,6 +4,7 @@ import { confirm, open } from '@tauri-apps/plugin-dialog';
 import { openPath } from '@tauri-apps/plugin-opener';
 
 import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
+import { themePackFromDeclared } from '../lib/themePack';
 import ChevronDown from './ChevronDown';
 import ClipboardGrant from './ClipboardGrant';
 import FolderGrants from './FolderGrants';
@@ -183,7 +184,12 @@ export default function ExtensionsSection() {
         const worn = useAppStore.getState().themePack;
         if (worn) {
           const owner = rows.find((r) => r.id === worn.id && r.state === 'enabled');
-          if (!owner || !owner.theme) clearThemePack();
+          const stillShips =
+            !!owner &&
+            (worn.packId === 'custom'
+              ? (owner.services ?? []).includes('theme')
+              : (owner.themes ?? []).some((th) => th.id === worn.packId && th.reachable));
+          if (!stillShips) clearThemePack();
         }
       })
       .catch((e) => showToast(String(e), 'err'));
@@ -710,60 +716,64 @@ export default function ExtensionsSection() {
               </div>
             )}
 
-            {e.theme && (
+            {(e.themes?.length ?? 0) > 0 && (
               <div className="mt-2">
                 <div className="text-[11px] text-text-secondary mb-1">
                   {t('extensions.themeLabel')}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded ${
-                      e.theme.reachable
-                        ? 'bg-black/5 dark:bg-white/10'
-                        : 'bg-black/5 dark:bg-white/10 opacity-60'
-                    }`}
-                    title={`${e.theme.primary} / ${e.theme.accent}`}
-                  >
-                    {/* The swatches are the pack's own colours — a caption
-                        saying "blue" would be a guess, the two dots are not. */}
-                    <span
-                      className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
-                      style={{ backgroundColor: e.theme.primary }}
-                    />
-                    <span
-                      className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
-                      style={{ backgroundColor: e.theme.accent }}
-                    />
-                    {e.theme.name}
-                    {!e.theme.reachable && e.theme.blocked && (
-                      <span className="text-text-secondary">
-                        · {t(`extensions.theme_${e.theme.blocked}`)}
+                  {e.themes!.map((th) => {
+                    const worn = themePack?.id === e.id && themePack?.packId === th.id;
+                    return (
+                      <span
+                        key={th.id}
+                        className={`inline-flex items-center gap-1 rounded ${
+                          worn ? 'bg-primary/15 ring-1 ring-primary/40' : ''
+                        } ${th.reachable ? '' : 'opacity-60'}`}
+                        title={`${th.primary} / ${th.accent}${
+                          th.surface ? ` · ${th.surface} / ${th.ink}` : ''
+                        }${th.backdrop ? ` · ${th.backdrop}` : ''}`}
+                      >
+                        <button
+                          type="button"
+                          disabled={!th.reachable}
+                          className="inline-flex items-center gap-1.5 text-[11px] px-1.5 py-0.5 rounded disabled:cursor-default"
+                          onClick={() => {
+                            if (!th.reachable) return;
+                            if (worn) clearThemePack();
+                            else setThemePack(themePackFromDeclared(e.id, th));
+                          }}
+                        >
+                          {/* The swatches are the preset's own colours — a
+                              caption saying "blue" would be a guess, the dots
+                              are not. */}
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                            style={{ backgroundColor: th.primary }}
+                          />
+                          <span
+                            className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                            style={{ backgroundColor: th.accent }}
+                          />
+                          {th.name}
+                          {!th.reachable && th.blocked && (
+                            <span className="text-text-secondary">
+                              · {t(`extensions.theme_${th.blocked}`)}
+                            </span>
+                          )}
+                        </button>
+                        {worn && (
+                          <button
+                            type="button"
+                            className="btn-chip text-[10px] px-2 py-0.5 mr-0.5 text-text-secondary"
+                            onClick={clearThemePack}
+                          >
+                            {t('extensions.themeRemove')}
+                          </button>
+                        )}
                       </span>
-                    )}
-                  </span>
-                  {e.theme.reachable &&
-                    (themePack?.id === e.id ? (
-                      <button
-                        className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
-                        onClick={clearThemePack}
-                      >
-                        {t('extensions.themeRemove')}
-                      </button>
-                    ) : (
-                      <button
-                        className="btn-chip text-[10px] px-2 py-0.5"
-                        onClick={() =>
-                          setThemePack({
-                            id: e.id,
-                            name: e.theme!.name,
-                            primaryRgb: e.theme!.primary_rgb,
-                            accentRgb: e.theme!.accent_rgb,
-                          })
-                        }
-                      >
-                        {t('extensions.themeApply')}
-                      </button>
-                    ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

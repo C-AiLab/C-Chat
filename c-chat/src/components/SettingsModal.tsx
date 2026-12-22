@@ -8,6 +8,7 @@ import { confirm, open, save } from '@tauri-apps/plugin-dialog';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { api } from '../lib/api';
+import { themePackFromDeclared } from '../lib/themePack';
 import { notify } from '../lib/notify';
 import { useScrimClose } from '../lib/scrim';
 import { useAppStore, type ThemeColor } from '../stores/appStore';
@@ -16,7 +17,7 @@ import PixelArtEditor from './PixelArtEditor';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
 import LaunchPrograms from './LaunchPrograms';
-import type { ExtensionInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
+import type { ExtensionInfo, ExtensionThemeInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
 import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
@@ -67,6 +68,9 @@ export default function SettingsModal() {
   const toggleDarkMode = useAppStore((s) => s.toggleDarkMode);
   const themeColor = useAppStore((s) => s.themeColor);
   const setThemeColor = useAppStore((s) => s.setThemeColor);
+  const themePack = useAppStore((s) => s.themePack);
+  const setThemePack = useAppStore((s) => s.setThemePack);
+  const clearThemePack = useAppStore((s) => s.clearThemePack);
   const notifyContent = useAppStore((s) => s.notifyContent);
   const toggleNotifyContent = useAppStore((s) => s.toggleNotifyContent);
   const devMode = useAppStore((s) => s.devMode);
@@ -107,6 +111,10 @@ const settingsSection = useAppStore((s) => s.settingsSection);
   /** 卡 G：包贡献到设置页的整块内容。门没开、包没开，这里就不会有东西。 */
   const [sections, setSections] = useState<
     { ext: ExtensionInfo; title: string; view: ExtensionViewInfo }[]
+  >([]);
+  /** Card 16: enabled packages' reachable theme presets, shown in Appearance. */
+  const [themeGallery, setThemeGallery] = useState<
+    { ext: ExtensionInfo; theme: ExtensionThemeInfo }[]
   >([]);
   const [relayError, setRelayError] = useState('');
 
@@ -188,8 +196,20 @@ const settingsSection = useAppStore((s) => s.settingsSection);
                 }),
             ),
           );
+          setThemeGallery(
+            list.flatMap((e) =>
+              e.state === 'enabled'
+                ? (e.themes ?? [])
+                    .filter((th) => th.reachable)
+                    .map((th) => ({ ext: e, theme: th }))
+                : [],
+            ),
+          );
         })
-        .catch(() => setSections([]));
+        .catch(() => {
+          setSections([]);
+          setThemeGallery([]);
+        });
       // 建议与贡献点是两回事：一个说的是"往这儿放块界面"，一个说的是
       // "宿主最好开着常驻"。后者只在设置页印一行字，绝不替用户拨开关。
       api
@@ -604,6 +624,65 @@ return (
                   })}
                 </div>
               </div>
+              {(themeGallery.length > 0 || themePack) && (
+                <div className="mt-3">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs text-text-secondary">
+                      {t('settings.extensionThemes')}
+                    </span>
+                    {themePack && (
+                      <button
+                        className="btn-chip text-[10px] px-2 py-0.5 text-text-secondary"
+                        onClick={clearThemePack}
+                      >
+                        {t('extensions.themeRemove')}
+                      </button>
+                    )}
+                  </div>
+                  {themeGallery.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {themeGallery.map(({ ext, theme }) => {
+                        const worn =
+                          themePack?.id === ext.id && themePack?.packId === theme.id;
+                        return (
+                          <button
+                            key={`${ext.id}:${theme.id}`}
+                            type="button"
+                            className={`inline-flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-full border transition-colors ${
+                              worn
+                                ? 'border-primary bg-primary/10'
+                                : 'border-border hover:border-primary/60 hover:bg-black/5 dark:hover:bg-white/10'
+                            }`}
+                            title={`${theme.primary} / ${theme.accent}${
+                              theme.surface ? ` · ${theme.surface} / ${theme.ink}` : ''
+                            }${theme.backdrop ? ` · ${theme.backdrop}` : ''}`}
+                            aria-pressed={worn}
+                            onClick={() => {
+                              if (worn) clearThemePack();
+                              else setThemePack(themePackFromDeclared(ext.id, theme));
+                            }}
+                          >
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                              style={{ backgroundColor: theme.primary }}
+                            />
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-full border border-black/10 dark:border-white/20"
+                              style={{ backgroundColor: theme.accent }}
+                            />
+                            {theme.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {themePack && !themeGallery.some(({ ext, theme }) => ext.id === themePack.id && theme.id === themePack.packId) && (
+                    <div className="text-[11px] text-text-secondary mt-1">
+                      {t('settings.activeTheme', { name: themePack.name })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Background residence + extension suggestions */}

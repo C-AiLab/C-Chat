@@ -352,6 +352,32 @@ parent.postMessage({ type: 'cc:messages.media', rid: 10, limit: 20 }, '*');
 
 加法，`bridge` 仍然是 `1`。
 
+### 4.16 主题：`cc:theme.apply` / `cc:theme.clear`
+
+需要 `ui:theme`（服务名 `theme`）。视图只能交颜色和一个闭集夜空名字，不能交 CSS。
+
+```js
+// 套用清单里声明过的预设（packId 保持为该预设 slug，扩展卡片能认出它）
+parent.postMessage({ type: 'cc:theme.apply', rid: 11, preset: 'meteor' }, '*');
+// → { type: 'cc:theme.result', rid: 11, ok: true, packId: 'meteor', name: '流星' }
+
+// 或者交一套自定义配色；surface/ink 必须成对且对比度 ≥ 4.5:1
+parent.postMessage({
+  type: 'cc:theme.apply', rid: 12, name: '自定义',
+  primary: '#10a37f', accent: '#8ab4ff',
+  surface: '#0b0d10', ink: '#e6e8eb', backdrop: 'meteor'
+}, '*');
+// → { type: 'cc:theme.result', rid: 12, ok: true, packId: 'custom', name: '自定义' }
+
+// 取下自己当前套用的主题；别的包正穿着时拒绝
+parent.postMessage({ type: 'cc:theme.clear', rid: 13 }, '*');
+// → { type: 'cc:theme.result', rid: 13, ok: true }
+```
+
+- 颜色只收 `#RGB` / `#RRGGBB`；`backdrop` 只收 `stars` / `meteor` / 空串；`name` 最多 16 字。
+- 中性色板（背景加深、次级文字、边框）由宿主按背景/文字色推导，视图不能指定。
+- 失败回复 `{ type: 'cc:theme.result', rid, ok: false, error }`：未授权 `ui:theme is not granted`、未知预设 `unknown theme preset`、对比度不足等。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -365,8 +391,11 @@ parent.postMessage({ type: 'cc:messages.media', rid: 10, limit: 20 }, '*');
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files / theme
   host: { closeToTray: false },        // 宿主自身的事实，今天只有这一项
+  theme: { id: 'cc.themes', packId: 'meteor', name: '流星',
+           primary: '#10a37f', accent: '#8ab4ff',
+           surface: '#0b0d10', ink: '#e6e8eb', dark: true, backdrop: 'meteor' }, // 没穿主题时为 null
 
   // 容器上下文，视容器而定：
   container: 'canvas',

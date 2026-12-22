@@ -1,0 +1,130 @@
+{
+  "manifest_version": 2,
+  "id": "cc.themes",
+  "name": "主题工坊",
+  "version": "0.1.0",
+  "description": "给 C-Chat 换一套颜色和夜空。内置 12 套预设，其中「流星」是 GPT 风格的深色夜空；像 GPT 外观设置一样拖动滑杆，边调边实时套用到窗口。它只交颜色和夜空名字给宿主，对比度和样式仍由宿主把关。",
+  "author": "C-Chat",
+  "license": "MIT",
+  "host": {
+    "min_version": "0.9.0"
+  },
+  "permissions": [
+    "ui:canvas",
+    "ui:theme"
+  ],
+  "views": [
+    {
+      "id": "studio",
+      "title": "主题",
+      "container": "canvas",
+      "entry": "dist/index.html",
+      "description": "主题画廊 + 调色滑杆：点预设立即换肤，拖滑杆实时预览并套用。"
+    }
+  ],
+  "themes": [
+    {
+      "id": "meteor",
+      "name": "流星",
+      "primary": "#10a37f",
+      "accent": "#8ab4ff",
+      "surface": "#0b0d10",
+      "ink": "#e6e8eb",
+      "backdrop": "meteor"
+    },
+    {
+      "id": "midnight",
+      "name": "星夜",
+      "primary": "#6f8dff",
+      "accent": "#b18cff",
+      "surface": "#0f1420",
+      "ink": "#e2e8f0",
+      "backdrop": "stars"
+    },
+    {
+      "id": "aurora",
+      "name": "极光",
+      "primary": "#22c55e",
+      "accent": "#38bdf8",
+      "surface": "#071a17",
+      "ink": "#e6fff6",
+      "backdrop": "stars"
+    },
+    {
+      "id": "ocean",
+      "name": "深海",
+      "primary": "#0ea5e9",
+      "accent": "#22d3ee",
+      "surface": "#08172b",
+      "ink": "#e0f2fe",
+      "backdrop": "stars"
+    },
+    {
+      "id": "sunset",
+      "name": "暮色",
+      "primary": "#f97316",
+      "accent": "#f43f5e",
+      "surface": "#1c1210",
+      "ink": "#f5ebe6",
+      "backdrop": "stars"
+    },
+    {
+      "id": "cyber",
+      "name": "赛博",
+      "primary": "#d946ef",
+      "accent": "#22d3ee",
+      "surface": "#100a1a",
+      "ink": "#f3e8ff",
+      "backdrop": "meteor"
+    },
+    {
+      "id": "mono",
+      "name": "极简",
+      "primary": "#e5e7eb",
+      "accent": "#9ca3af",
+      "surface": "#0d0d0d",
+      "ink": "#f5f5f5"
+    },
+    {
+      "id": "paper",
+      "name": "纸墨",
+      "primary": "#1f2937",
+      "accent": "#b45309",
+      "surface": "#f7f4ee",
+      "ink": "#1c1917"
+    },
+    {
+      "id": "sea-salt",
+      "name": "海盐",
+      "primary": "#0e7490",
+      "accent": "#6366f1",
+      "surface": "#f0f9fb",
+      "ink": "#0f172a"
+    },
+    {
+      "id": "forest",
+      "name": "森林",
+      "primary": "#15803d",
+      "accent": "#ca8a04",
+      "surface": "#f3f8f2",
+      "ink": "#14261a"
+    },
+    {
+      "id": "sakura",
+      "name": "樱花",
+      "primary": "#db2777",
+      "accent": "#a855f7",
+      "surface": "#fff5f8",
+      "ink": "#3b1226"
+    },
+    {
+      "id": "mint",
+      "name": "薄荷",
+      "primary": "#059669",
+      "accent": "#0ea5e9",
+      "surface": "#f2fbf7",
+      "ink": "#0b241c",
+      "backdrop": "stars"
+    }
+  ]
+}

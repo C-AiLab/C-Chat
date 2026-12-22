@@ -1003,9 +1003,26 @@ pub struct ThemeInfo {
 
 ### 28.5 已知边界
 
-- 只有两个颜色。想换字体、圆角、材质参数，这一版不给——那都是宿主测量过的可读性。
+- 旧写法只给两个颜色。想换字体、圆角、材质参数，这一版不给——那都是宿主测量过的可读性。
 - 主题包不区分明暗两套：深色下的深浅由宿主用同一套色相自己算（`color-mix` / 透明度），包不参与。
 - 一个窗口同时只穿一个包，没有“混搭”。
+
+### 28.6 多预设主题画廊（2026-12，仍由宿主把关）
+
+单个 `theme` 保留兼容；清单可以声明 `themes` 数组（最多 12 个），每个预设带稳定的 slug `id`：
+
+```json
+"themes": [
+  { "id": "meteor", "name": "流星", "primary": "#10a37f", "accent": "#8ab4ff",
+    "surface": "#0b0d10", "ink": "#e6e8eb", "backdrop": "meteor" }
+]
+```
+
+- 仍然只有颜色和闭集夜空名字：`surface`/`ink` 必须成对，对比度低于 **4.5:1** 拒绝安装；`backdrop` 只认 `stars` / `meteor`；不能写 CSS。
+- 宿主推导中性色板（`surface_alt`、次级文字、边框、`dark`），前端只负责把三元组写进 inline CSS 变量；夜空效果由宿主用 CSS 绘制（`html[data-backdrop]`，`prefers-reduced-motion` 时关闭动画），不拦截鼠标。
+- 桥新增 `cc:theme.apply`（`preset` 或自定义颜色）与 `cc:theme.clear`，见 `docs/BRIDGE.md` 4.16；需要 `ui:theme` 授权。扩展卡片与 设置 → 外观 都列出可达预设，点一下套用、再点取下。
+- 自带插件 `plugins/cc.themes`（主题工坊）：12 套预设（含 GPT 风格深色「流星」）+ 主色/点缀色/背景/文字滑杆，实时套用。
+- 验证：`cargo test ext::` 191 passed / 0 failed；全量 `cargo test` 与 `npm run build` 见提交记录。
 
 ## 29. 卡 17：卸载（装得进来，也得走得出去）
 

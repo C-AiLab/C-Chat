@@ -284,14 +284,15 @@ pub fn check_dir(dir: &Path) -> Report {
             .push(Line::pass(format!("rooms: {}", rooms.join(", "))));
     }
 
-    if let Some(theme) = &manifest.theme {
+    for theme in manifest.all_themes() {
         // Colours are validated but stored as typed; print the normalised form
-        // the host would actually use.
+        // the host would actually use, one line per preset.
         let primary = parse_hex(&theme.primary).unwrap_or_else(|_| theme.primary.clone());
         let accent = parse_hex(&theme.accent).unwrap_or_else(|_| theme.accent.clone());
         report.lines.push(Line::pass(format!(
-            "theme `{}`: {primary} / {accent}",
-            theme.label(&manifest.name)
+            "theme `{}` ({}): {primary} / {accent}",
+            theme.label(&manifest.name),
+            theme.pack_id(),
         )));
     }
 

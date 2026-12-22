@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>主题工坊</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --panel-2: #1d212a;
+    --line: rgba(255, 255, 255, 0.08);
+    --text: #e7e9ee;
+    --muted: #8b93a3;
+    --accent: #10a37f;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-size: 13px;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+    user-select: none;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px 8px;
+    flex-shrink: 0;
+  }
+  .top h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: 0.2px; }
+  .top p { margin: 3px 0 0; font-size: 11px; color: var(--muted); }
+  .pill {
+    flex-shrink: 0;
+    font-size: 10px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    max-width: 110px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pill.on { color: #7ee2c4; border-color: rgba(16, 163, 127, 0.45); background: rgba(16, 163, 127, 0.12); }
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 14px 10px;
+  }
+  .scroll::-webkit-scrollbar { width: 5px; }
+  .scroll::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
+  .warn {
+    margin: 0 0 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.3);
+    color: #fcd34d;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+  .warn[hidden] { display: none; }
+
+  /* Live preview card */
+  .preview {
+    position: relative;
+    border-radius: 14px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    overflow: hidden;
+    margin-bottom: 12px;
+    transition: background-color 0.18s ease, color 0.18s ease;
+  }
+  .preview .sky { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+  .preview[data-backdrop='stars'] .sky.stars,
+  .preview[data-backdrop='meteor'] .sky.stars { opacity: 1; }
+  .preview .sky.stars {
+    background-image:
+      radial-gradient(1px 1px at 18% 28%, rgba(255,255,255,0.85), transparent 100%),
+      radial-gradient(1px 1px at 68% 16%, rgba(200,225,255,0.7), transparent 100%),
+      radial-gradient(1.5px 1.5px at 42% 64%, rgba(255,255,255,0.75), transparent 100%),
+      radial-gradient(1px 1px at 86% 76%, rgba(200,225,255,0.6), transparent 100%),
+      radial-gradient(1px 1px at 10% 84%, rgba(255,255,255,0.65), transparent 100%);
+    background-size: 90px 90px, 120px 120px, 150px 150px, 170px 170px, 130px 130px;
+  }
+  .preview[data-backdrop='meteor'] .sky.streak {
+    opacity: 1;
+    position: absolute;
+    top: 18%;
+    right: 6%;
+    width: 72px;
+    height: 1.5px;
+    background: linear-gradient(90deg, rgba(255,255,255,0.95), rgba(180,215,255,0.4) 35%, transparent);
+    transform: rotate(-35deg);
+    border-radius: 999px;
+    filter: drop-shadow(0 0 3px rgba(150, 195, 255, 0.8));
+    animation: streak 3.2s linear infinite;
+  }
+  @keyframes streak {
+    0% { opacity: 0; transform: translate3d(14px, -8px, 0) rotate(-35deg); }
+    18% { opacity: 0.95; }
+    55% { opacity: 0; transform: translate3d(-72px, 50px, 0) rotate(-35deg); }
+    100% { opacity: 0; transform: translate3d(-72px, 50px, 0) rotate(-35deg); }
+  }
+  .preview .inner { position: relative; z-index: 1; }
+  .preview .who { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .preview .who span:first-child { font-size: 10px; opacity: 0.65; letter-spacing: 0.4px; }
+  .preview .who .ratio { font-size: 10px; opacity: 0.65; }
+  .preview .who .ratio.bad { color: var(--danger); opacity: 1; }
+  .preview .bubble-a {
+    width: 62%;
+    height: 9px;
+    border-radius: 999px;
+    margin-bottom: 7px;
+    opacity: 0.9;
+  }
+  .preview .bubble-b {
+    width: 42%;
+    height: 9px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+    opacity: 0.55;
+  }
+  .preview .row { display: flex; gap: 6px; align-items: center; }
+  .preview .dot { width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0; }
+  .preview .send {
+    margin-left: auto;
+    font-size: 10px;
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+
+  h2 { margin: 0; font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.6px; text-transform: uppercase; }
+  .gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+  .card {
+    position: relative;
+    text-align: left;
+    border-radius: 11px;
+    border: 1.5px solid var(--line);
+    background: var(--panel);
+    padding: 0;
+    overflow: hidden;
+    cursor: pointer;
+    color: var(--text);
+    font: inherit;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+  .card:hover { border-color: rgba(255, 255, 255, 0.22); transform: translateY(-1px); }
+  .card.active { border-color: var(--accent); }
+  .card .thumb {
+    position: relative;
+    height: 48px;
+    padding: 8px;
+    overflow: hidden;
+  }
+  .card .thumb .tb1 { height: 6px; width: 58%; border-radius: 999px; margin-bottom: 5px; opacity: 0.85; }
+  .card .thumb .tb2 { height: 6px; width: 36%; border-radius: 999px; margin-bottom: 7px; opacity: 0.45; }
+  .card .thumb .trow { display: flex; gap: 4px; align-items: center; }
+  .card .thumb .tdot { width: 8px; height: 8px; border-radius: 50%; }
+  .card .thumb .tbtn { margin-left: auto; width: 20px; height: 8px; border-radius: 999px; }
+  .card .thumb .tstreak {
+    position: absolute;
+    top: 11px;
+    right: 10px;
+    width: 30px;
+    height: 1.2px;
+    background: linear-gradient(90deg, rgba(255,255,255,0.95), transparent);
+    transform: rotate(-35deg);
+    border-radius: 999px;
+  }
+  .card .thumb .tdots {
+    position: absolute;
+    inset: 0;
+    background-image:
+      radial-gradient(1px 1px at 18% 26%, rgba(255,255,255,0.8), transparent 100%),
+      radial-gradient(1px 1px at 72% 20%, rgba(200,225,255,0.65), transparent 100%),
+      radial-gradient(1px 1px at 46% 72%, rgba(255,255,255,0.6), transparent 100%),
+      radial-gradient(1px 1px at 86% 78%, rgba(200,225,255,0.55), transparent 100%);
+    background-size: 46px 46px, 60px 60px, 54px 54px, 70px 70px;
+    pointer-events: none;
+  }
+  .card .meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 9px 7px;
+    font-size: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .card .meta .tag { font-size: 9px; color: var(--muted); }
+
+  .tune-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 16px 0 8px;
+  }
+  .switch { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); cursor: pointer; }
+  .switch input { accent-color: var(--accent); margin: 0; }
+  .mode-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 2px; gap: 2px; }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .seg button.on { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+
+  .group {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    padding: 9px 10px 7px;
+    margin-bottom: 8px;
+  }
+  .group-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+  .group-head .name { font-size: 12px; font-weight: 600; }
+  .group-head .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .group-head .chip i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    display: inline-block;
+  }
+  .row { display: flex; align-items: center; gap: 8px; height: 22px; }
+  .row label { width: 28px; font-size: 10px; color: var(--muted); flex-shrink: 0; }
+  .row input[type='range'] {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    outline: none;
+    margin: 0;
+    cursor: pointer;
+  }
+  .row input[type='range']::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #f4f5f7;
+    border: 2px solid var(--bg);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  }
+  .row input[type='range']::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: #f4f5f7;
+    border: 2px solid var(--bg);
+  }
+  .row .val { width: 32px; text-align: right; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+  .hue-track::-webkit-slider-runnable-track { border-radius: 999px; }
+  #primaryH::-webkit-slider-runnable-track,
+  #accentH::-webkit-slider-runnable-track {
+    background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+    border-radius: 999px;
+    height: 4px;
+  }
+  #primaryH, #accentH, #surfaceH, #inkH { background: transparent; }
+  .backdrop-row { display: flex; align-items: center; justify-content: space-between; margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+
+  .actions {
+    flex-shrink: 0;
+    display: flex;
+    gap: 8px;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--bg);
+  }
+  .actions button {
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 10px;
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: opacity 0.15s ease, background-color 0.15s ease;
+  }
+  .actions button:disabled { opacity: 0.4; cursor: default; }
+  .btn-primary { flex: 1; border: 0; background: var(--accent); color: #fff; }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+  .btn-ghost { border: 1px solid var(--line); background: transparent; color: var(--muted); }
+  .btn-ghost:hover:not(:disabled) { color: var(--text); border-color: rgba(255, 255, 255, 0.2); }
+  .msg { font-size: 10px; color: var(--muted); padding: 0 14px 6px; min-height: 14px; flex-shrink: 0; }
+  .msg.bad { color: #fca5a5; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <h1>主题工坊</h1>
+      <p>点预设，或拖滑杆自己调</p>
+    </div>
+    <span class="pill" id="statePill">未套用</span>
+  </div>
+
+  <div class="scroll">
+    <div class="warn" id="warn" hidden>还没允许「换配色」：到扩展卡片把主题工坊的换配色权限改成「允许」，再回来就能套用。</div>
+
+    <div class="preview" id="preview" data-backdrop="meteor">
+      <span class="sky stars"></span>
+      <span class="sky streak"></span>
+      <div class="inner">
+        <div class="who">
+          <span>实时预览</span>
+          <span class="ratio" id="ratio">对比度 —</span>
+        </div>
+        <div class="bubble-a" id="pvA"></div>
+        <div class="bubble-b" id="pvB"></div>
+        <div class="row">
+          <span class="dot" id="pvDotA"></span>
+          <span class="dot" id="pvDotB"></span>
+          <span class="send" id="pvSend">发送</span>
+        </div>
+      </div>
+    </div>
+
+    <h2>主题画廊</h2>
+    <div class="gallery" id="gallery"></div>
+
+    <div class="tune-head">
+      <h2>自己调</h2>
+      <label class="switch"><input type="checkbox" id="live" checked /><span>滑杆实时套用</span></label>
+    </div>
+
+    <div class="mode-row">
+      <span>外观</span>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="dark">深色</button>
+        <button type="button" data-mode="light">浅色</button>
+      </div>
+    </div>
+
+    <div class="group" data-key="primary">
+      <div class="group-head">
+        <span class="name">主色</span>
+        <span class="chip"><i id="primarySwatch"></i><span id="primaryHex">#10a37f</span></span>
+      </div>
+      <div class="row"><label>色相</label><input type="range" id="primaryH" min="0" max="360" step="1" /><span class="val" id="primaryV_h"></span></div>
+      <div class="row"><label>饱和</label><input type="range" id="primaryS" min="0" max="100" step="1" /><span class="val" id="primaryV_s"></span></div>
+      <div class="row"><label>明度</label><input type="range" id="primaryL" min="8" max="92" step="1" /><span class="val" id="primaryV_l"></span></div>
+    </div>
+
+    <div class="group" data-key="accent">
+      <div class="group-head">
+        <span class="name">点缀色</span>
+        <span class="chip"><i id="accentSwatch"></i><span id="accentHex">#8ab4ff</span></span>
+      </div>
+      <div class="row"><label>色相</label><input type="range" id="accentH" min="0" max="360" step="1" /><span class="val" id="accentV_h"></span></div>
+      <div class="row"><label>饱和</label><input type="range" id="accentS" min="0" max="100" step="1" /><span class="val" id="accentV_s"></span></div>
+      <div class="row"><label>明度</label><input type="range" id="accentL" min="8" max="92" step="1" /><span class="val" id="accentV_l"></span></div>
+    </div>
+
+    <div class="group" data-key="surface">
+      <div class="group-head">
+        <span class="name">背景</span>
+        <span class="chip"><i id="surfaceSwatch"></i><span id="surfaceHex">#0b0d10</span></span>
+      </div>
+      <div class="row"><label>色相</label><input type="range" id="surfaceH" min="0" max="360" step="1" /><span class="val" id="surfaceV_h"></span></div>
+      <div class="row"><label>饱和</label><input type="range" id="surfaceS" min="0" max="60" step="1" /><span class="val" id="surfaceV_s"></span></div>
+      <div class="row"><label>明度</label><input type="range" id="surfaceL" min="3" max="98" step="1" /><span class="val" id="surfaceV_l"></span></div>
+    </div>
+
+    <div class="group" data-key="ink">
+      <div class="group-head">
+        <span class="name">文字</span>
+        <span class="chip"><i id="inkSwatch"></i><span id="inkHex">#e6e8eb</span></span>
+      </div>
+      <div class="row"><label>色相</label><input type="range" id="inkH" min="0" max="360" step="1" /><span class="val" id="inkV_h"></span></div>
+      <div class="row"><label>饱和</label><input type="range" id="inkS" min="0" max="100" step="1" /><span class="val" id="inkV_s"></span></div>
+      <div class="row"><label>明度</label><input type="range" id="inkL" min="4" max="100" step="1" /><span class="val" id="inkV_l"></span></div>
+    </div>
+
+    <div class="backdrop-row">
+      <span>夜空效果</span>
+      <div class="seg" id="bdSeg">
+        <button type="button" data-bd="">无</button>
+        <button type="button" data-bd="stars">星点</button>
+        <button type="button" data-bd="meteor">流星</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="msg" id="msg"></div>
+  <div class="actions">
+    <button type="button" class="btn-primary" id="applyBtn">套用到窗口</button>
+    <button type="button" class="btn-ghost" id="clearBtn">取下</button>
+  </div>
+
+<script>
+(function () {
+  'use strict';
+
+  var PRESETS = [
+    { id: 'meteor', name: '流星', primary: '#10a37f', accent: '#8ab4ff', surface: '#0b0d10', ink: '#e6e8eb', backdrop: 'meteor' },
+    { id: 'midnight', name: '星夜', primary: '#6f8dff', accent: '#b18cff', surface: '#0f1420', ink: '#e2e8f0', backdrop: 'stars' },
+    { id: 'aurora', name: '极光', primary: '#22c55e', accent: '#38bdf8', surface: '#071a17', ink: '#e6fff6', backdrop: 'stars' },
+    { id: 'ocean', name: '深海', primary: '#0ea5e9', accent: '#22d3ee', surface: '#08172b', ink: '#e0f2fe', backdrop: 'stars' },
+    { id: 'sunset', name: '暮色', primary: '#f97316', accent: '#f43f5e', surface: '#1c1210', ink: '#f5ebe6', backdrop: 'stars' },
+    { id: 'cyber', name: '赛博', primary: '#d946ef', accent: '#22d3ee', surface: '#100a1a', ink: '#f3e8ff', backdrop: 'meteor' },
+    { id: 'mono', name: '极简', primary: '#e5e7eb', accent: '#9ca3af', surface: '#0d0d0d', ink: '#f5f5f5', backdrop: '' },
+    { id: 'paper', name: '纸墨', primary: '#1f2937', accent: '#b45309', surface: '#f7f4ee', ink: '#1c1917', backdrop: '' },
+    { id: 'sea-salt', name: '海盐', primary: '#0e7490', accent: '#6366f1', surface: '#f0f9fb', ink: '#0f172a', backdrop: '' },
+    { id: 'forest', name: '森林', primary: '#15803d', accent: '#ca8a04', surface: '#f3f8f2', ink: '#14261a', backdrop: '' },
+    { id: 'sakura', name: '樱花', primary: '#db2777', accent: '#a855f7', surface: '#fff5f8', ink: '#3b1226', backdrop: '' },
+    { id: 'mint', name: '薄荷', primary: '#059669', accent: '#0ea5e9', surface: '#f2fbf7', ink: '#0b241c', backdrop: 'stars' }
+  ];
+
+  var services = [];
+  var canTheme = false;
+  var seq = 1;
+  var pending = {};
+  var state = null;
+  var activePreset = null;
+  var dirty = false;
+  var worn = false;
+  var autoTimer = null;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- colour maths (mirror of the host's checks) ---------- */
+  function clamp(n, lo, hi) { return Math.min(hi, Math.max(lo, n)); }
+  function hexToRgb(hex) {
+    var h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.split('').map(function (c) { return c + c; }).join('');
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  }
+  function rgbToHex(rgb) {
+    return '#' + rgb.map(function (n) {
+      return clamp(Math.round(n), 0, 255).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  function rgbToHsl(rgb) {
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var h = 0, s = 0, l = (max + min) / 2;
+    var d = max - min;
+    if (d !== 0) {
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+      else if (max === g) h = ((b - r) / d + 2) / 6;
+      else h = ((r - g) / d + 4) / 6;
+    }
+    return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+  }
+  function hslToHex(hsl) {
+    var h = ((hsl.h % 360) + 360) % 360 / 360;
+    var s = clamp(hsl.s, 0, 100) / 100;
+    var l = clamp(hsl.l, 0, 100) / 100;
+    var hue2rgb = function (p, q, t) {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    var r, g, b;
+    if (s === 0) { r = g = b = l; }
+    else {
+      var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+      var p = 2 * l - q;
+      r = hue2rgb(p, q, h + 1 / 3);
+      g = hue2rgb(p, q, h);
+      b = hue2rgb(p, q, h - 1 / 3);
+    }
+    return rgbToHex([r * 255, g * 255, b * 255]);
+  }
+  function channelLinear(c) {
+    var s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  }
+  function luminance(rgb) {
+    return 0.2126 * channelLinear(rgb[0]) + 0.7152 * channelLinear(rgb[1]) + 0.0722 * channelLinear(rgb[2]);
+  }
+  function contrast(hexA, hexB) {
+    var a = luminance(hexToRgb(hexA)), b = luminance(hexToRgb(hexB));
+    var hi = Math.max(a, b), lo = Math.min(a, b);
+    return (hi + 0.05) / (lo + 0.05);
+  }
+  function stateHex() {
+    return {
+      primary: hslToHex(state.primary),
+      accent: hslToHex(state.accent),
+      surface: hslToHex(state.surface),
+      ink: hslToHex(state.ink)
+    };
+  }
+  function loadPresetToState(p) {
+    state = {
+      primary: rgbToHsl(hexToRgb(p.primary)),
+      accent: rgbToHsl(hexToRgb(p.accent)),
+      surface: rgbToHsl(hexToRgb(p.surface)),
+      ink: rgbToHsl(hexToRgb(p.ink)),
+      backdrop: p.backdrop || ''
+    };
+  }
+
+  /* ---------- bridge ---------- */
+  function post(type, extra) {
+    parent.postMessage(Object.assign({ type: type }, extra || {}), '*');
+  }
+  function call(type, payload) {
+    return new Promise(function (resolve, reject) {
+      var rid = 'r' + (seq++);
+      var timer = setTimeout(function () {
+        delete pending[rid];
+        reject(new Error('宿主没有回应'));
+      }, 3500);
+      pending[rid] = { resolve: resolve, reject: reject, timer: timer };
+      parent.postMessage(Object.assign({ type: type, rid: rid }, payload || {}), '*');
+    });
+  }
+  window.addEventListener('message', function (ev) {
+    var d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'cc:init') {
+      services = Array.isArray(d.services) ? d.services : [];
+      canTheme = services.indexOf('theme') !== -1;
+      $('warn').hidden = canTheme;
+      if (d.theme && d.theme.id === 'cc.themes') {
+        worn = true;
+        var p = PRESETS.filter(function (x) { return x.id === d.theme.packId; })[0];
+        if (p) {
+          activePreset = p.id;
+          dirty = false;
+          loadPresetToState(p);
+        } else if (d.theme.primary && d.theme.accent && d.theme.surface && d.theme.ink) {
+          activePreset = null;
+          dirty = true;
+          state = {
+            primary: rgbToHsl(hexToRgb(d.theme.primary)),
+            accent: rgbToHsl(hexToRgb(d.theme.accent)),
+            surface: rgbToHsl(hexToRgb(d.theme.surface)),
+            ink: rgbToHsl(hexToRgb(d.theme.ink)),
+            backdrop: d.theme.backdrop || ''
+          };
+        }
+      } else if (d.theme && d.theme.id && d.theme.id !== 'cc.themes') {
+        worn = false;
+      }
+      if (!state) loadPresetToState(PRESETS[0]);
+      renderAll();
+      post('cc:ready');
+      return;
+    }
+    if (d.type === 'cc:theme.result') {
+      var entry = pending[d.rid];
+      if (entry) {
+        clearTimeout(entry.timer);
+        delete pending[d.rid];
+        if (d.ok) entry.resolve(d);
+        else entry.reject(new Error(d.error || '宿主拒绝了'));
+      }
+    }
+  });
+
+  /* ---------- UI ---------- */
+  function say(text, bad) {
+    var el = $('msg');
+    el.textContent = text || '';
+    el.className = 'msg' + (bad ? ' bad' : '');
+  }
+  function markWorn(name) {
+    worn = true;
+    var pill = $('statePill');
+    pill.textContent = name;
+    pill.classList.add('on');
+  }
+  function markOff() {
+    worn = false;
+    var pill = $('statePill');
+    pill.textContent = '未套用';
+    pill.classList.remove('on');
+  }
+  function renderGallery() {
+    var box = $('gallery');
+    box.innerHTML = '';
+    PRESETS.forEach(function (p) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'card' + (activePreset === p.id ? ' active' : '');
+      btn.dataset.id = p.id;
+      var sky = '';
+      if (p.backdrop === 'meteor') sky = '<span class="tdots"></span><span class="tstreak"></span>';
+      else if (p.backdrop === 'stars') sky = '<span class="tdots"></span>';
+      btn.innerHTML =
+        '<div class="thumb" style="background:' + p.surface + '">' + sky +
+        '<div class="tb1" style="background:' + p.ink + '"></div>' +
+        '<div class="tb2" style="background:' + p.ink + '"></div>' +
+        '<div class="trow"><span class="tdot" style="background:' + p.primary + '"></span>' +
+        '<span class="tdot" style="background:' + p.accent + '"></span>' +
+        '<span class="tbtn" style="background:' + p.primary + '"></span></div></div>' +
+        '<div class="meta"><span>' + p.name + '</span><span class="tag">' +
+        (p.backdrop === 'meteor' ? '✦ 流星' : p.backdrop === 'stars' ? '✧ 星点' : '纯色') +
+        '</span></div>';
+      btn.addEventListener('click', function () { selectPreset(p); });
+      box.appendChild(btn);
+    });
+  }
+  function setRange(key, part, val) {
+    var id = key + part.toUpperCase();
+    var input = $(id);
+    if (input) input.value = val;
+    var v = $('primaryV_' + part) && key === 'primary' ? $('primaryV_' + part)
+      : $('accentV_' + part) && key === 'accent' ? $('accentV_' + part)
+      : $('surfaceV_' + part) && key === 'surface' ? $('surfaceV_' + part)
+      : $('inkV_' + part);
+    if (v) v.textContent = part === 'h' ? val + '°' : val + '%';
+  }
+  function renderControls() {
+    ['primary', 'accent', 'surface', 'ink'].forEach(function (key) {
+      var hsl = state[key];
+      var cap = key[0].toUpperCase() + key.slice(1);
+      setRange(key, 'h', hsl.h);
+      setRange(key, 's', hsl.s);
+      setRange(key, 'l', hsl.l);
+      var hex = hslToHex(hsl);
+      $(key + 'Hex').textContent = hex;
+      $(key + 'Swatch').style.background = hex;
+      // Range bounds mirror the inputs' own min/max.
+      var ranges = { h: [0, 360], s: [0, key === 'surface' ? 60 : 100], l: key === 'primary' || key === 'accent' ? [8, 92] : key === 'surface' ? [3, 98] : [4, 100] };
+      var hInput = $(key + 'H'), sInput = $(key + 'S'), lInput = $(key + 'L');
+      if (hInput) hInput.value = hsl.h;
+      if (sInput) sInput.value = clamp(hsl.s, ranges.s[0], ranges.s[1]);
+      if (lInput) lInput.value = clamp(hsl.l, ranges.l[0], ranges.l[1]);
+    });
+    var dark = state.surface.l < 50;
+    Array.prototype.forEach.call($('modeSeg').children, function (b) {
+      b.classList.toggle('on', b.dataset.mode === (dark ? 'dark' : 'light'));
+    });
+    Array.prototype.forEach.call($('bdSeg').children, function (b) {
+      b.classList.toggle('on', b.dataset.bd === (state.backdrop || ''));
+    });
+  }
+  function renderPreview() {
+    var c = stateHex();
+    var ratio = contrast(c.surface, c.ink);
+    var ok = ratio >= 4.5;
+    var pv = $('preview');
+    pv.style.backgroundColor = c.surface;
+    pv.style.color = c.ink;
+    pv.dataset.backdrop = state.backdrop || '';
+    $('pvA').style.backgroundColor = c.ink;
+    $('pvB').style.backgroundColor = c.ink;
+    $('pvDotA').style.backgroundColor = c.primary;
+    $('pvDotB').style.backgroundColor = c.accent;
+    $('pvSend').style.backgroundColor = c.primary;
+    $('pvSend').style.color = contrast(c.primary, '#ffffff') > contrast(c.primary, '#000000') ? '#fff' : '#000';
+    var r = $('ratio');
+    r.textContent = '对比度 ' + ratio.toFixed(1) + ':1';
+    r.className = 'ratio' + (ok ? '' : ' bad');
+    return ok;
+  }
+  function refreshCards() {
+    Array.prototype.forEach.call($('gallery').children, function (el) {
+      el.classList.toggle('active', !dirty && activePreset === el.dataset.id);
+    });
+  }
+  function renderAll() {
+    renderGallery();
+    renderControls();
+    renderPreview();
+    refreshCards();
+    var apply = $('applyBtn');
+    apply.disabled = !canTheme || !(contrast(stateHex().surface, stateHex().ink) >= 4.5);
+    $('clearBtn').disabled = !canTheme;
+    if (worn && activePreset) markWorn((PRESETS.filter(function (p) { return p.id === activePreset; })[0] || {}).name || '已套用');
+    else if (worn && dirty) markWorn('自定义');
+    else if (!worn) markOff();
+  }
+
+  /* ---------- actions ---------- */
+  function selectPreset(p) {
+    loadPresetToState(p);
+    activePreset = p.id;
+    dirty = false;
+    renderAll();
+    if (!canTheme) {
+      say('先允许「换配色」权限，再套用主题', true);
+      return;
+    }
+    // Local preview only until the host confirms.
+    call('cc:theme.apply', { preset: p.id })
+      .then(function (res) { markWorn(res.name || p.name); say('已套用「' + p.name + '」'); })
+      .catch(function (e) { say(e.message, true); });
+  }
+  function customPayload() {
+    var c = stateHex();
+    return {
+      name: dirty ? '自定义' : (activePreset ? (PRESETS.filter(function (p) { return p.id === activePreset; })[0] || {}).name || '自定义' : '自定义'),
+      primary: c.primary,
+      accent: c.accent,
+      surface: c.surface,
+      ink: c.ink,
+      backdrop: state.backdrop || ''
+    };
+  }
+  function applyCustom(silent) {
+    if (!canTheme) { say('先允许「换配色」权限，再套用主题', true); return Promise.resolve(); }
+    var ratio = contrast(stateHex().surface, stateHex().ink);
+    if (ratio < 4.5) { say('背景和文字对比度太低（至少 4.5:1），宿主要求先调清楚', true); return Promise.resolve(); }
+    return call('cc:theme.apply', customPayload())
+      .then(function () {
+        markWorn(dirty ? '自定义' : (activePreset ? (PRESETS.filter(function (p) { return p.id === activePreset; })[0] || {}).name : '自定义'));
+        if (!silent) say('已套用到窗口');
+      })
+      .catch(function (e) { say(e.message, true); });
+  }
+  function scheduleAuto() {
+    if (!$('live').checked) return;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(function () {
+      if (contrast(stateHex().surface, stateHex().ink) >= 4.5) applyCustom(true);
+    }, 180);
+  }
+  function onSlider(key, part, input) {
+    var val = Number(input.value);
+    state[key][part] = val;
+    activePreset = null;
+    dirty = true;
+    renderControls();
+    var ok = renderPreview();
+    refreshCards();
+    $('applyBtn').disabled = !canTheme || !ok;
+    if (worn || activePreset === null) markWorn('自定义');
+    if (ok) scheduleAuto();
+    else say('对比度 ' + contrast(stateHex().surface, stateHex().ink).toFixed(1) + ':1，至少 4.5:1 才能套用', true);
+  }
+
+  ['primary', 'accent', 'surface', 'ink'].forEach(function (key) {
+    ['h', 's', 'l'].forEach(function (part) {
+      var id = key + part.toUpperCase();
+      var input = $(id);
+      if (input) input.addEventListener('input', function () { onSlider(key, part, input); });
+    });
+  });
+  $('modeSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.mode === 'dark') {
+      state.surface = { h: 220, s: 18, l: 4 };
+      state.ink = { h: 210, s: 20, l: 92 };
+    } else {
+      state.surface = { h: 210, s: 30, l: 98 };
+      state.ink = { h: 220, s: 25, l: 12 };
+    }
+    activePreset = null;
+    dirty = true;
+    renderControls();
+    renderPreview();
+    refreshCards();
+    markWorn('自定义');
+    scheduleAuto();
+  });
+  $('bdSeg').addEventListener('click', function (ev) {
+    var b = ev.target.closest('button');
+    if (!b) return;
+    state.backdrop = b.dataset.bd || '';
+    activePreset = null;
+    dirty = true;
+    renderControls();
+    renderPreview();
+    refreshCards();
+    markWorn('自定义');
+    scheduleAuto();
+  });
+  $('applyBtn').addEventListener('click', function () {
+    if (!dirty && activePreset) {
+      var p = PRESETS.filter(function (x) { return x.id === activePreset; })[0];
+      if (p) { selectPreset(p); return; }
+    }
+    applyCustom(false);
+  });
+  $('clearBtn').addEventListener('click', function () {
+    if (!canTheme) { say('先允许「换配色」权限', true); return; }
+    call('cc:theme.clear')
+      .then(function () { markOff(); say('已取下，恢复原来的主题色'); })
+      .catch(function (e) { say(e.message, true); });
+  });
+})();
+</script>
+</body>
+</html>

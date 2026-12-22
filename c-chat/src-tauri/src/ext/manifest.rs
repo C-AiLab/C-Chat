@@ -292,10 +292,14 @@ pub struct Manifest {
     /// an opaque-origin frame: nothing.
     #[serde(default)]
     pub compat: Vec<String>,
-    /// Optional theme pack (card 16). Two colours, nothing else: the material
-    /// (blur, translucency, shadow) belongs to the host, not to the package.
+    /// Optional single theme pack (card 16). Kept for compatibility; a
+    /// package offering several presets uses `themes` instead.
     #[serde(default)]
     pub theme: Option<ThemeDecl>,
+    /// Optional theme gallery (card 16 v2): several presets from one package,
+    /// indexed as a list so a theme plugin can package more than one look.
+    #[serde(default)]
+    pub themes: Vec<ThemeDecl>,
     /// Optional outbound HTTP scope (card 18). Absent = this package cannot
     /// reach the network at all; present = exactly these hosts and no others.
     #[serde(default)]
@@ -744,17 +748,26 @@ impl HostRule {
 
 /// Hard cap on a theme's display name — it prints inside a chip.
 pub const MAX_THEME_NAME: usize = 16;
+/// Hard cap on how many presets one package may ship.
+pub const MAX_THEMES: usize = 12;
+/// Hard cap on a preset id (the slug the frontend remembers as worn).
+pub const MAX_THEME_ID: usize = 24;
+/// Ambient layers the host knows how to draw. Closed vocabulary: a package
+/// picks a name and the host owns the pixels, so no CSS ever crosses over.
+pub const KNOWN_BACKDROPS: [&str; 2] = ["stars", "meteor"];
+/// Minimum WCAG contrast between a preset's own `ink` and `surface`.
+pub const MIN_THEME_CONTRAST: f64 = 4.5;
 
-/// A theme pack: the two colours the host already keeps per theme.
-///
-/// Deliberately *not* CSS. A package that could ship stylesheet text could move
-/// text off-screen, hide a permission switch, or set a background to the text
-/// colour; a package that ships `#2f6df6` can only change the hue of surfaces
-/// the host already built and already measured for contrast. Blur, translucency
-/// and shadow are host material and stay out of reach.
+/// A theme pack. Still colours only — never CSS: blur, radii and shadows are
+/// host material. A preset may also name a `surface`/`ink` pair (the host
+/// derives every surrounding token from it and refuses unreadable pairs) and
+/// one closed `backdrop` token the host can paint.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeDecl {
+    /// Stable slug inside the package. Legacy `theme` may omit it ("default").
+    #[serde(default)]
+    pub id: String,
     /// Chip label. Empty = the extension's own name.
     #[serde(default)]
     pub name: String,
@@ -762,6 +775,15 @@ pub struct ThemeDecl {
     pub primary: String,
     /// `#RGB` or `#RRGGBB`.
     pub accent: String,
+    /// Optional neutral canvas colour, paired with `ink`.
+    #[serde(default)]
+    pub surface: Option<String>,
+    /// Optional text colour, paired with `surface`; contrast-checked.
+    #[serde(default)]
+    pub ink: Option<String>,
+    /// Optional host-drawn ambient layer: `stars` or `meteor`.
+    #[serde(default)]
+    pub backdrop: Option<String>,
 }
 
 impl ThemeDecl {
@@ -772,6 +794,79 @@ impl ThemeDecl {
             &self.name
         }
     }
+
+    pub fn pack_id(&self) -> &str {
+        let id = self.id.trim();
+        if id.is_empty() {
+            "default"
+        } else {
+            id
+        }
+    }
+
+    /// Declared backdrop token, or `""` when there is none.
+    pub fn backdrop_token(&self) -> &str {
+        self.backdrop
+            .as_deref()
+            .map(str::trim)
+            .filter(|b| !b.is_empty())
+            .unwrap_or("")
+    }
+}
+
+/// Validate one theme declaration. `require_id` is true for entries inside
+/// `themes` (a gallery needs stable slugs); legacy single `theme` may omit it.
+fn validate_theme_decl(t: &ThemeDecl, require_id: bool) -> Result<(), String> {
+    parse_hex(&t.primary).map_err(|e| format!("primary: {e}"))?;
+    parse_hex(&t.accent).map_err(|e| format!("accent: {e}"))?;
+    let n = t.name.chars().count();
+    if n > MAX_THEME_NAME {
+        return Err(format!(
+            "name is too long ({n} chars > {MAX_THEME_NAME})"
+        ));
+    }
+    let id = t.id.trim();
+    if require_id || !id.is_empty() {
+        let bad = || {
+            format!(
+                "id `{id}` must be a short slug (1-{MAX_THEME_ID} chars of a-z, 0-9, - and _)"
+            )
+        };
+        if id.is_empty() || id.len() > MAX_THEME_ID {
+            return Err(bad());
+        }
+        let mut chars = id.chars();
+        if !chars.next().map(|c| c.is_ascii_lowercase() || c.is_ascii_digit()).unwrap_or(false) {
+            return Err(bad());
+        }
+        if !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_') {
+            return Err(bad());
+        }
+    }
+    match (&t.surface, &t.ink) {
+        (Some(s), Some(k)) => {
+            let s_norm = parse_hex(s).map_err(|e| format!("surface: {e}"))?;
+            let k_norm = parse_hex(k).map_err(|e| format!("ink: {e}"))?;
+            let s_rgb = hex_rgb(&s_norm).ok_or_else(|| "surface: unreadable colour".to_string())?;
+            let k_rgb = hex_rgb(&k_norm).ok_or_else(|| "ink: unreadable colour".to_string())?;
+            let ratio = contrast_ratio(s_rgb, k_rgb);
+            if ratio < MIN_THEME_CONTRAST {
+                return Err(format!(
+                    "surface/ink contrast is {ratio:.1}:1, needs at least {MIN_THEME_CONTRAST:.1}:1 so text stays readable"
+                ));
+            }
+        }
+        (None, None) => {}
+        _ => return Err("`surface` and `ink` must be set together".to_string()),
+    }
+    let backdrop = t.backdrop_token();
+    if !backdrop.is_empty() && !KNOWN_BACKDROPS.contains(&backdrop) {
+        return Err(format!(
+            "unknown backdrop `{backdrop}`: use one of {}",
+            KNOWN_BACKDROPS.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// Normalise `#abc` / `#AABBCC` to lowercase `#aabbcc`.
@@ -810,10 +905,63 @@ pub fn parse_hex(c: &str) -> Result<String, String> {
 /// with no value would make every surface transparent, which is worse than a
 /// wrong hue.
 pub fn hex_to_triplet(hex: &str) -> String {
-    let normal = parse_hex(hex).unwrap_or_else(|_| "#000000".to_string());
+    match hex_rgb(hex) {
+        Some(c) => rgb_triplet(c),
+        None => "0 0 0".to_string(),
+    }
+}
+
+/// Normalised hex → channels, or `None` for anything that is not a colour.
+pub fn hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let normal = parse_hex(hex).ok()?;
     let h = &normal[1..];
-    let pair = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap_or(0);
-    format!("{} {} {}", pair(0), pair(2), pair(4))
+    Some((
+        u8::from_str_radix(&h[0..2], 16).ok()?,
+        u8::from_str_radix(&h[2..4], 16).ok()?,
+        u8::from_str_radix(&h[4..6], 16).ok()?,
+    ))
+}
+
+/// Channels → the triplet form CSS variables expect.
+pub fn rgb_triplet(c: (u8, u8, u8)) -> String {
+    format!("{} {} {}", c.0, c.1, c.2)
+}
+
+fn channel_linear(c: u8) -> f64 {
+    let s = c as f64 / 255.0;
+    if s <= 0.04045 {
+        s / 12.92
+    } else {
+        ((s + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// WCAG relative luminance (0 = black, 1 = white).
+pub fn luminance(c: (u8, u8, u8)) -> f64 {
+    0.2126 * channel_linear(c.0) + 0.7152 * channel_linear(c.1) + 0.0722 * channel_linear(c.2)
+}
+
+/// WCAG contrast ratio between two colours (1:1 … 21:1).
+pub fn contrast_ratio(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Linear mix: `t = 0` gives `a`, `t = 1` gives `b`. Used by the host to
+/// derive secondary surfaces/text from a preset's `surface` + `ink` pair.
+pub fn mix_rgb(a: (u8, u8, u8), b: (u8, u8, u8), t: f64) -> (u8, u8, u8) {
+    let m = |x: u8, y: u8| {
+        (x as f64 + (y as f64 - x as f64) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    (m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+/// A surface is "dark" when its luminance sits in the lower range.
+pub fn is_dark_colour(c: (u8, u8, u8)) -> bool {
+    luminance(c) < 0.30
 }
 
 /// The one compat flag this host implements: `window.localStorage`, backed by
@@ -1123,17 +1271,25 @@ impl Manifest {
                 let _ = tool_method(t)?;
             }
         }
+        if self.theme.is_some() && !self.themes.is_empty() {
+            return Err("use either `theme` or `themes`, not both".to_string());
+        }
         if let Some(t) = &self.theme {
-            // A theme pack is two colours. Validate them at install time, and
-            // say what is wrong in colour terms — the author typed a colour,
-            // not a schema field.
-            parse_hex(&t.primary).map_err(|e| format!("theme primary: {e}"))?;
-            parse_hex(&t.accent).map_err(|e| format!("theme accent: {e}"))?;
-            let n = t.name.chars().count();
-            if n > MAX_THEME_NAME {
+            validate_theme_decl(t, false).map_err(|e| format!("theme: {e}"))?;
+        }
+        if !self.themes.is_empty() {
+            if self.themes.len() > MAX_THEMES {
                 return Err(format!(
-                    "theme name is too long ({n} chars > {MAX_THEME_NAME})"
+                    "too many themes ({} > {MAX_THEMES})",
+                    self.themes.len()
                 ));
+            }
+            let mut ids = std::collections::HashSet::new();
+            for (i, t) in self.themes.iter().enumerate() {
+                validate_theme_decl(t, true).map_err(|e| format!("themes[{i}]: {e}"))?;
+                if !ids.insert(t.pack_id().to_string()) {
+                    return Err(format!("duplicate theme id `{}`", t.pack_id()));
+                }
             }
         }
         if let Some(rt) = &self.realtime {
@@ -1267,6 +1423,17 @@ impl Manifest {
             .as_ref()
             .map(|r| r.rooms.iter().map(|x| x.id.clone()).collect())
             .unwrap_or_default()
+    }
+
+    /// Every theme preset this package ships: the legacy single `theme`
+    /// first (if any), then the `themes` gallery in declared order.
+    pub fn all_themes(&self) -> Vec<&ThemeDecl> {
+        let mut out = Vec::new();
+        if let Some(t) = &self.theme {
+            out.push(t);
+        }
+        out.extend(self.themes.iter());
+        out
     }
 
     /// The same rooms with their registry fields (card 14).
@@ -1618,7 +1785,7 @@ mod tests {
         // The error says which colour is wrong, in colour terms.
         let err = Manifest::parse(with_theme(r##"{"primary":"blue","accent":"#7c5cff"}"##).as_bytes())
             .unwrap_err();
-        assert!(err.contains("theme primary"), "{err}");
+        assert!(err.contains("theme: primary"), "{err}");
         assert!(err.contains("#RGB"), "the message shows the shape: {err}");
 
         // A name that will not fit in a chip is refused, not truncated.
@@ -1630,7 +1797,7 @@ mod tests {
             .as_bytes(),
         )
         .unwrap_err();
-        assert!(err.contains("theme name is too long"), "{err}");
+        assert!(err.contains("name is too long"), "{err}");
 
         // Unknown keys are typos, not extra powers: no `css`, no `radius`.
         assert!(Manifest::parse(
@@ -1638,6 +1805,89 @@ mod tests {
                 .as_bytes()
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_theme_gallery_validates_ids_contrast_and_backdrops() {
+        let with_themes = |themes: &str| {
+            base("cc.themes").replace(
+                "\"permissions\":[\"storage\"]",
+                &format!("\"permissions\":[\"storage\",\"ui:theme\"],\"themes\":{themes}"),
+            )
+        };
+        let ok = r##"[
+            {"id":"meteor","name":"流星","primary":"#10a37f","accent":"#8ab4ff",
+             "surface":"#0b0d10","ink":"#e6e8eb","backdrop":"meteor"},
+            {"id":"stars","name":"星","primary":"#3b82f6","accent":"#a78bfa","backdrop":"stars"}
+        ]"##;
+        let m = Manifest::parse(with_themes(ok).as_bytes()).unwrap();
+        let all = m.all_themes();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].pack_id(), "meteor");
+        assert_eq!(all[0].backdrop_token(), "meteor");
+        assert_eq!(all[1].pack_id(), "stars");
+
+        // Duplicate ids make "which one is worn" unanswerable.
+        let dup = r##"[{"id":"a","primary":"#111","accent":"#222"},
+                      {"id":"a","primary":"#333","accent":"#444"}]"##;
+        assert!(Manifest::parse(with_themes(dup).as_bytes())
+            .unwrap_err()
+            .contains("duplicate theme id"));
+
+        // A missing/odd id in the gallery is refused (legacy `theme` may omit it).
+        let no_id = r##"[{"primary":"#111","accent":"#222"}]"##;
+        assert!(Manifest::parse(with_themes(no_id).as_bytes())
+            .unwrap_err()
+            .contains("slug"));
+        let bad_id = r##"[{"id":"Bad ID","primary":"#111","accent":"#222"}]"##;
+        assert!(Manifest::parse(with_themes(bad_id).as_bytes())
+            .unwrap_err()
+            .contains("slug"));
+
+        // surface/ink must be a pair, and the pair must be readable together.
+        let half = r##"[{"id":"a","primary":"#111","accent":"#222","surface":"#ffffff"}]"##;
+        assert!(Manifest::parse(with_themes(half).as_bytes())
+            .unwrap_err()
+            .contains("must be set together"));
+        let low = r##"[{"id":"a","primary":"#111","accent":"#222",
+                       "surface":"#777777","ink":"#888888"}]"##;
+        let err = Manifest::parse(with_themes(low).as_bytes()).unwrap_err();
+        assert!(err.contains("contrast"), "{err}");
+
+        // The backdrop is a closed vocabulary — no CSS, no URLs.
+        let weird = r##"[{"id":"a","primary":"#111","accent":"#222",
+                        "backdrop":"url(https://x)"}]"##;
+        assert!(Manifest::parse(with_themes(weird).as_bytes())
+            .unwrap_err()
+            .contains("unknown backdrop"));
+
+        // Shipping both spellings is ambiguous about which one is the pack.
+        let both = base("cc.both").replace(
+            "\"permissions\":[\"storage\"]",
+            "\"permissions\":[\"storage\"],\"theme\":{\"primary\":\"#111\",\"accent\":\"#222\"},\"themes\":[{\"id\":\"a\",\"primary\":\"#333\",\"accent\":\"#444\"}]",
+        );
+        assert!(Manifest::parse(both.as_bytes())
+            .unwrap_err()
+            .contains("not both"));
+
+        // Gallery cap.
+        let many: Vec<String> = (0..MAX_THEMES + 1)
+            .map(|i| format!(r##"{{"id":"t{i}","primary":"#111","accent":"#222"}}"##))
+            .collect();
+        assert!(Manifest::parse(with_themes(&format!("[{}]", many.join(","))).as_bytes())
+            .unwrap_err()
+            .contains("too many themes"));
+    }
+
+    #[test]
+    fn the_builtin_theme_studio_manifest_is_valid() {
+        let raw = include_str!("../../../plugins/cc.themes/manifest.json");
+        let m = Manifest::parse(raw.as_bytes()).unwrap();
+        assert_eq!(m.id, "cc.themes");
+        assert_eq!(m.all_themes().len(), 12);
+        let meteor = m.all_themes().into_iter().find(|t| t.pack_id() == "meteor").unwrap();
+        assert_eq!(meteor.backdrop_token(), "meteor");
+        assert_eq!(meteor.primary, "#10a37f");
     }
 
     #[test]

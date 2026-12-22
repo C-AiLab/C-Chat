@@ -7,6 +7,12 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- Host-painted theme backdrop: CSS shows it only when <html data-backdrop>
+         names a closed token (stars / meteor). Never intercepts the pointer. -->
+    <div class="cc-backdrop" aria-hidden="true">
+      <span class="cc-stars"></span>
+      <i></i><i></i><i></i>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
