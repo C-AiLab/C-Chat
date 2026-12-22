@@ -4,8 +4,7 @@
 //! permission three-state (`allow`/`ask`/`deny`), the STATIC risk grading
 //! of every known permission (code-side, never manifest-declared), the
 //! tier normalization helper and the host version pin. These are generic
-//! concepts independent of the plugin subsystem; `config_portability`
-//! (`.ccconfig`) is their remaining consumer.
+//! concepts independent of the plugin subsystem.
 //!
 //! The plugin manifest schema itself was NOT moved here — it was deleted
 //! with the subsystem (docs/PLUGIN_EXCISION.md §4).
@@ -13,9 +12,6 @@
 /// Host version pin recorded on `plugin_grants.host_version` rows
 /// (legacy schema kept for old-database compatibility; see migration 007).
 pub const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Sandbox tier marker (legacy `plugins.tier` column value normalization).
-pub const TIER_SANDBOX: u32 = 1;
 
 // ---------------------------------------------------------------------------
 // Four-level risk grading (static, code-side)
@@ -490,17 +486,8 @@ pub fn scope_kind(perm: &str) -> Option<ScopeKind> {
 }
 
 // ---------------------------------------------------------------------------
-// Tier normalization
+// Tests
 // ---------------------------------------------------------------------------
-
-/// Normalize a raw legacy tier value: tier 0 (unset) reads as sandbox.
-pub fn effective_tier(raw: u32) -> u32 {
-    if raw == 0 {
-        TIER_SANDBOX
-    } else {
-        raw
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -642,13 +629,6 @@ mod tests {
         }
         assert!(PermissionState::parse("yes").is_none());
         assert!(PermissionState::parse("").is_none());
-    }
-
-    #[test]
-    fn effective_tier_normalizes_zero_to_sandbox() {
-        assert_eq!(effective_tier(0), 1);
-        assert_eq!(effective_tier(1), 1);
-        assert_eq!(effective_tier(4), 4);
     }
 
     #[test]

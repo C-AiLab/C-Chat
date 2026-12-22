@@ -534,32 +534,6 @@ fn build_and_apply(
     Ok(op)
 }
 
-pub fn set_member_role(
-    db: &Database,
-    identity: &crypto::Identity,
-    own_peer_id: &str,
-    group_id: i64,
-    target: &str,
-    role: Role,
-) -> Result<RosterOp, String> {
-    build_and_apply(db, identity, own_peer_id, group_id, OpKind::SetRole {
-        target: target.to_string(),
-        role,
-    })
-}
-
-pub fn transfer_ownership(
-    db: &Database,
-    identity: &crypto::Identity,
-    own_peer_id: &str,
-    group_id: i64,
-    target: &str,
-) -> Result<RosterOp, String> {
-    build_and_apply(db, identity, own_peer_id, group_id, OpKind::TransferOwner {
-        target: target.to_string(),
-    })
-}
-
 pub fn update_meta(
     db: &Database,
     identity: &crypto::Identity,
@@ -581,17 +555,6 @@ pub fn remove_member(
     build_and_apply(db, identity, own_peer_id, group_id, OpKind::RemoveMember {
         target: target.to_string(),
     })
-}
-
-pub fn set_history_policy(
-    db: &Database,
-    identity: &crypto::Identity,
-    own_peer_id: &str,
-    group_id: i64,
-    enabled: bool,
-    limit: i64,
-) -> Result<RosterOp, String> {
-    build_and_apply(db, identity, own_peer_id, group_id, OpKind::SetHistoryPolicy { enabled, limit })
 }
 
 pub fn disband_group(
@@ -989,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn permission_matrix_and_ownership_transfer() {
+    fn permission_matrix_keeps_roles_closed() {
         let db = test_db("perm");
         let (owner_id, owner_peer) = test_identity("owner");
         let (admin_id, admin_peer) = test_identity("admin");
@@ -1005,44 +968,25 @@ mod tests {
         add_member(&db, &member_id, &member_peer, "member", &topic, 4, &owner_peer);
         assert_eq!(role_of(&db, gid, &admin_peer), Some(Role::Member));
 
-        // Plain members have no admin powers
+        // Plain members cannot edit metadata or remove anyone.
         assert!(update_meta(&db, &member_id, &member_peer, gid, Some("hax".into()), None).is_err());
-        assert!(set_member_role(&db, &member_id, &member_peer, gid, &admin_peer, Role::Member).is_err());
+        assert!(remove_member(&db, &member_id, &member_peer, gid, &admin_peer).is_err());
 
-        // Owner promotes member to admin
-        set_member_role(&db, &owner_id, &owner_peer, gid, &member_peer, Role::Admin).unwrap();
-        assert_eq!(role_of(&db, gid, &member_peer), Some(Role::Admin));
-
-        // Non-owner cannot transfer ownership
-        assert!(transfer_ownership(&db, &member_id, &member_peer, gid, &admin_peer).is_err());
-
-        // Admin can update metadata; plain member (admin_peer) cannot
-        update_meta(&db, &admin_id, &admin_peer, gid, Some("hax2".into()), None).unwrap_err();
-        update_meta(&db, &admin_id, &admin_peer, gid, None, Some("hax".into())).unwrap_err();
+        // Owner can update metadata; the change replays to everyone.
         update_meta(&db, &owner_id, &owner_peer, gid, Some("New Name".into()), Some("hello".into())).unwrap();
         let g = get_group(&db, gid).unwrap();
         assert_eq!(g.name, "New Name");
         assert_eq!(g.announcement, "hello");
-        update_meta(&db, &member_id, &member_peer, gid, Some("Admin Name".into()), None).unwrap();
-        assert_eq!(get_group(&db, gid).unwrap().name, "Admin Name");
 
-        // Two admins: one cannot remove the other
-        set_member_role(&db, &owner_id, &owner_peer, gid, &admin_peer, Role::Admin).unwrap();
-        assert!(remove_member(&db, &member_id, &member_peer, gid, &admin_peer).is_err());
-        // After demotion to plain member, removal succeeds
-        set_member_role(&db, &owner_id, &owner_peer, gid, &admin_peer, Role::Member).unwrap();
-        remove_member(&db, &member_id, &member_peer, gid, &admin_peer).unwrap();
+        // Owner removes a member; the removed member has no powers afterwards.
+        remove_member(&db, &owner_id, &owner_peer, gid, &admin_peer).unwrap();
         assert_eq!(role_of(&db, gid, &admin_peer), None);
+        assert!(update_meta(&db, &admin_id, &admin_peer, gid, Some("back".into()), None).is_err());
 
-        // Nobody can remove the owner
+        // Nobody can remove the owner, and only the owner can disband.
         assert!(remove_member(&db, &member_id, &member_peer, gid, &owner_peer).is_err());
-
-        // Owner transfers to member; old owner loses owner powers
-        transfer_ownership(&db, &owner_id, &owner_peer, gid, &member_peer).unwrap();
-        assert_eq!(role_of(&db, gid, &member_peer), Some(Role::Owner));
-        assert_eq!(role_of(&db, gid, &owner_peer), Some(Role::Member));
-        assert!(disband_group(&db, &owner_id, &owner_peer, gid).is_err());
-        disband_group(&db, &member_id, &member_peer, gid).unwrap();
+        assert!(disband_group(&db, &member_id, &member_peer, gid).is_err());
+        disband_group(&db, &owner_id, &owner_peer, gid).unwrap();
         assert!(get_group(&db, gid).unwrap().disbanded);
     }
 

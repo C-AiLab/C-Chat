@@ -1,23 +1,11 @@
-// Group settings modal v2: metadata, invite codes, member/role management,
-// history policy, disband/leave. Role-gated actions mirror the backend
-// permission checks (owner / admin / member).
+// Group settings modal: metadata, invite codes, members, disband/leave.
+// Owner-gated actions mirror the backend permission checks.
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type GroupRow, type InviteCodeRow, type MemberRow } from '../lib/api';
 import { useScrimClose } from '../lib/scrim';
 import { useAppStore } from '../stores/appStore';
-
-function RoleBadge({ role }: { role: MemberRow['role'] }) {
-  const { t } = useTranslation();
-  if (role === 'owner') {
-    return <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">👑 {t('groups.roleOwner')}</span>;
-  }
-  if (role === 'admin') {
-    return <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary">{t('groups.roleAdmin')}</span>;
-  }
-  return null;
-}
 
 export default function GroupSettingsModal({
   group,
@@ -109,7 +97,7 @@ export default function GroupSettingsModal({
           <div className="min-w-0">
             <h2 className="text-lg font-semibold truncate">{group.name}</h2>
             <p className="text-[11px] text-text-secondary">
-              {t('groups.members')}: {group.member_count} · {t('groups.myRole')}: {t(`groups.role_${myRole}`)}
+              {t('groups.members')}: {group.member_count}
             </p>
           </div>
           <button
@@ -210,7 +198,7 @@ export default function GroupSettingsModal({
             </div>
           )}
 
-          {/* Members & roles */}
+          {/* Members */}
           <div>
             <h3 className="text-sm font-medium mb-2">
               {t('groups.members')} ({members.length})
@@ -219,35 +207,16 @@ export default function GroupSettingsModal({
               {members.map((m) => {
                 const isSelf = m.peer_id === profile?.peer_id;
                 const targetIsOwner = m.role === 'owner';
-                const targetIsAdmin = m.role === 'admin';
                 return (
                   <div key={m.peer_id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-alt">
                     <span className="text-sm truncate flex-1">
                       {m.username || t('common.unknown')}
                       {isSelf && <span className="text-text-secondary"> ({t('groups.you')})</span>}
                     </span>
-                    <RoleBadge role={m.role} />
-                    {!isSelf && isOwner && !targetIsOwner && (
-                      <>
-                        <button
-                          className="text-[11px] text-primary hover:underline"
-                          onClick={() =>
-                            run(() => api.setMemberRole(group.id, m.peer_id, targetIsAdmin ? 'member' : 'admin'))
-                          }
-                        >
-                          {targetIsAdmin ? t('groups.unsetAdmin') : t('groups.setAdmin')}
-                        </button>
-                        <button
-                          className="text-[11px] text-amber-600 hover:underline"
-                          onClick={() =>
-                            run(() => api.transferOwnership(group.id, m.peer_id), t('groups.ownerTransferred'))
-                          }
-                        >
-                          {t('groups.transferOwner')}
-                        </button>
-                      </>
+                    {targetIsOwner && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">👑</span>
                     )}
-                    {!isSelf && !targetIsOwner && (isOwner || (isAdmin && !targetIsAdmin)) && (
+                    {!isSelf && !targetIsOwner && isAdmin && (
                       <button
                         className="text-[11px] text-red-500 hover:underline"
                         onClick={() => setConfirmRemove(m)}
@@ -276,31 +245,6 @@ export default function GroupSettingsModal({
               </button>
             )}
           </div>
-          {isAdmin && (
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-medium">{t('groups.historySync')}</h3>
-                <p className="text-[11px] text-text-secondary">{t('groups.historySyncHint')}</p>
-              </div>
-              <button
-                className={`w-11 h-6 rounded-full transition-colors relative shrink-0 ${
-                  group.history_sync_enabled ? 'bg-primary' : 'bg-border'
-                }`}
-                onClick={() =>
-                  run(() =>
-                    api.setHistoryPolicy(group.id, !group.history_sync_enabled, group.history_sync_limit),
-                  )
-                }
-              >
-                <span
-                  className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${
-                    group.history_sync_enabled ? 'left-[22px]' : 'left-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-          )}
-
           {/* Danger zone */}
           <div className="border-t pt-4 flex gap-2">
             {isOwner ? (

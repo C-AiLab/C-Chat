@@ -25,11 +25,10 @@ C-Chat 是一款完全去中心化的点对点（P2P）即时通讯桌面应用�
 - **中继打洞（NAT Traversal）**：内置 N0 公共中继（零配置）+ 自动打洞穿越，无需自建或手动配置中继服务器。
 - **身份验证**：Ed25519 身份密钥生成全局唯一 Peer ID；6 位安全验证码用于端外防伪。
 - **好友系统**：好友请求/接受/拒绝、在线状态、好友管理与移除。
-- **群组管理**：创建/加入/解散群组、邀请码（限时限次）、角色管理（群主/管理员/成员）、所有权移交、历史同步策略、成员移除。
+- **群组管理**：创建/加入/解散群组、邀请码（限时限次）、公告与成员管理。
 - **消息回执**：已发送 / 已送达 / 已读 状态，离线消息自动排队重发。
 - **文件传输**：点对点直接收发文件，支持进度、取消与重试。
-- **数据备份 / 恢复**：一键导出加密备份（`.ccdata`，AES-256-GCM + Argon2id），可跨设备恢复全部数据。
-- **配置迁移（`.ccconfig`）**：一键导出/导入应用环境——设置、UI 偏好、插件清单与三态授权；可选口令加密（Argon2id + AES-256-GCM），导入原子应用、失败零写入。迁的是“环境”，身份与聊天数据仍走 `.ccdata`，两者绝不混装。见 [docs/CONFIG_PORTABILITY.md](./docs/CONFIG_PORTABILITY.md)。
+- **数据备份 / 恢复**：一键导出加密备份（`.ccdata`，AES-256-GCM + Argon2id），可跨设备恢复全部数据；支持自动本地快照与聊天记录手动打包。
 - **插件与扩展**：tier-1 WASM 沙箱插件（`.ccplugin`，无 WASI、fuel/epoch 双限流）与 tier-4 特权扩展（`.ccext`，原生库子进程 + UI 接管 + 密码票据仪式）。开发指南见 [docs/plugin-dev/](./docs/plugin-dev/)，最小可编译示例在 [examples/hello/](./examples/hello/)。
 - **隐私本地化**：所有数据保存在本机隐藏目录，绝不联网上传。
 
@@ -120,11 +119,10 @@ C-Chat is a fully decentralized peer-to-peer (P2P) instant messaging desktop app
 - **NAT Traversal**: Built-in N0 public relays (zero-config) and automatic hole punching — no self-hosted or manually configured relay servers needed.
 - **Identity**: Ed25519 identity key produces a globally unique Peer ID; a 6-digit safety code enables out-of-band verification.
 - **Friends**: request/accept/reject, online status, friend management and removal.
-- **Groups**: create/join/disband, invite codes (time- and usage-limited), roles (owner/admin/member), ownership transfer, history-sync policy, member removal.
+- **Groups**: create/join/disband, invite codes (time- and usage-limited), announcements and member management.
 - **Receipts**: sent / delivered / read states; offline messages are queued and auto-retried.
 - **File Transfer**: direct peer-to-peer file sending with progress, cancel and retry.
-- **Backup / Restore**: export an encrypted backup (`.ccdata`, AES-256-GCM + Argon2id) and restore across devices.
-- **Config Portability (`.ccconfig`)**: one-click export/import of your environment — settings, UI preferences, the plugin list with three-state grants; optional passphrase encryption (Argon2id + AES-256-GCM), atomic apply, zero writes on failure. It carries the *environment* only — identity and chat history still travel via the `.ccdata` backup, never mixed. See [docs/CONFIG_PORTABILITY.md](./docs/CONFIG_PORTABILITY.md) (Chinese).
+- **Backup / Restore**: export an encrypted backup (`.ccdata`, AES-256-GCM + Argon2id) and restore across devices, with automatic local snapshots and manual chat packaging.
 - **Plugins & Extensions**: tier-1 WASM-sandboxed plugins (`.ccplugin`, no WASI, fuel/epoch caps) and tier-4 privileged extensions (`.ccext`, native libs in a subprocess + UI takeover + password-ticket ceremony). See the dev guide at [docs/plugin-dev/](./docs/plugin-dev/) (Chinese) and the minimal compilable example in [examples/hello/](./examples/hello/).
 - **Local Privacy**: all data stays in a hidden local folder — never uploaded.
 

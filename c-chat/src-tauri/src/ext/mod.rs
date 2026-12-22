@@ -8,9 +8,8 @@
 //! on disk does not parse.
 //!
 //! Why the old `plugins` / `plugin_grants` tables instead of new ones:
-//! migration 007 created them for exactly this content, `.ccconfig` already
-//! exports and imports those columns (card 1 + B1), and reusing them means
-//! **zero migrations** and a portable environment package that keeps working.
+//! migration 007 created them for exactly this content, and reusing them
+//! means **zero migrations** and no duplicate schema to keep in sync.
 //!
 //! Zero state machine: there is no "enter extension mode". `enabled` only
 //! decides whether the declared views render inside their containers.

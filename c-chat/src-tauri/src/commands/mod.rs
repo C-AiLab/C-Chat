@@ -502,36 +502,6 @@ pub fn get_group_members(mgr: State<'_, Arc<AccountManager>>, group_id: i64) -> 
 }
 
 #[tauri::command]
-pub fn set_member_role(
-    mgr: State<'_, Arc<AccountManager>>,
-    group_id: i64,
-    peer_id: String,
-    role: String,
-) -> Result<(), String> {
-    let state = mgr.current();
-    let own = user::get_profile(&state)?;
-    let role = match role.as_str() {
-        "admin" => groups::Role::Admin,
-        "member" => groups::Role::Member,
-        _ => return Err("role must be admin or member".into()),
-    };
-    let op = groups::set_member_role(&state.db, &state.identity, &own.peer_id, group_id, &peer_id, role)?;
-    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
-    broadcast_op(&state, group_id, &topic, &op);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn transfer_ownership(mgr: State<'_, Arc<AccountManager>>, group_id: i64, peer_id: String) -> Result<(), String> {
-    let state = mgr.current();
-    let own = user::get_profile(&state)?;
-    let op = groups::transfer_ownership(&state.db, &state.identity, &own.peer_id, group_id, &peer_id)?;
-    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
-    broadcast_op(&state, group_id, &topic, &op);
-    Ok(())
-}
-
-#[tauri::command]
 pub fn update_group_meta(
     mgr: State<'_, Arc<AccountManager>>,
     group_id: i64,
@@ -551,21 +521,6 @@ pub fn remove_member(mgr: State<'_, Arc<AccountManager>>, group_id: i64, peer_id
     let state = mgr.current();
     let own = user::get_profile(&state)?;
     let op = groups::remove_member(&state.db, &state.identity, &own.peer_id, group_id, &peer_id)?;
-    let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
-    broadcast_op(&state, group_id, &topic, &op);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn set_history_policy(
-    mgr: State<'_, Arc<AccountManager>>,
-    group_id: i64,
-    enabled: bool,
-    limit: i64,
-) -> Result<(), String> {
-    let state = mgr.current();
-    let own = user::get_profile(&state)?;
-    let op = groups::set_history_policy(&state.db, &state.identity, &own.peer_id, group_id, enabled, limit)?;
     let topic = groups::get_group(&state.db, group_id).map(|g| g.topic).ok_or("group not found")?;
     broadcast_op(&state, group_id, &topic, &op);
     Ok(())
@@ -819,19 +774,6 @@ pub async fn retry_message(
         _ => return Err("unsupported chat type".into()),
     }
     Ok(messaging::get_message(&state.db, message_id).unwrap_or(row))
-}
-
-/// Batch-fold/unfold messages. Pure UI-hiding bookkeeping: rows are never
-/// deleted, history still returns them (with `is_folded`) so the frontend can
-/// collapse consecutive runs behind a placeholder bar.
-#[tauri::command]
-pub fn toggle_fold_messages(
-    mgr: State<'_, Arc<AccountManager>>,
-    message_ids: Vec<i64>,
-    is_folded: bool,
-) -> Result<usize, String> {
-    let state = mgr.current();
-    Ok(messaging::toggle_fold_messages(&state.db, &message_ids, is_folded))
 }
 
 /// Recall one of our own messages (within the 2-minute window). The backend
@@ -1119,8 +1061,6 @@ pub fn export_backup(
     mgr: State<'_, Arc<AccountManager>>,
     dest_path: String,
     password: String,
-    include_env: Option<bool>,
-    ui_prefs_json: Option<String>,
 ) -> Result<(), String> {
     let state = mgr.current();
     // The backup is encrypted with the account password; verify the caller
@@ -1129,25 +1069,11 @@ pub fn export_backup(
         return Err("wrong password".into());
     }
     let dest = crate::backup::ensure_extension(&dest_path);
-    // Card 1: an optional `.ccconfig` member rides inside the container. It is
-    // built in memory from the same DB snapshot the zip is taken from, and
-    // carries the frontend's ui_prefs (an absent object is a valid package).
-    let env_package = if include_env.unwrap_or(false) {
-        let prefs = ui_prefs_json.as_deref().unwrap_or("{}");
-        Some(crate::config_portability::build_env_package(&state.db, prefs)?)
-    } else {
-        None
-    };
-    let payload = crate::backup::create_backup_with_env(&state.data_dir, env_package.as_deref())?;
+    let payload = crate::backup::create_backup_bytes(&state.data_dir)?;
     let account_id = state.account_id.clone();
     let blob = crate::backup::encrypt_payload(&password, &payload, &account_id)?;
     std::fs::write(&dest, blob).map_err(|e| e.to_string())?;
     Ok(())
-}
-
-#[tauri::command]
-pub fn pending_restore_env() -> Option<String> {
-    crate::backup::pending_restore_env().map(|p| p.display().to_string())
 }
 
 #[tauri::command]

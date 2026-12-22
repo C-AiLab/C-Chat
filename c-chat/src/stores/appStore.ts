@@ -179,16 +179,6 @@ interface AppStore {
   /** Pending global-search jump: scroll this chat to the message row and
    *  flash it (cleared by the ChatWindow once the row has been shown). */
   jumpTarget: { chatId: string; messageId: number } | null;
-  /** Session-only: a .ccconfig import was applied this run. Plugin DB rows
-   *  and cards refresh immediately, but the plugin RUNTIME (loaded wasm
-   *  instances, grant snapshots) only rebuilds at startup — panels that
-   *  show plugin state surface a "restart to take effect" notice while
-   *  this is true. Never persisted: a restart is exactly what clears it. */
-  configImportPendingRestart: boolean;
-  /** Flip configImportPendingRestart on (apply success — see
-   *  ConfigPortability.doApply). */
-  markConfigImported: () => void;
-
   init: () => Promise<void>;
   setStage: (stage: Stage) => void;
   setProfile: (profile: ProfileInfo) => void;
@@ -230,9 +220,6 @@ interface AppStore {
   /** Prepend one older history page to a chat (infinite scroll upward). */
   loadOlder: (chatId: string) => Promise<void>;
   loadReceipts: (chatId: string) => Promise<void>;
-  /** Batch-set the UI-only fold flag on messages already in the store (the
-   *  backend persists the same flag; rows are never removed). */
-  markFolded: (chatId: string, ids: number[], isFolded: boolean) => void;
   /** Park a send the backend refused outright; renders as a red-❗ row. */
   addFailedSend: (chatId: string, content: string, mentions?: string[]) => void;
   removeFailedSend: (chatId: string, localId: number) => void;
@@ -404,8 +391,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   devMode: false,
   switching: false,
   jumpTarget: null,
-  configImportPendingRestart: false,
-  markConfigImported: () => set({ configImportPendingRestart: true }),
 
   init: async () => {
     try {
@@ -666,18 +651,6 @@ loadMessages: async (chatId) => {
     const map: Record<string, number> = {};
     for (const [msgId, count] of pairs) map[msgId] = count;
     set((s) => ({ receipts: { ...s.receipts, [chatId]: map } }));
-  },
-
-  markFolded: (chatId, ids, isFolded) => {
-    const idSet = new Set(ids);
-    set((s) => ({
-      messages: {
-        ...s.messages,
-        [chatId]: (s.messages[chatId] ?? []).map((m) =>
-          idSet.has(m.id) ? { ...m, is_folded: isFolded } : m,
-        ),
-      },
-    }));
   },
 
   closeSafetyDialog: () => set({ safetyDialog: null }),

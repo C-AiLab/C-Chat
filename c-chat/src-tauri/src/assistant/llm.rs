@@ -5,8 +5,7 @@
 //!   1. **Key 不落明文。** 只进 `<账户目录>/assistant_llm.key`，内容是
 //!      AES-256-GCM 密文；加密密钥由本账户的 ed25519 身份种子派生。settings
 //!      表里只有 `assistant_base_url` / `assistant_model` 这两个"不算秘密"的
-//!      值。`settings` 是明文 TEXT 且有导出面（config_portability），把 key
-//!      放进去等于写在日记本上。
+//!      值。`settings` 是明文 TEXT，把 key 放进去等于写在日记本上。
 //!   2. **Key 不出明文信道。** 接口地址必须是 https；唯一放行 http 的是
 //!      环回地址（本地跑 Ollama / llama.cpp 的常见姿势）。否则一个手滑写成
 //!      `http://` 的域名就会把 Bearer 头裸奔出去。
@@ -443,15 +442,6 @@ mod tests {
         assert!(
             !rows.iter().any(|k| k.contains("key")),
             "settings 里不许出现 key: {rows:?}"
-        );
-
-        // 可移植性导出只认白名单；助手相关的键一个都不能在里面，否则填一次
-        // key 就会被"换个环境"顺手带到别人的机器上。
-        assert!(
-            !crate::config_portability::SETTING_KEYS
-                .iter()
-                .any(|k| k.starts_with("assistant_")),
-            "assistant_* 不能进 config_portability 白名单"
         );
     }
 

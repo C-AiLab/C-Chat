@@ -41,22 +41,6 @@ const HEADER_LEN: usize = MAGIC.len() + 1 + SALT_LEN + NONCE_LEN + 8;
 /// by the bootstrap command so the UI can show a one-shot "restore success".
 pub const RESTORED_OK_FILE: &str = ".restored-ok";
 
-/// Optional member of the encrypted zip: a plaintext `.ccconfig` environment
-/// package riding inside a `.ccdata` container (card 1).
-///
-/// Presence is detected by *membership*, not by a header flag, so the header
-/// format is untouched (still v2) and builds that predate this feature can
-/// still read these backups — they simply restore the data folder and drop
-/// the member. The reverse (old backup into new app) is trivially fine.
-///
-/// The name lives in a reserved namespace: `env/` is never part of the data
-/// folder. Restore parks the file outside the staging tree (see
-/// [`pending_restore_env`]) so it never becomes a stray file in the live
-/// profile.
-pub const ENV_MEMBER: &str = "env/config.ccconfig";
-/// Cap on the embedded package, mirroring `config_portability::MAX_FILE`.
-const MAX_ENV_BYTES: u64 = 24 * 1024 * 1024;
-
 // ---------------------------------------------------------------------------
 // Staging / swap locations (temp dir, stable across restarts)
 // ---------------------------------------------------------------------------
@@ -69,50 +53,6 @@ fn restore_flag_path() -> PathBuf {
     std::env::temp_dir().join("cchat-restore-flag")
 }
 
-/// Where a restored backup's embedded environment package is parked until the
-/// user decides whether to import it. Outside the staging tree on purpose: it
-/// must never be swapped into the live profile as a stray file.
-fn restore_env_path() -> PathBuf {
-    std::env::temp_dir().join("cchat-restore-env.ccconfig")
-}
-
-/// The `.ccconfig` carried by the last staged restore, if any. The UI shows
-/// it as an optional second step ("this backup also contains an environment
-/// package — import it?") and feeds the path to the normal import preview.
-pub fn pending_restore_env() -> Option<PathBuf> {
-    let p = restore_env_path();
-    p.exists().then_some(p)
-}
-
-/// Move `ENV_MEMBER` out of the staged tree into `dest`. Returns whether a
-/// package was found. The reserved `env/` directory is dropped once empty so
-/// the swap cannot resurrect it in the live folder.
-fn park_staged_env(staging: &Path, dest: &Path) -> Result<bool, String> {
-    let staged = staging.join(ENV_MEMBER);
-    if !staged.exists() {
-        return Ok(false);
-    }
-    let len = std::fs::metadata(&staged).map_err(|e| e.to_string())?.len();
-    if len == 0 {
-        return Err("embedded environment package is empty".into());
-    }
-    if len > MAX_ENV_BYTES {
-        return Err("embedded environment package is too large".into());
-    }
-    let bytes = std::fs::read(&staged).map_err(|e| e.to_string())?;
-    crate::write_atomic(dest, &bytes).map_err(|e| e.to_string())?;
-    std::fs::remove_file(&staged).map_err(|e| e.to_string())?;
-
-    let env_dir = staging.join("env");
-    if let Ok(mut entries) = std::fs::read_dir(&env_dir) {
-        if entries.next().is_none() {
-            let _ = std::fs::remove_dir(&env_dir);
-        }
-    }
-    info!(bytes = len, "Restored backup carried an environment package");
-    Ok(true)
-}
-
 // ---------------------------------------------------------------------------
 // Key derivation & encryption
 // ---------------------------------------------------------------------------
@@ -123,12 +63,6 @@ fn derive_key(password: &str, salt: &[u8]) -> [u8; 32] {
         .hash_password_into(password.as_bytes(), salt, &mut key)
         .expect("argon2 derive failed");
     key
-}
-
-/// Re-exported for sibling modules (.ccconfig uses the same Argon2id
-/// parameters as .ccdata — CONFIG_PORTABILITY_DESIGN.md D2 "复用原语").
-pub(crate) fn derive_config_key(password: &str, salt: &[u8]) -> [u8; 32] {
-    derive_key(password, salt)
 }
 
 fn random_nonce() -> [u8; NONCE_LEN] {
@@ -260,31 +194,7 @@ pub fn decrypt_payload_with_meta(
 // ---------------------------------------------------------------------------
 
 /// Zip every file under `dir` (paths stored relative to `dir`).
-/// Convenience wrapper for callers that carry no environment package (tests,
-/// and any future plain data export); production export passes the option.
-#[allow(dead_code)]
 pub fn create_backup_bytes(dir: &Path) -> Result<Vec<u8>, String> {
-    create_backup_with_env(dir, None)
-}
-
-/// Zip every file under `dir`, plus an optional `.ccconfig` environment
-/// package at [`ENV_MEMBER`]. The package travels *inside* the container's
-/// ciphertext, so it is written plaintext: one AES-256-GCM layer over the
-/// whole zip is strictly better than two layers that need the same password
-/// to unlock either one.
-pub fn create_backup_with_env(
-    dir: &Path,
-    env_package: Option<&[u8]>,
-) -> Result<Vec<u8>, String> {
-    if let Some(env) = env_package {
-        if env.is_empty() {
-            return Err("environment package is empty".into());
-        }
-        if env.len() as u64 > MAX_ENV_BYTES {
-            return Err("environment package is too large".into());
-        }
-    }
-
     let mut files: Vec<PathBuf> = Vec::new();
     collect_files(dir, &mut files)?;
 
@@ -305,19 +215,9 @@ pub fn create_backup_with_env(
             if name.is_empty() {
                 continue;
             }
-            // Reserved namespace: a stray env package already sitting in the
-            // data folder must never shadow the one we are about to embed.
-            if name == ENV_MEMBER {
-                warn!("skipping {} from the data folder (reserved member)", ENV_MEMBER);
-                continue;
-            }
             let data = std::fs::read(abs).map_err(|e| e.to_string())?;
             zip.start_file(name, options).map_err(|e| e.to_string())?;
             zip.write_all(&data).map_err(|e| e.to_string())?;
-        }
-        if let Some(env) = env_package {
-            zip.start_file(ENV_MEMBER, options).map_err(|e| e.to_string())?;
-            zip.write_all(env).map_err(|e| e.to_string())?;
         }
         zip.finish().map_err(|e| e.to_string())?;
     }
@@ -438,13 +338,6 @@ pub fn restore_backup(path: &Path, password: &str, overwrite: bool) -> Result<St
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e);
     }
-    // Card 1: a container may carry a `.ccconfig` member. It is a side
-    // channel, so it leaves the staging tree before the swap is armed.
-    if let Err(e) = park_staged_env(&staging, &restore_env_path()) {
-        let _ = std::fs::remove_dir_all(&staging);
-        let _ = std::fs::remove_file(restore_env_path());
-        return Err(e);
-    }
     if !staging.join("data.db").exists() {
         let _ = std::fs::remove_dir_all(&staging);
         return Err("not a C-Chat backup (missing data.db)".to_string());
@@ -467,14 +360,10 @@ pub fn restore_backup(path: &Path, password: &str, overwrite: bool) -> Result<St
     Ok("ready".to_string())
 }
 
-/// Cancel a staged restore and drop the staging folder. The parked
-/// environment package goes with it: declining the restore declines its
-/// environment too, otherwise a later import could apply settings from a
-/// backup the user just refused.
+/// Cancel a staged restore and drop the staging folder.
 pub fn cancel_restore() {
     let _ = std::fs::remove_dir_all(restore_staging_dir());
     let _ = std::fs::remove_file(restore_flag_path());
-    let _ = std::fs::remove_file(restore_env_path());
 }
 
 /// Apply a staged restore during early startup (no live db connection yet).
@@ -736,81 +625,5 @@ mod tests {
         let _ = std::fs::remove_dir_all(&src_dir);
         let _ = std::fs::remove_dir_all(&staging);
         let _ = std::fs::remove_file(&backup_path);
-    }
-
-    #[test]
-    fn env_package_rides_inside_backup_and_never_lands_in_the_data_folder() {
-        let tid = std::process::id();
-        let src = std::env::temp_dir().join(format!("cchat-bak-env-src-{tid}"));
-        let dst = std::env::temp_dir().join(format!("cchat-bak-env-dst-{tid}"));
-        let parked = std::env::temp_dir().join(format!("cchat-bak-env-parked-{tid}.ccconfig"));
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&dst);
-        let _ = std::fs::remove_file(&parked);
-        std::fs::create_dir_all(&src).unwrap();
-        seed_dir(&src);
-        // A stray package already in the data folder must not shadow the
-        // embedded one (reserved member, skipped at pack time).
-        std::fs::create_dir_all(src.join("env")).unwrap();
-        std::fs::write(src.join(ENV_MEMBER), b"STRAY").unwrap();
-
-        let env = b"PK\x03\x04embedded-ccconfig".to_vec();
-        let zip = create_backup_with_env(&src, Some(&env)).unwrap();
-        extract_archive(&zip, &dst).unwrap();
-
-        // Exactly the embedded bytes, and the rest of the tree is intact.
-        assert_eq!(std::fs::read(dst.join(ENV_MEMBER)).unwrap(), env);
-        assert_eq!(
-            std::fs::read(dst.join("received/nested/hello.txt")).unwrap(),
-            b"hello"
-        );
-
-        // Restore-time parking: the member leaves the staging tree ...
-        assert!(park_staged_env(&dst, &parked).unwrap());
-        assert!(!dst.join(ENV_MEMBER).exists());
-        assert!(!dst.join("env").exists(), "empty reserved dir is removed");
-        // ... and is byte-identical where the import step will find it.
-        assert_eq!(std::fs::read(&parked).unwrap(), env);
-
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&dst);
-        let _ = std::fs::remove_file(&parked);
-    }
-
-    #[test]
-    fn backup_without_env_carries_no_member_and_parks_nothing() {
-        let tid = std::process::id();
-        let src = std::env::temp_dir().join(format!("cchat-bak-noenv-src-{tid}"));
-        let dst = std::env::temp_dir().join(format!("cchat-bak-noenv-dst-{tid}"));
-        let parked = std::env::temp_dir().join(format!("cchat-bak-noenv-parked-{tid}.ccconfig"));
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&dst);
-        let _ = std::fs::remove_file(&parked);
-        std::fs::create_dir_all(&src).unwrap();
-        seed_dir(&src);
-
-        let zip = create_backup_bytes(&src).unwrap();
-        extract_archive(&zip, &dst).unwrap();
-        assert!(!dst.join(ENV_MEMBER).exists());
-        assert!(!park_staged_env(&dst, &parked).unwrap());
-        assert!(!parked.exists());
-
-        let _ = std::fs::remove_dir_all(&src);
-        let _ = std::fs::remove_dir_all(&dst);
-    }
-
-    #[test]
-    fn oversized_env_package_is_refused_at_pack_time() {
-        let tid = std::process::id();
-        let src = std::env::temp_dir().join(format!("cchat-bak-bigenv-{tid}"));
-        let _ = std::fs::remove_dir_all(&src);
-        std::fs::create_dir_all(&src).unwrap();
-        seed_dir(&src);
-
-        assert!(create_backup_with_env(&src, Some(b"")).is_err());
-        let huge = vec![0u8; MAX_ENV_BYTES as usize + 1];
-        assert!(create_backup_with_env(&src, Some(&huge)).is_err());
-
-        let _ = std::fs::remove_dir_all(&src);
     }
 }

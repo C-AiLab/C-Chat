@@ -147,13 +147,6 @@
 }
 .dropdown-pop { animation: dropdown-pop 0.16s ease-out; }
 
-/* Smooth in-place expansion of a folded message block (multi-select hiding). */
-@keyframes fold-expand {
-  from { opacity: 0; transform: translateY(-4px); }
-  to   { opacity: 1; transform: translateY(0); }
-}
-.fold-expand { animation: fold-expand 0.18s ease-out; }
-
 /* Global-search jump target: the located message row pulses once so the
    user's eye lands on it after the scroll (ChatWindow adds/removes the
    class around the scrollIntoView). Uses the theme-aware primary RGB
@@ -178,7 +171,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dropdown-pop { animation: none; }
-  .fold-expand { animation: none; }
   .telemetry-in { animation: none; }
 }
 

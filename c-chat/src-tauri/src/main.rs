@@ -5,7 +5,6 @@ mod assistant;
 mod tray;
 mod backup;
 mod commands;
-mod config_portability;
 mod crypto;
 mod db;
 mod events;
@@ -894,11 +893,8 @@ fn run_app() -> Result<(), String> {
             commands::join_group_by_code,
             commands::get_groups,
             commands::get_group_members,
-            commands::set_member_role,
-            commands::transfer_ownership,
             commands::update_group_meta,
             commands::remove_member,
-            commands::set_history_policy,
             commands::disband_group,
             commands::leave_group,
             commands::get_receipt_counts,
@@ -909,7 +905,6 @@ fn run_app() -> Result<(), String> {
             commands::forward_message,
             commands::retry_message,
             commands::get_messages,
-            commands::toggle_fold_messages,
             commands::recall_message,
             commands::read_image_data,
             commands::get_message_telemetry,
@@ -934,19 +929,12 @@ fn run_app() -> Result<(), String> {
             commands::restore_backup,
             commands::cancel_restore,
             commands::finish_restore,
-            commands::pending_restore_env,
-            // .ccconfig portable environment packages (B1)
-            config_portability::export_config,
-            config_portability::preview_config_import,
-            config_portability::apply_config_import,
-            config_portability::cancel_config_import,
             account::list_accounts,
             account::create_account,
             account::switch_account,
             account::delete_account,
-            // Native slash commands: /clear /ping /help (moved out of the
-            // removed plugin subsystem; @-mentions ride send_message's
-            // mentions arg)
+            // Native slash commands: /ping /help (moved out of the removed
+            // plugin subsystem; @-mentions ride send_message's mentions arg)
             commands::slash::list_commands,
             commands::slash::execute_command,
             // v2 extension registry (card 2): one manifest, three view

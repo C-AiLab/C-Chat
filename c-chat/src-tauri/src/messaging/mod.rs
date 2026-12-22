@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use rusqlite::ToSql;
 use serde::{Deserialize, Serialize};
 use tauri::Runtime;
 use tracing::{debug, warn};
@@ -69,10 +68,6 @@ pub struct MessageRow {
     /// outgoing sends), for the save/open actions.
     #[serde(default)]
     pub transfer_path: Option<String>,
-    /// UI-only hiding ("folding") of a message, batch-set by the frontend's
-    /// multi-select. Rows are never deleted — history always returns them.
-    #[serde(default)]
-    pub is_folded: bool,
     /// Recall flag: the bubble renders as a compact gray notice and the
     /// content/thumbnail have been cleared. Rows are never deleted, so the
     /// timeline keeps its shape.
@@ -331,7 +326,6 @@ fn insert_message_inner(
         transfer_id: transfer_id.to_string(),
         file_status: None,
         transfer_path: None,
-        is_folded: false,
         is_recalled: false,
         recalled_at: None,
         queued: None,
@@ -420,7 +414,7 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
     db.query_all(
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
-                m.delivery_state, ft.status, ft.file_path, m.is_folded, m.is_recalled, m.recalled_at, m.mentions,
+                m.delivery_state, ft.status, ft.file_path, m.is_recalled, m.recalled_at, m.mentions,
                 m.via, m.reply_to, m.is_edited, m.edited_at
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
@@ -445,14 +439,13 @@ pub fn get_messages(db: &Database, chat_id: &str, limit: i64, offset: i64) -> Ve
             delivery_state: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
             file_status: r.get(15)?,
             transfer_path: r.get(16)?,
-            is_folded: r.get::<_, i64>(17)? != 0,
-            is_recalled: r.get::<_, i64>(18)? != 0,
-            recalled_at: r.get(19)?,
-            mentions: parse_mentions(r.get(20)?),
-            via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
-            reply_to: parse_reply(r.get::<_, Option<String>>(22)?),
-            is_edited: r.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0,
-            edited_at: r.get(24)?,
+            is_recalled: r.get::<_, i64>(17)? != 0,
+            recalled_at: r.get(18)?,
+            mentions: parse_mentions(r.get(19)?),
+            via: r.get::<_, Option<String>>(20)?.unwrap_or_default(),
+            reply_to: parse_reply(r.get::<_, Option<String>>(21)?),
+            is_edited: r.get::<_, Option<i64>>(22)?.unwrap_or(0) != 0,
+            edited_at: r.get(23)?,
             queued: None,
         }),
     )
@@ -477,7 +470,7 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
         "SELECT m.id, m.chat_id, m.chat_type, m.sender_peer_id, m.sender_username, m.content_type,
                 m.content, m.file_name, m.file_size, m.thumbnail, m.timestamp, m.is_sent, m.msg_id, m.transfer_id,
                 m.delivery_state, ft.status, ft.file_path,
-                m.is_folded, m.is_recalled, m.recalled_at, m.mentions, m.via,
+                m.is_recalled, m.recalled_at, m.mentions, m.via,
                 m.reply_to, m.is_edited, m.edited_at
          FROM messages m
          LEFT JOIN file_transfers ft ON ft.id = m.transfer_id AND m.transfer_id != ''
@@ -501,14 +494,13 @@ pub fn get_message(db: &Database, id: i64) -> Option<MessageRow> {
             delivery_state: r.get::<_, Option<String>>(14)?.unwrap_or_default(),
             file_status: r.get(15)?,
             transfer_path: r.get(16)?,
-            is_folded: r.get::<_, i64>(17)? != 0,
-            is_recalled: r.get::<_, i64>(18)? != 0,
-            recalled_at: r.get(19)?,
-            mentions: parse_mentions(r.get(20)?),
-            via: r.get::<_, Option<String>>(21)?.unwrap_or_default(),
-            reply_to: parse_reply(r.get::<_, Option<String>>(22)?),
-            is_edited: r.get::<_, Option<i64>>(23)?.unwrap_or(0) != 0,
-            edited_at: r.get(24)?,
+            is_recalled: r.get::<_, i64>(17)? != 0,
+            recalled_at: r.get(18)?,
+            mentions: parse_mentions(r.get(19)?),
+            via: r.get::<_, Option<String>>(20)?.unwrap_or_default(),
+            reply_to: parse_reply(r.get::<_, Option<String>>(21)?),
+            is_edited: r.get::<_, Option<i64>>(22)?.unwrap_or(0) != 0,
+            edited_at: r.get(23)?,
             queued: None,
         }),
     )
@@ -618,26 +610,6 @@ pub fn read_image_data(db: &Database, message_id: i64) -> Result<String, String>
     let bytes = std::fs::read(&path).map_err(|_| "not_available")?;
     let mime = sniff_image_mime(&bytes).ok_or("not_image")?;
     Ok(format!("data:{};base64,{}", mime, B64.encode(bytes)))
-}
-
-/// Batch-set the UI-only fold flag on messages (never deletes rows). Used by
-/// the chat window's multi-select to hide clutter behind a placeholder bar.
-/// Returns the number of rows actually updated.
-pub fn toggle_fold_messages(db: &Database, message_ids: &[i64], is_folded: bool) -> usize {
-    if message_ids.is_empty() {
-        return 0;
-    }
-    // `UPDATE ... WHERE id IN (?, ?, ...)`: one placeholder per id; the first
-    // bound parameter is the flag, the rest are the ids.
-    let placeholders = message_ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-    let sql = format!("UPDATE messages SET is_folded = ?1 WHERE id IN ({placeholders})");
-    let flag = is_folded as i64;
-    let mut params: Vec<&dyn ToSql> = Vec::with_capacity(message_ids.len() + 1);
-    params.push(&flag);
-    for id in message_ids {
-        params.push(id);
-    }
-    db.execute(&sql, &params).unwrap_or(0)
 }
 
 // ---------------------------------------------------------------------------
@@ -2340,40 +2312,6 @@ mod tests {
         assert_eq!(transfer_chat_type(&db, "xfer-1").as_deref(), Some("group"));
         assert_eq!(transfer_chat_type(&db, "xfer-2").as_deref(), Some("direct"));
         assert_eq!(transfer_chat_type(&db, "missing"), None);
-    }
-
-    #[test]
-    fn fold_flag_persists_and_never_removes_rows() {
-        let db = temp_db("fold");
-        for i in 0..4 {
-            insert_message(
-                &db, "PEER", "direct", "PEER", "alice", "text", &format!("m{i}"),
-                None, None, None, &format!("2026-08-29T00:0{i}:00Z"), true, "",
-            );
-        }
-        let all = get_messages(&db, "PEER", 100, 0);
-        assert_eq!(all.len(), 4);
-        assert!(all.iter().all(|m| !m.is_folded), "fresh rows default unfolded");
-
-        // Fold the middle two rows only.
-        let ids: Vec<i64> = get_messages(&db, "PEER", 100, 0)
-            .into_iter()
-            .rev()
-            .map(|m| m.id)
-            .collect();
-        assert_eq!(toggle_fold_messages(&db, &ids[1..3], true), 2);
-
-        let rows = get_messages(&db, "PEER", 100, 0);
-        // History still returns ALL rows (folding only hides in the UI) and
-        // reflects the flag chronologically: [false, true, true, false].
-        assert_eq!(rows.len(), 4);
-        let flags: Vec<bool> = rows.iter().rev().map(|m| m.is_folded).collect();
-        assert_eq!(flags, vec![false, true, true, false]);
-
-        // Empty id list is a no-op; unfolding clears the flag again.
-        assert_eq!(toggle_fold_messages(&db, &[], true), 0);
-        assert_eq!(toggle_fold_messages(&db, &ids[1..3], false), 2);
-        assert!(get_messages(&db, "PEER", 100, 0).iter().all(|m| !m.is_folded));
     }
 
     // --- Recall --------------------------------------------------------------

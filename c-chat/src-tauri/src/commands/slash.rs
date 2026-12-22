@@ -1,4 +1,4 @@
-//! Native slash commands (/clear, /ping, /help) — moved verbatim out of the
+//! Native slash commands (/ping, /help) — moved verbatim out of the
 //! removed `plugins/mod.rs` during the plugin-subsystem excision (card 0,
 //! docs/PLUGIN_EXCISION.md). These three commands are Rust-core chat UX,
 //! not plugin functionality: the composer keeps offering them and the
@@ -38,7 +38,7 @@ pub struct SlashCommand {
 
 /// Result of `execute_command`. `note` is an i18n KEY the frontend
 /// translates ("" = silent); `reload` tells it to refetch this chat's
-/// messages (fold flags changed, e.g. after /clear).
+/// messages.
 #[derive(Serialize)]
 pub struct CommandOutcome {
     pub ok: bool,
@@ -60,7 +60,6 @@ fn native_commands() -> Vec<SlashCommand> {
         args_hint: None,
     };
     vec![
-        mk("clear", "清空当前聊天（折叠消息，可展开恢复）", "Clear this chat (folds messages, expandable)"),
         mk("ping", "查看本端状态与对端连通性", "Show local status and peer connectivity"),
         mk("help", "列出全部可用指令", "List all available commands"),
     ]
@@ -130,23 +129,6 @@ fn execute_native<R: tauri::Runtime>(
 ) -> Option<CommandOutcome> {
     let lang = crate::user::get_setting(&state.db, "language").unwrap_or_default();
     match command {
-        // Visual clear: fold every row of this chat. Rows are NEVER deleted
-        // (house rule) — the placeholder bar can expand them all back.
-        "clear" => {
-            let n = state
-                .db
-                .execute(
-                    "UPDATE messages SET is_folded = 1 WHERE chat_id = ?1 AND is_folded = 0",
-                    &[&chat_id],
-                )
-                .unwrap_or(0);
-            tracing::debug!(chat_id, folded = n, "slash /clear");
-            Some(CommandOutcome {
-                ok: true,
-                note: "command.cleared".into(),
-                reload: true,
-            })
-        }
         // Local heartbeat card: timestamp + peer connectivity. There is no
         // wire-level ping protocol (adding one would change the encrypted
         // schema), so this reports the authoritative local view instead of

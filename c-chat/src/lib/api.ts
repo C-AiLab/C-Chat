@@ -157,8 +157,6 @@ export interface MessageRow {
   transfer_id?: string;
   file_status?: string | null;
   transfer_path?: string | null;
-  /** UI-only fold flag: the message hides behind a placeholder bar. */
-  is_folded?: boolean;
   /** Recall flag: the bubble renders as a compact gray notice; the content
    *  has been cleared server-side (rows are never deleted). */
   is_recalled?: boolean;
@@ -205,7 +203,7 @@ export interface SlashCommand {
 }
 
 /** `execute_command` result. `note` is an i18n key ("" = silent);
- * `reload` → refetch the chat's messages (fold flags changed). */
+ * `reload` → refetch the chat's messages. */
 export interface CommandOutcome {
   ok: boolean;
   note: string;
@@ -314,86 +312,6 @@ export interface SafetyCodeInfo {
 
 export interface RestoreOutcome {
   status: 'confirm' | 'ready';
-}
-
-// .ccconfig portable environment packages (B1) --------------------------------
-
-export interface ExportConfigOutcome {
-  settings_count: number;
-  plugins_count: number;
-  ui_prefs_count: number;
-  dropped_ui_keys: number;
-  encrypted: boolean;
-  path: string;
-}
-
-export interface SettingDiff {
-  key: string;
-  old_value: string | null;
-  new_value: string;
-}
-
-export interface PluginPlanItem {
-  id: string;
-  version: string;
-  tier: number;
-  ext_kind: string;
-  package_state: string;
-  state_after: string;
-  note: string;
-}
-
-export interface PluginConflict {
-  id: string;
-  local_version: string;
-  package_version: string;
-  local_state: string;
-  package_state: string;
-  version_mismatch: boolean;
-  state_after: string;
-  note: string;
-}
-
-export interface SkippedSection {
-  name: string;
-  reason: 'schema_too_new' | 'unknown_section' | 'missing_from_payload';
-}
-
-export interface ImportSummary {
-  format_version: number;
-  generator: string;
-  encrypted: boolean;
-  settings: SettingDiff[];
-  ui_prefs: string[];
-  plugins_new: PluginPlanItem[];
-  plugins_conflicts: PluginConflict[];
-  l4_reauth: string[];
-  awaiting_package: string[];
-  skipped_sections: SkippedSection[];
-  warnings: string[];
-  compliance_reconfirmation: boolean;
-}
-
-export interface ImportPreview {
-  token: string;
-  summary: ImportSummary;
-}
-
-export interface ReconfirmItem {
-  kind: 'compliance' | 'l4_plugin';
-  id: string;
-}
-
-export interface ApplyConfigOutcome {
-  settings_applied: number;
-  plugins_written: string[];
-  plugins_skipped: string[];
-  l4_reauth: string[];
-  awaiting_package: string[];
-  /** Whitelisted ui prefs; the frontend writes them to localStorage. */
-  ui_prefs: Record<string, string>;
-  reconfirm_items: ReconfirmItem[];
-  restart_hint: boolean;
 }
 
 // Multi-account --------------------------------------------------------------
@@ -755,16 +673,10 @@ export const api = {
     invoke<GroupRow>('join_group_by_code', { inviteCode, targetPeerId: targetPeerId ?? null }),
   getGroups: () => invoke<GroupRow[]>('get_groups'),
   getGroupMembers: (groupId: number) => invoke<MemberRow[]>('get_group_members', { groupId }),
-  setMemberRole: (groupId: number, peerId: string, role: 'admin' | 'member') =>
-    invoke<void>('set_member_role', { groupId, peerId, role }),
-  transferOwnership: (groupId: number, peerId: string) =>
-    invoke<void>('transfer_ownership', { groupId, peerId }),
   updateGroupMeta: (groupId: number, name?: string, announcement?: string) =>
     invoke<void>('update_group_meta', { groupId, name, announcement }),
   removeMember: (groupId: number, peerId: string) =>
     invoke<void>('remove_member', { groupId, peerId }),
-  setHistoryPolicy: (groupId: number, enabled: boolean, limit: number) =>
-    invoke<void>('set_history_policy', { groupId, enabled, limit }),
   disbandGroup: (groupId: number) => invoke<void>('disband_group', { groupId }),
   leaveGroup: (groupId: number) => invoke<void>('leave_group', { groupId }),
   getReceiptCounts: (chatId: string) => invoke<[string, number][]>('get_receipt_counts', { chatId }),
@@ -789,9 +701,6 @@ export const api = {
     invoke<MessageRow>('retry_message', { messageId }),
   getMessages: (chatId: string, limit = 100, offset = 0) =>
     invoke<MessageRow[]>('get_messages', { chatId, limit, offset }),
-  // UI-only: batch-fold/unfold messages; rows are never deleted.
-  toggleFoldMessages: (messageIds: number[], isFolded: boolean) =>
-    invoke<number>('toggle_fold_messages', { messageIds, isFolded }),
   // Recall one of our own messages (2-minute window, backend-enforced).
   recallMessage: (messageId: number) =>
     invoke<void>('recall_message', { messageId }),
@@ -837,12 +746,8 @@ export const api = {
   getRelayFallbackNotice: () =>
     invoke<{ reason: string } | null>('get_relay_fallback_notice'),
 
-  exportBackup: (
-    destPath: string,
-    password: string,
-    includeEnv = false,
-    uiPrefsJson = '{}',
-  ) => invoke<void>('export_backup', { destPath, password, includeEnv, uiPrefsJson }),
+  exportBackup: (destPath: string, password: string) =>
+    invoke<void>('export_backup', { destPath, password }),
   restoreBackup: (path: string, password: string, overwrite: boolean) =>
     invoke<RestoreOutcome>('restore_backup', { path, password, overwrite }),
   backupLocalNow: () => invoke<string>('backup_local_now'),
@@ -851,25 +756,6 @@ export const api = {
   setTrayUnread: (count: number) => invoke<void>('set_tray_unread', { count }),
   cancelRestore: () => invoke<void>('cancel_restore'),
   finishRestore: () => invoke<void>('finish_restore'),
-  /** Path of the `.ccconfig` a restored backup carried, if any (card 1).
-   *  Optional second step: feed it to `previewConfigImport` like any package. */
-  pendingRestoreEnv: () => invoke<string | null>('pending_restore_env'),
-
-  // -- .ccconfig portable environment packages (B1) -------------------------
-  /** Export the environment (settings + plugin manifest/grants + ui prefs).
-   *  `uiPrefsJson` is the JSON object the frontend collected from the
-   *  localStorage whitelist; `password` switches to the encrypted envelope. */
-  exportConfig: (uiPrefsJson: string, destPath: string, password?: string | null) =>
-    invoke<ExportConfigOutcome>('export_config', { uiPrefsJson, destPath, password: password ?? null }),
-  /** Parse + validate + compute the import plan. ZERO writes; returns a
-   *  one-shot token for apply. */
-  previewConfigImport: (path: string, password?: string | null, targetAccountId?: string | null) =>
-    invoke<ImportPreview>('preview_config_import', { path, password: password ?? null, targetAccountId: targetAccountId ?? null }),
-  /** Apply the previewed plan (single SQLite transaction, all-or-nothing).
-   *  Existing plugins are skipped unless their id is in overwritePluginIds. */
-  applyConfigImport: (token: string, overwritePluginIds: string[]) =>
-    invoke<ApplyConfigOutcome>('apply_config_import', { token, overwritePluginIds }),
-  cancelConfigImport: (token: string) => invoke<void>('cancel_config_import', { token }),
 
   // -- v2 extension registry (card 2) ----------------------------------------
   /** Indexed view over <data root>/extensions. Mutations return the fresh

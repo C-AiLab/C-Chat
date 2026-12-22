@@ -28,50 +28,15 @@ interface CtxMenu {
   msg: MessageRow;
 }
 
-/** Render item: a day divider, a single message, a run of consecutive folded
- *  ones, or a UI-local failed send. */
+/** Render item: a day divider, a single message, or a UI-local failed send. */
 type ListItem =
   | { kind: 'msg'; m: MessageRow }
-  | { kind: 'fold'; key: string; msgs: MessageRow[] }
   | { kind: 'day'; key: string; label: string }
   | { kind: 'fail'; key: string; fail: FailedSend };
 
 /** Recall window: a message may only be recalled within 2 minutes after it
  *  was sent. The backend enforces the same window (never trusts the UI). */
 const RECALL_WINDOW_MS = 2 * 60 * 1000;
-
-/**
- * Minimal fold placeholder bar: two thin light-gray lines flanking one line
- * of centered small text — no borders, no background. Clicking expands the
- * run in place (the bar then reads “收起” and collapses it again). Folding is
- * pure UI hiding: rows always stay in the database.
- */
-function FoldBar({
-  count,
-  expanded,
-  onToggle,
-  t,
-}: {
-  count: number;
-  expanded: boolean;
-  onToggle: () => void;
-  t: (k: string, o?: Record<string, unknown>) => string;
-}) {
-  return (
-    <button
-      className="my-2 flex w-full items-center gap-3 px-2 text-text-secondary/60
-                 transition-colors hover:text-text-secondary"
-      onClick={onToggle}
-      aria-expanded={expanded}
-    >
-      <span className="h-px flex-1 bg-current opacity-40" aria-hidden />
-      <span className="whitespace-nowrap text-xs">
-        {expanded ? t('chat.collapseFolded') : t('chat.foldedCount', { count })}
-      </span>
-      <span className="h-px flex-1 bg-current opacity-40" aria-hidden />
-    </button>
-  );
-}
 
 // Hover meta shows day context too: "14:32" today, "昨天 14:32",
 // "11/8 14:32" this year, full date for older messages.
@@ -730,6 +695,7 @@ export default function ChatWindow() {
   const [sending, setSending] = useState(false);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [showMembers, setShowMembers] = useState(false);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
   // Context menu node — measured right after mount so the clamp effect below
   // can keep it inside the viewport (its width/height are unknown at open
@@ -799,12 +765,6 @@ export default function ChatWindow() {
   /** Confirmed @-picks for this draft: display name → peer id | "all". */
   const pickedMentionsRef = useRef<Map<string, string>>(new Map());
 
-  // Multi-select (message folding) mode + locally expanded folded runs.
-  const [selectMode, setSelectMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [expandedRuns, setExpandedRuns] = useState<Set<string>>(new Set());
-  const markFolded = useAppStore((s) => s.markFolded);
-
   const list = useMemo(
     () => (activeChat ? messages[activeChat.id] ?? [] : []),
     [activeChat, messages],
@@ -826,38 +786,24 @@ export default function ChatWindow() {
   }, [list, failedList]);
 
   // Group the stream into render items: a day divider before the first
-  // message of each calendar day, consecutive folded messages into runs
-  // (each renders as one placeholder bar unless locally expanded), and each
-  // failed send as its own red-❗ row. Chronological order is untouched.
+  // message of each calendar day and each failed send as its own red-❗ row.
+  // Chronological order is untouched.
   const items = useMemo<ListItem[]>(() => {
     const out: ListItem[] = [];
-    let run: MessageRow[] = [];
     let curDay = '';
-    const flush = () => {
-      if (run.length) {
-        out.push({ kind: 'fold', key: `f${run[0].id}`, msgs: run });
-        run = [];
-      }
-    };
     for (const it of merged) {
       const day = dayKey(it.timestamp);
       if (day !== curDay) {
-        flush();
         curDay = day;
         const label = dayLabel(it.timestamp, t, i18n.language);
         if (label) out.push({ kind: 'day', key: `d${day}`, label });
       }
       if ('localId' in it) {
-        flush();
         out.push({ kind: 'fail', key: `x${it.localId}`, fail: it });
-      } else if (it.is_folded) {
-        run.push(it);
       } else {
-        flush();
         out.push({ kind: 'msg', m: it });
       }
     }
-    flush();
     return out;
   }, [merged, t, i18n.language]);
 
@@ -1213,13 +1159,6 @@ export default function ChatWindow() {
       setShowMembers(false);
     }
   }, [activeChat, rosterTick]);
-
-  // Leaving a chat resets the multi-select session state and local expansion.
-  useEffect(() => {
-    setSelectMode(false);
-    setSelectedIds(new Set());
-    setExpandedRuns(new Set());
-  }, [activeChat?.id]);
 
   // Close the context menu on outside click, any scroll, or Escape (the
   // only context-menu behavior fix allowed in the v0.9.0 cycle: previously
@@ -1727,7 +1666,6 @@ export default function ChatWindow() {
     if (canRecall(m)) {
       items.push({ label: t('chat.recall'), action: () => recallMsg(m) });
     }
-    items.push({ label: t('chat.multiSelect'), action: () => enterSelect(m) });
     return items;
   };
 
@@ -1736,16 +1674,15 @@ export default function ChatWindow() {
     action();
   };
 
-  // One shared bubble renderer (menu/open disabled inside multi-select;
-  // copy + telemetry stay available in every mode).
-  const bubble = (m: MessageRow, opts?: { noMenu?: boolean }) => (
+  // One shared bubble renderer.
+  const bubble = (m: MessageRow) => (
     <MessageBubble
       msg={m}
       own={m.sender_peer_id === profile?.peer_id}
       t={t}
-      onContextMenu={opts?.noMenu ? () => {} : openCtxMenu}
-      onOpenFile={opts?.noMenu ? () => {} : openFile}
-      onOpenImage={opts?.noMenu ? () => {} : openImage}
+      onContextMenu={openCtxMenu}
+      onOpenFile={openFile}
+      onOpenImage={openImage}
       onCopyText={(x) => {
         void copyMsgText(x);
       }}
@@ -1757,12 +1694,8 @@ export default function ChatWindow() {
       onRetryMessage={retryMessage}
       onRetryFile={retryFile}
       onCancelFile={cancelFile}
-      onReply={(x) => {
-        if (!opts?.noMenu) startReply(x);
-      }}
-      onEdit={(x) => {
-        if (!opts?.noMenu) startEdit(x);
-      }}
+      onReply={startReply}
+      onEdit={startEdit}
       onJumpQuote={jumpToQuote}
       receiptCount={
         activeChat.type === 'group' && m.msg_id
@@ -1771,61 +1704,6 @@ export default function ChatWindow() {
       }
     />
   );
-
-  // --- Multi-select (message folding) ------------------------------------
-
-  const enterSelect = (preselect?: MessageRow) => {
-    setSelectMode(true);
-    setSelectedIds(preselect ? new Set([preselect.id]) : new Set());
-  };
-
-  const exitSelect = () => {
-    setSelectMode(false);
-    setSelectedIds(new Set());
-  };
-
-  const toggleSel = (id: number) =>
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
-  const allSelected = list.length > 0 && list.every((m) => selectedIds.has(m.id));
-
-  const toggleSelectAll = () =>
-    setSelectedIds(allSelected ? new Set() : new Set(list.map((m) => m.id)));
-
-  const toggleRun = (key: string) =>
-    setExpandedRuns((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-
-  // Selected rows all already folded? Then the action button unfolds them,
-  // making folding fully reversible (rows are never deleted either way).
-  const selectedAllFolded =
-    selectedIds.size > 0 &&
-    list.filter((m) => selectedIds.has(m.id)).every((m) => m.is_folded);
-
-  const foldSelected = async () => {
-    const ids = [...selectedIds];
-    if (!ids.length || !activeChat) return;
-    const foldTo = !selectedAllFolded; // toggle direction
-    try {
-      await api.toggleFoldMessages(ids, foldTo);
-      markFolded(activeChat.id, ids, foldTo);
-      // Runs may merge/split after the flag flips — local expansion state is
-      // keyed by run, so always drop it and let the bars recompute.
-      setExpandedRuns(new Set());
-      exitSelect();
-    } catch (e) {
-      showToast(String(e), 'err');
-    }
-  };
 
   return (
     <div className="relative flex-1 flex min-w-0">
@@ -1864,9 +1742,9 @@ export default function ChatWindow() {
               <p className="text-xs text-text-secondary truncate">📢 {group.announcement}</p>
             )}
           </div>
-          {/* Trailing toolbar entries (☑ multi-select, 🔔 group mute, 👥
-              members) — inlined back from the removed
-              ui/defaults/ChatToolbarExtra (verbatim JSX). */}
+          {/* Trailing entries: only extension / assistant entries stay on the
+              header itself (one click each). Export, mute and roster live in
+              the ⋯ menu so the bar stays calm. */}
           {/* 卡 J：助手会话右侧面板的入口。工具表是宿主画的，不是插件画的。 */}
           {isAssistantChat && (
             <button
@@ -1921,40 +1799,55 @@ export default function ChatWindow() {
               ◉ {c.room.title}
             </button>
           ))}
-          <button
-            className="btn-secondary text-xs !px-2.5 !py-1.5"
-            onClick={exportChat}
-            title={t('chat.exportTitle')}
-          >
-            💾
-          </button>
-          {!selectMode && list.length > 0 && (
+          <div className="relative shrink-0">
             <button
-              className="btn-secondary text-xs !px-2.5 !py-1.5"
-              onClick={() => enterSelect()}
+              className={`btn-secondary text-xs !px-2.5 !py-1.5 ${headerMenuOpen ? '!bg-primary/10' : ''}`}
+              aria-label={t('common.more')}
+              aria-expanded={headerMenuOpen}
+              onClick={() => setHeaderMenuOpen((v) => !v)}
             >
-              ☑ {t('chat.multiSelect')}
+              ⋯
             </button>
-          )}
-          {/* Group mute: silent for plain messages — a mention of this
-              account still forces a desktop notification through. */}
-          {activeChat.type === 'group' && (
-            <button
-              className={`btn-secondary text-xs !px-2.5 !py-1.5 ${chatMuted ? '!bg-primary/10' : ''}`}
-              onClick={() => toggleMuteChat(activeChat.id)}
-              title={chatMuted ? t('chat.unmute') : t('chat.mute')}
-            >
-              {chatMuted ? '🔕' : '🔔'}
-            </button>
-          )}
-          {activeChat.type === 'group' && (
-            <button
-              className={`btn-secondary text-xs !px-2.5 !py-1.5 ${showMembers ? '!bg-primary/10' : ''}`}
-              onClick={() => setShowMembers((v) => !v)}
-            >
-              👥 {members.length}
-            </button>
-          )}
+            {headerMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setHeaderMenuOpen(false)} />
+                <div className="panel absolute right-0 top-full z-30 mt-1 w-48 rounded-xl border p-1 shadow-xl">
+                  <button
+                    className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-alt"
+                    title={t('chat.exportTitle')}
+                    onClick={() => {
+                      setHeaderMenuOpen(false);
+                      exportChat();
+                    }}
+                  >
+                    💾 {t('chat.exportTitle')}
+                  </button>
+                  {activeChat.type === 'group' && (
+                    <>
+                      <button
+                        className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-alt"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          toggleMuteChat(activeChat.id);
+                        }}
+                      >
+                        {chatMuted ? '🔔' : '🔕'} {chatMuted ? t('chat.unmute') : t('chat.mute')}
+                      </button>
+                      <button
+                        className="w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-alt"
+                        onClick={() => {
+                          setHeaderMenuOpen(false);
+                          setShowMembers((v) => !v);
+                        }}
+                      >
+                        👥 {t('groups.members')} ({members.length})
+                      </button>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Messages. pr-14 (56px) keeps the right-aligned hover action bar
@@ -1973,36 +1866,7 @@ export default function ChatWindow() {
             <div className="h-full flex items-center justify-center text-sm text-text-secondary">
               {t('chat.noMessages')}
             </div>
-          ) : selectMode ? (
-            // Multi-select: every message (folded ones included) is listed with
-            // a minimal checkbox on its left; rows are never hidden here so the
-            // user can pick anything.
-            list.map((m) => (
-              <div
-                key={m.id}
-                className={`-mx-1 mb-3 flex cursor-pointer items-center gap-2 rounded-xl px-1
-                            ${selectedIds.has(m.id) ? 'bg-primary/5' : ''}`}
-                onClick={() => toggleSel(m.id)}
-              >
-                <span
-                  className={`grid h-4 w-4 shrink-0 place-items-center rounded border text-[10px]
-                              leading-none transition-colors ${
-                                selectedIds.has(m.id)
-                                  ? 'border-primary bg-primary text-white'
-                                  : 'border-text-secondary/40 text-transparent'
-                              }`}
-                  aria-hidden
-                >
-                  ✓
-                </span>
-                {/* flex-1 keeps the bubble at its natural width — the checkbox
-                    must not squeeze or re-wrap the message text. */}
-                <div className="min-w-0 flex-1">{bubble(m, { noMenu: true })}</div>
-              </div>
-            ))
           ) : (
-            // Normal mode: consecutive folded runs collapse into one
-            // placeholder bar each; expanding reveals them in place.
             items.map((it) => {
               if (it.kind === 'msg') {
                 return (
@@ -2024,70 +1888,18 @@ export default function ChatWindow() {
               if (it.kind === 'day') {
                 return <DayDivider key={it.key} label={it.label} />;
               }
-              if (it.kind === 'fail') {
-                return (
-                  <FailedSendRow
-                    key={it.key}
-                    fail={it.fail}
-                    t={t}
-                    onRetry={() => retryFailedSend(it.fail)}
-                  />
-                );
-              }
-              const open = expandedRuns.has(it.key);
               return (
-                <div key={it.key}>
-                  <FoldBar
-                    count={it.msgs.length}
-                    expanded={open}
-                    onToggle={() => toggleRun(it.key)}
-                    t={t}
-                  />
-                  {open && (
-                    <div className="fold-expand">
-                      {it.msgs.map((m) => (
-                        <div key={m.id} data-mid={m.id}>
-                          {bubble(m)}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <FailedSendRow
+                  key={it.key}
+                  fail={it.fail}
+                  t={t}
+                  onRetry={() => retryFailedSend(it.fail)}
+                />
               );
             })
           )}
           <div ref={bottomRef} />
         </div>
-
-        {/* Multi-select floating action bar */}
-        {selectMode && (
-          <div
-            className="panel absolute bottom-24 left-1/2 z-30 flex -translate-x-1/2
-                       items-center gap-1.5 rounded-full border px-2 py-1.5 shadow-xl"
-          >
-            <button
-              className="rounded-full px-3 py-1 text-xs transition-colors hover:bg-surface-alt"
-              onClick={toggleSelectAll}
-            >
-              {allSelected ? t('chat.deselectAll') : t('chat.selectAll')}
-            </button>
-            <button
-              className="rounded-full bg-primary px-3 py-1 text-xs font-medium text-white
-                         transition-opacity hover:opacity-90
-                         disabled:cursor-not-allowed disabled:opacity-40"
-              onClick={foldSelected}
-              disabled={selectedIds.size === 0}
-            >
-              {selectedAllFolded ? t('chat.unfoldSelected') : t('chat.foldSelected')}
-            </button>
-            <button
-              className="rounded-full px-3 py-1 text-xs text-text-secondary transition-colors hover:bg-surface-alt"
-              onClick={exitSelect}
-            >
-              {t('common.cancel')}
-            </button>
-          </div>
-        )}
 
         {/* Transfer progress */}
         {activeTransfer && (
