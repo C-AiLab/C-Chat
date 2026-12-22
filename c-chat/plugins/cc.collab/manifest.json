@@ -1,0 +1,48 @@
+{
+  "manifest_version": 2,
+  "id": "cc.collab",
+  "name": "协同开发",
+  "version": "0.1.0",
+  "description": "把本机桌面协作搬进会话：发起人共享屏幕、发邀请码，好友和会话里的 AI 助手一起看画面、讨论；访客可申请控制，每次授权 2 分钟、一次只能一个人，窗口顶部有宿主控制条随时停止/收回。",
+  "author": "C-Chat",
+  "license": "MIT",
+  "host": {
+    "min_version": "0.9.0"
+  },
+  "permissions": [
+    "storage",
+    "ui:canvas",
+    "access:network",
+    "read:messages:text",
+    "send:messages:text",
+    "clipboard:write",
+    "notify",
+    "screen:capture",
+    "input:control"
+  ],
+  "views": [
+    {
+      "id": "collab",
+      "title": "协作",
+      "container": "canvas",
+      "entry": "dist/index.html",
+      "description": "发起或加入桌面协作：实时看共享屏幕、邀请制加入、申请后由主机逐次确认 2 分钟鼠标键盘控制；同屏显示当前会话消息，AI 助手和群成员的回复一并呈现。"
+    }
+  ],
+  "contributions": [
+    {
+      "slot": "chat.header",
+      "view": "collab",
+      "title": "协作"
+    }
+  ],
+  "realtime": {
+    "rooms": [
+      {
+        "id": "collab",
+        "title": "协作房间",
+        "max": 16
+      }
+    ]
+  }
+}

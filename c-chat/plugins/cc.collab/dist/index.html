@@ -1,0 +1,1805 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>协同开发</title>
+    <style>
+:root {
+  --cc-bg: #f5f7fa;
+  --cc-surface: #ffffff;
+  --cc-ink: #17202a;
+  --cc-muted: #667085;
+  --cc-line: #d8dee8;
+  --cc-primary: #2f6fed;
+  --cc-accent: #0ea5a4;
+  --cc-danger: #dc2626;
+  --cc-warn: #b45309;
+  --cc-ok: #15803d;
+  --cc-radius: 10px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--cc-bg);
+  color: var(--cc-ink);
+}
+[hidden] { display: none !important; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.boot { padding: 24px; color: var(--cc-muted); }
+.top {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-bottom: 1px solid var(--cc-line);
+  background: var(--cc-surface);
+  position: sticky; top: 0; z-index: 5;
+}
+.top-main { min-width: 0; flex: 1; }
+.top h1 { margin: 0; font-size: 14px; font-weight: 650; }
+.subtitle { color: var(--cc-muted); font-size: 11px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge {
+  flex: 0 0 auto; border: 1px solid var(--cc-line); border-radius: 999px;
+  padding: 2px 8px; font-size: 10px; background: var(--cc-bg); color: var(--cc-muted);
+}
+.badge.on { color: var(--cc-ok); border-color: color-mix(in srgb, var(--cc-ok) 45%, var(--cc-line)); }
+.badge.busy { color: var(--cc-danger); border-color: color-mix(in srgb, var(--cc-danger) 45%, var(--cc-line)); }
+.notice {
+  margin: 8px 10px 0; padding: 7px 9px; border-radius: 8px;
+  background: color-mix(in srgb, var(--cc-primary) 12%, var(--cc-surface));
+  border: 1px solid color-mix(in srgb, var(--cc-primary) 35%, var(--cc-line));
+  white-space: pre-wrap; word-break: break-word;
+}
+.notice.warn {
+  background: color-mix(in srgb, var(--cc-warn) 12%, var(--cc-surface));
+  border-color: color-mix(in srgb, var(--cc-warn) 40%, var(--cc-line));
+}
+.notice.bad {
+  background: color-mix(in srgb, var(--cc-danger) 12%, var(--cc-surface));
+  border-color: color-mix(in srgb, var(--cc-danger) 40%, var(--cc-line));
+}
+.layout {
+  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(240px, 1fr);
+  gap: 10px; padding: 10px; align-items: start;
+}
+@media (max-width: 760px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+}
+.stage-col, .side-col { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.card {
+  background: var(--cc-surface); border: 1px solid var(--cc-line);
+  border-radius: var(--cc-radius); padding: 10px; min-width: 0;
+}
+.card h2 { margin: 0; font-size: 12px; font-weight: 650; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.stage-card { padding: 8px; }
+.stage-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 2px 7px; }
+#stageTitle { font-weight: 650; }
+.meta { color: var(--cc-muted); font-size: 10px; white-space: nowrap; }
+.muted { color: var(--cc-muted); }
+.tiny { font-size: 10px; line-height: 1.45; }
+.stage {
+  position: relative; width: 100%; min-height: 220px; border-radius: 8px;
+  border: 1px solid var(--cc-line); background: #0b0f14;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  outline: none;
+}
+.stage img {
+  display: block; width: 100%; height: auto; max-height: 62vh;
+  object-fit: contain; user-select: none; -webkit-user-drag: none;
+  cursor: default; background: #000;
+}
+.stage.controlling img { cursor: crosshair; }
+.stage-empty {
+  padding: 24px 16px; text-align: center; color: #c7d2e0;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+}
+.stage-empty .empty-icon { font-size: 28px; line-height: 1; }
+.stage-empty .muted { color: #93a3b8; max-width: 360px; }
+.stage-wait {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  background: rgba(0, 0, 0, .68); color: #f3f6fa; padding: 4px 10px;
+  border-radius: 999px; font-size: 11px; pointer-events: none;
+}
+.control-bar {
+  position: absolute; inset: auto 6px 6px 6px; z-index: 3;
+  background: rgba(10, 14, 20, .92); color: #f3f6fa;
+  border: 1px solid rgba(255, 255, 255, .18); border-radius: 9px;
+  padding: 7px; display: flex; flex-direction: column; gap: 6px;
+  backdrop-filter: blur(4px);
+}
+.control-line { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; }
+.dot.red { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .2); }
+.keys { display: flex; flex-wrap: wrap; gap: 4px; }
+.keys button, .control-bar button {
+  border: 1px solid rgba(255, 255, 255, .22); background: rgba(255, 255, 255, .08);
+  color: #f3f6fa; border-radius: 6px; padding: 2px 7px; font-size: 10px; cursor: pointer;
+}
+.keys button:hover, .control-bar button:hover { background: rgba(255, 255, 255, .18); }
+.text-line { display: flex; gap: 5px; }
+.text-line input {
+  flex: 1; min-width: 0; background: rgba(255, 255, 255, .1); color: #f3f6fa;
+  border: 1px solid rgba(255, 255, 255, .22); border-radius: 6px; padding: 3px 6px; font-size: 11px;
+}
+.control-bar .muted { color: #c3cfdd; }
+.stage-foot { display: flex; justify-content: space-between; gap: 8px; padding: 6px 2px 1px; flex-wrap: wrap; }
+.label { color: var(--cc-muted); font-size: 10px; }
+.code-row { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 16px;
+  letter-spacing: 0.08em; font-weight: 700; padding: 3px 8px;
+  background: var(--cc-bg); border: 1px dashed var(--cc-line); border-radius: 6px;
+  user-select: all;
+}
+.btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.btn {
+  border: 1px solid var(--cc-line); background: var(--cc-bg); color: var(--cc-ink);
+  border-radius: 7px; padding: 5px 9px; font-size: 11px; cursor: pointer;
+  transition: background .12s ease;
+}
+.btn:hover { background: color-mix(in srgb, var(--cc-primary) 8%, var(--cc-bg)); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: var(--cc-primary); border-color: var(--cc-primary); color: #fff; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.danger { color: var(--cc-danger); border-color: color-mix(in srgb, var(--cc-danger) 45%, var(--cc-line)); }
+.btn.wide { width: 100%; padding: 7px 10px; }
+.btn.tiny-btn { padding: 1px 6px; font-size: 10px; }
+.field { display: flex; flex-direction: column; gap: 3px; margin: 7px 0; }
+.field label { font-size: 10px; color: var(--cc-muted); }
+.input {
+  width: 100%; border: 1px solid var(--cc-line); background: var(--cc-bg);
+  color: var(--cc-ink); border-radius: 7px; padding: 5px 7px; font-size: 11px;
+}
+.input:focus { outline: 2px solid color-mix(in srgb, var(--cc-primary) 45%, transparent); outline-offset: -1px; }
+.code-input { text-transform: uppercase; letter-spacing: 0.06em; font-family: ui-monospace, Consolas, monospace; }
+.divider { display: flex; align-items: center; gap: 8px; color: var(--cc-muted); font-size: 10px; margin: 10px 0 4px; }
+.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--cc-line); }
+.subhead { margin-top: 8px; font-size: 10px; color: var(--cc-muted); }
+.list { list-style: none; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 3px; }
+.list li { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.list li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--cc-accent); flex: 0 0 auto; }
+.lease-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 7px; margin: 5px 0; border-radius: 7px;
+  background: color-mix(in srgb, var(--cc-danger) 9%, var(--cc-surface));
+  border: 1px solid color-mix(in srgb, var(--cc-danger) 30%, var(--cc-line));
+  font-size: 11px;
+}
+.pending-list { display: flex; flex-direction: column; gap: 5px; margin: 5px 0; }
+.pending-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 5px 7px; border: 1px solid var(--cc-line); border-radius: 7px; font-size: 11px;
+}
+.pending-item .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-info { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 11px; }
+.session-info b { font-weight: 650; }
+.msgs {
+  display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto;
+  padding: 5px; border: 1px solid var(--cc-line); border-radius: 7px; background: var(--cc-bg);
+  margin-bottom: 6px;
+}
+.msgs .empty-msgs { color: var(--cc-muted); font-size: 11px; padding: 3px; }
+.msg { font-size: 11px; line-height: 1.4; padding: 4px 6px; border-radius: 6px; background: var(--cc-surface); border: 1px solid color-mix(in srgb, var(--cc-line) 70%, transparent); }
+.msg.mine { background: color-mix(in srgb, var(--cc-primary) 9%, var(--cc-surface)); }
+.msg .from { font-weight: 650; font-size: 10px; color: var(--cc-muted); margin-bottom: 1px; }
+.msg .text { white-space: pre-wrap; word-break: break-word; }
+.msg-form { display: flex; flex-direction: column; gap: 5px; margin-bottom: 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.chip { border-radius: 999px; padding: 2px 7px; font-size: 10px; border: 1px solid var(--cc-line); }
+.chip.ok { color: var(--cc-ok); border-color: color-mix(in srgb, var(--cc-ok) 40%, var(--cc-line)); background: color-mix(in srgb, var(--cc-ok) 8%, var(--cc-surface)); }
+.chip.no { color: var(--cc-muted); border-style: dashed; }
+#permHint { margin-top: 2px; }
+    </style>
+  </head>
+  <body>
+    <div id="boot" class="boot">正在连接宿主…</div>
+    <div id="app" hidden>
+      <header class="top">
+        <div class="top-main">
+          <h1>协同开发</h1>
+          <div id="subtitle" class="subtitle">邀请好友与 AI 助手一起看本机桌面、讨论和接手操作</div>
+        </div>
+        <span id="badge" class="badge off">未开始</span>
+      </header>
+
+      <div id="notice" class="notice" hidden></div>
+
+      <main class="layout">
+        <section class="stage-col">
+          <div class="card stage-card">
+            <div class="stage-head">
+              <span id="stageTitle">还没开始协作</span>
+              <span id="stageMeta" class="meta"></span>
+            </div>
+            <div id="stage" class="stage" tabindex="0">
+              <img id="screenImg" alt="共享屏幕" hidden draggable="false" />
+              <div id="stageEmpty" class="stage-empty">
+                <div class="empty-icon">🖥️</div>
+                <div id="emptyTitle">发起共享，或输入邀请码加入</div>
+                <div id="emptyHint" class="muted">
+                  共享屏幕最长 30 分钟；控制权每次 2 分钟且只能给一个人，随时可在窗口顶部收回。
+                </div>
+              </div>
+              <div id="controlBar" class="control-bar" hidden>
+                <div class="control-line">
+                  <span class="dot red"></span>
+                  <span id="controlText">你正在控制主机</span>
+                </div>
+                <div class="keys">
+                  <button type="button" data-key="enter">Enter</button>
+                  <button type="button" data-key="backspace">Backspace</button>
+                  <button type="button" data-key="tab">Tab</button>
+                  <button type="button" data-key="esc">Esc</button>
+                  <button type="button" data-key="ctrl+c">Ctrl+C</button>
+                  <button type="button" data-key="ctrl+v">Ctrl+V</button>
+                  <button type="button" data-key="ctrl+s">Ctrl+S</button>
+                  <button type="button" data-key="ctrl+z">Ctrl+Z</button>
+                </div>
+                <div class="text-line">
+                  <input id="controlTextInput" maxlength="500" placeholder="输入文字发给主机（回车发送）" />
+                  <button id="controlTextSend" type="button">发送文字</button>
+                </div>
+                <div class="muted tiny">点画面 = 点击；右键 = 右键；滚轮 = 滚动；鼠标移到主机屏幕左上角可紧急断开。</div>
+              </div>
+              <div id="stageWait" class="stage-wait" hidden>等待主机画面…</div>
+            </div>
+            <div class="stage-foot">
+              <span id="frameInfo" class="muted tiny"></span>
+              <span id="shareSafety" class="muted tiny">关闭此视图或点顶部红条会立刻停止共享/收回控制</span>
+            </div>
+          </div>
+
+          <div id="inviteCard" class="card" hidden>
+            <div class="card-head">
+              <h2>邀请与参与</h2>
+              <span id="participantCount" class="muted tiny"></span>
+            </div>
+            <div class="code-row">
+              <span class="label">邀请码</span>
+              <code id="inviteCode" class="code">----</code>
+            </div>
+            <div class="btn-row">
+              <button id="copyInvite" type="button" class="btn">复制邀请</button>
+              <button id="sendInvite" type="button" class="btn">发到当前会话</button>
+            </div>
+            <div class="subhead">参与者</div>
+            <ul id="participants" class="list"></ul>
+          </div>
+
+          <div id="controlPanel" class="card" hidden>
+            <div class="card-head">
+              <h2>远程控制</h2>
+              <span id="controlState" class="muted tiny">无人控制</span>
+            </div>
+            <div id="leaseRow" class="lease-row" hidden>
+              <span id="leaseText"></span>
+              <button id="revokeControl" type="button" class="btn danger">收回控制</button>
+            </div>
+            <div id="pendingList" class="pending-list"></div>
+            <div id="controlHint" class="muted tiny">
+              只有你在本机确认后访客才能操作鼠标键盘；每次最长 2 分钟，一次只能一个人。
+            </div>
+          </div>
+
+          <div id="hostActions" class="card btn-row" hidden>
+            <button id="stopHost" type="button" class="btn danger">停止共享并结束协作</button>
+          </div>
+
+          <div id="guestActions" class="card" hidden>
+            <div class="card-head">
+              <h2>你的身份：访客</h2>
+              <span id="guestStatus" class="muted tiny"></span>
+            </div>
+            <div class="btn-row">
+              <button id="requestControl" type="button" class="btn primary">请求控制（2 分钟）</button>
+              <button id="leaveGuest" type="button" class="btn">退出协作</button>
+            </div>
+            <div id="guestNote" class="muted tiny"></div>
+          </div>
+        </section>
+
+        <aside class="side-col">
+          <div id="startCard" class="card">
+            <h2>发起或加入</h2>
+            <div class="field">
+              <label for="startQuality">共享画质</label>
+              <select id="startQuality" class="input">
+                <option value="low">流畅（800px，省流量）</option>
+                <option value="medium" selected>均衡（960px）</option>
+                <option value="high">清晰（1280px，较慢）</option>
+              </select>
+            </div>
+            <button id="startBtn" type="button" class="btn primary wide">开始共享本机桌面</button>
+            <div id="startHint" class="muted tiny">
+              开始前宿主会单独确认；共享期间窗口顶部有宿主控制的红色提示条。
+            </div>
+            <div class="divider"><span>或输入邀请码加入</span></div>
+            <div class="field">
+              <label for="joinCode">邀请码</label>
+              <input id="joinCode" class="input code-input" maxlength="16" placeholder="XXXX-XXXX-XXXX" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="guestName">你的名字（显示给主机）</label>
+              <input id="guestName" class="input" maxlength="16" placeholder="访客" autocomplete="off" />
+            </div>
+            <button id="joinBtn" type="button" class="btn wide">加入协作</button>
+          </div>
+
+          <div id="sessionCard" class="card" hidden>
+            <h2>当前协作</h2>
+            <div id="sessionInfo" class="session-info"></div>
+            <div class="btn-row" id="sessionBtns"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>协作会话</h2>
+              <button id="refreshMsgs" type="button" class="btn tiny-btn">刷新</button>
+            </div>
+            <div id="msgs" class="msgs"></div>
+            <div class="msg-form">
+              <textarea id="msgInput" class="input" maxlength="500" rows="2" placeholder="发给当前会话的成员（包括群里的 AI 助手）…"></textarea>
+              <button id="sendMsg" type="button" class="btn primary">发到会话</button>
+            </div>
+            <div class="muted tiny">
+              把「协作」开在群聊或 AI 助手会话里：邀请和说明会发进聊天，AI 助手/群成员的回复会自动列在上面。AI 助手不会直接操作鼠标键盘，远程控制始终由你逐次确认。
+            </div>
+          </div>
+
+          <div id="permCard" class="card">
+            <h2>本机权限</h2>
+            <div id="permChips" class="chips"></div>
+            <div id="permHint" class="muted tiny"></div>
+          </div>
+        </aside>
+      </main>
+    </div>
+    <script>
+/* cc.collab view — generated by scripts/bundle-collab-view.mjs; do not edit. */
+(function () {
+'use strict';
+// Pure helpers for the C-Chat collaboration plugin. Kept free of DOM and bridge
+// code so node --test can cover them directly.
+
+const ROOM = 'collab';
+const CHUNK_SIZE = 1350;
+const MAX_CHUNKS = 160;
+const MAX_FRAME_CHARS = 200000;
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const CODE_LEN = 12;
+
+/** FNV-1a over UTF-16 code units, mixed with a seed; 32-bit, stable. */
+function hashString(text, seed = 0x811c9dc5) {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function randomCode() {
+  const bytes = new Uint8Array(CODE_LEN);
+  const c = globalThis.crypto;
+  if (c && typeof c.getRandomValues === 'function') {
+    c.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < CODE_LEN; i += 1) {
+    out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+/** Uppercase, drop dashes and spaces, reject anything not 12 safe chars. */
+function normalizeCode(raw) {
+  const clean = String(raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (clean.length !== CODE_LEN || [...clean].some((ch) => !CODE_ALPHABET.includes(ch))) {
+    return null;
+  }
+  return clean;
+}
+
+function formatCode(code) {
+  const clean = normalizeCode(code) ?? String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return clean.replace(/(.{4})(?=.)/g, '$1-');
+}
+
+/** Deterministic session id + opaque gate derived from the invite code. */
+function sessionFromCode(input) {
+  const code = typeof input === 'string' && input.length === CODE_LEN && normalizeCode(input) === input
+    ? input
+    : normalizeCode(input);
+  if (!code) return null;
+  const sid = 'c' + hashString(code, 0x811c9dc5).toString(36);
+  const tag = hashString('tag:' + code, 0x9e3779b9).toString(36);
+  return { code, sid, tag, display: formatCode(code) };
+}
+
+function inviteText(code) {
+  return `【协同开发】我在本机开了桌面协作，邀请码 ${formatCode(code)}。在会话里打开「协同开发 / 协作」输入邀请码即可加入看共享屏幕；申请控制需要我在电脑上确认，每次 2 分钟。`;
+}
+
+function splitBase64(b64, size = CHUNK_SIZE) {
+  const parts = [];
+  for (let i = 0; i < b64.length; i += size) {
+    parts.push(b64.slice(i, i + size));
+  }
+  return parts;
+}
+
+function buildScreenFrames(session, frameId, jpegBase64, width, height, size = CHUNK_SIZE) {
+  if (!session || typeof jpegBase64 !== 'string' || !jpegBase64) return null;
+  if (jpegBase64.length > MAX_FRAME_CHARS) return null;
+  const chunks = splitBase64(jpegBase64, size);
+  if (chunks.length === 0 || chunks.length > MAX_CHUNKS) return null;
+  return chunks.map((d, i) => ({
+    t: 'scr',
+    sid: session.sid,
+    tag: session.tag,
+    fr: frameId,
+    i,
+    n: chunks.length,
+    d,
+    ...(i === 0 ? { w: width, h: height } : {}),
+  }));
+}
+
+/** Reassembles chunked JPEG frames. Returns the finished frame or null. */
+function createReassembler(maxAgeMs = 8000) {
+  const pending = new Map();
+  const rejected = new Map();
+  return {
+    push(frame, now = Date.now()) {
+      if (!frame || frame.t !== 'scr') return null;
+      const fr = frame.fr;
+      const n = frame.n;
+      if (!fr || !Number.isInteger(n) || n < 1 || n > MAX_CHUNKS) return null;
+      if (!Number.isInteger(frame.i) || frame.i < 0 || frame.i >= n || typeof frame.d !== 'string') {
+        return null;
+      }
+      if (rejected.has(fr)) return null;
+      let entry = pending.get(fr);
+      if (!entry) {
+        entry = { parts: new Array(n), got: 0, total: 0, at: now, w: 0, h: 0 };
+        pending.set(fr, entry);
+      }
+      if (entry.parts.length !== n) return null;
+      if (entry.parts[frame.i] === undefined) {
+        entry.parts[frame.i] = frame.d;
+        entry.got += 1;
+        entry.total += frame.d.length;
+        if (entry.total > MAX_FRAME_CHARS) {
+          pending.delete(fr);
+          rejected.set(fr, now);
+          return null;
+        }
+      }
+      if (frame.i === 0) {
+        entry.w = Number(frame.w) || 0;
+        entry.h = Number(frame.h) || 0;
+      }
+      if (entry.got === n) {
+        pending.delete(fr);
+        return {
+          id: fr,
+          b64: entry.parts.join(''),
+          width: entry.w,
+          height: entry.h,
+          chunks: n,
+        };
+      }
+      return null;
+    },
+    sweep(now = Date.now()) {
+      for (const [id, entry] of pending) {
+        if (now - entry.at > maxAgeMs) pending.delete(id);
+      }
+      for (const [id, at] of rejected) {
+        if (now - at > maxAgeMs) rejected.delete(id);
+      }
+    },
+    get size() {
+      return pending.size;
+    },
+  };
+}
+
+function screenPreset(name) {
+  switch (name) {
+    case 'low':
+      return { width: 800, quality: 35 };
+    case 'high':
+      return { width: 1280, quality: 55 };
+    default:
+      return { width: 960, quality: 45 };
+  }
+}
+
+function normalizePointer(clientX, clientY, rect) {
+  if (!rect || rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 };
+  const clamp = (v) => Math.max(0, Math.min(1, v));
+  return {
+    x: clamp((clientX - rect.left) / rect.width),
+    y: clamp((clientY - rect.top) / rect.height),
+  };
+}
+
+function clampWheel(deltaY) {
+  const step = Math.ceil(Math.abs(Number(deltaY) || 0) / 100);
+  const dy = Math.min(3, Math.max(1, step));
+  return Number(deltaY) < 0 ? dy : -dy;
+}
+
+function peerIsStale(peer, now, ttl = 10000) {
+  return !peer || typeof peer.at !== 'number' || now - peer.at > ttl;
+}
+// UI + bridge glue for cc.collab. Runs inside the opaque-origin iframe; talks
+// to C-Chat only through parent.postMessage (see docs/BRIDGE.md 4.16.1).
+
+const $ = (id) => document.getElementById(id);
+
+let ridSeq = 1;
+const waiting = new Map();
+
+function call(type, payload = {}) {
+  return new Promise((resolve, reject) => {
+    const rid = ridSeq++;
+    const slow = type === 'cc:desktop.share' || type === 'cc:desktop.grant';
+    const timer = window.setTimeout(() => {
+      if (waiting.delete(rid)) reject(new Error('宿主没有在限定时间内回应'));
+    }, slow ? 150000 : type === 'cc:desktop.capture' ? 20000 : 12000);
+    waiting.set(rid, { resolve, reject, timer });
+    parent.postMessage({ type, rid, ...payload }, '*');
+  });
+}
+
+function replyMessage(data) {
+  if (!data || typeof data.type !== 'string' || !data.type.endsWith('.result')) return false;
+  const entry = waiting.get(data.rid);
+  if (!entry) return false;
+  waiting.delete(data.rid);
+  window.clearTimeout(entry.timer);
+  entry.resolve(data);
+  return true;
+}
+
+const S = {
+  init: null,
+  services: new Set(),
+  rooms: new Set(),
+  chatId: '',
+  chatType: '',
+  chatName: '',
+  locale: 'zh-CN',
+  role: 'idle', // idle | host | guest
+  session: null,
+  code: '',
+  name: '访客',
+  quality: 'medium',
+  joinedRoom: false,
+  peers: new Map(),
+  pending: new Map(),
+  hostLease: null,
+  guestLease: null,
+  myReq: null,
+  hostSeen: 0,
+  frameId: 0,
+  currentFrame: 0,
+  pendingShot: null,
+  sendingShot: false,
+  capturing: false,
+  captureTimer: null,
+  captureFailures: 0,
+  sendTimes: [],
+  timers: [],
+  statusTimer: null,
+  leaseTimer: null,
+  reassembler: null,
+  messages: [],
+  lastNotifyAt: 0,
+  busyGrant: false,
+  inputQueue: [],
+  inputTimer: null,
+  lastMoveAt: 0,
+  lastMovePos: null,
+};
+
+function friendlyErr(e) {
+  const text = String((e && e.message) || e || '未知错误');
+  if (/not granted|denied|permission/i.test(text)) return text + '（到 设置 → 扩展 → 协同开发 打开对应权限）';
+  if (/no window|needs an answer/i.test(text)) return text + '（请把 C-Chat 窗口切到前台后再确认）';
+  if (/not active/i.test(text)) return '共享已停止或已到期';
+  return text;
+}
+
+let noticeTimer = null;
+function note(text, kind = 'info') {
+  const el = $('notice');
+  if (!el) return;
+  el.textContent = text;
+  el.className = 'notice' + (kind === 'warn' ? ' warn' : kind === 'bad' ? ' bad' : '');
+  el.hidden = false;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => {
+    el.hidden = true;
+  }, kind === 'info' ? 4500 : 8000);
+}
+
+function hasService(name) {
+  return S.services.has(name);
+}
+
+function cleanName(raw, fallback = '访客') {
+  const s = String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24);
+  return s || fallback;
+}
+
+function nowMs() {
+  return Date.now();
+}
+
+function fmtTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function clearTimers() {
+  for (const id of S.timers) window.clearInterval(id);
+  S.timers = [];
+  if (S.captureTimer) window.clearTimeout(S.captureTimer);
+  S.captureTimer = null;
+  if (S.statusTimer) window.clearInterval(S.statusTimer);
+  S.statusTimer = null;
+  if (S.leaseTimer) window.clearInterval(S.leaseTimer);
+  S.leaseTimer = null;
+  if (S.inputTimer) window.clearTimeout(S.inputTimer);
+  S.inputTimer = null;
+  S.inputQueue = [];
+}
+
+function addInterval(fn, ms) {
+  const id = window.setInterval(fn, ms);
+  S.timers.push(id);
+  return id;
+}
+
+function resetStage() {
+  $('screenImg').hidden = true;
+  $('screenImg').removeAttribute('src');
+  $('stageEmpty').hidden = false;
+  $('stageWait').hidden = true;
+  $('controlBar').hidden = true;
+  $('stage').classList.remove('controlling');
+  $('controlText').textContent = '';
+  $('frameInfo').textContent = '';
+  $('stageMeta').textContent = '';
+  if (S.role === 'host') {
+    $('stageTitle').textContent = '本机屏幕共享中';
+    $('emptyTitle').textContent = '正在共享本机屏幕';
+    $('emptyHint').textContent = '画面会实时发给已加入的访客；关闭此视图、点窗口顶部红条或到 30 分钟都会自动停止。';
+  } else if (S.role === 'guest') {
+    $('stageTitle').textContent = '等待主机画面';
+    $('emptyTitle').textContent = '等待主机共享画面…';
+    $('emptyHint').textContent = '已用邀请码加入；主机开始截屏后画面会出现在这里。';
+  } else {
+    $('stageTitle').textContent = '还没开始协作';
+    $('emptyTitle').textContent = '发起共享，或输入邀请码加入';
+    $('emptyHint').textContent = '共享屏幕最长 30 分钟；控制权每次 2 分钟且只能给一个人，随时可在窗口顶部收回。';
+  }
+}
+
+function cleanupSession() {
+  clearTimers();
+  S.role = 'idle';
+  S.session = null;
+  S.code = '';
+  S.peers.clear();
+  S.pending.clear();
+  S.hostLease = null;
+  S.guestLease = null;
+  S.myReq = null;
+  S.hostSeen = 0;
+  S.currentFrame = 0;
+  S.pendingShot = null;
+  S.sendingShot = false;
+  S.capturing = false;
+  S.captureFailures = 0;
+  S.busyGrant = false;
+  S.reassembler = null;
+  S.lastMovePos = null;
+  resetStage();
+  render();
+}
+
+async function ensureJoined() {
+  if (S.joinedRoom) return true;
+  if (!hasService('realtime')) {
+    throw new Error('未授权好友实时网络（access:network），去扩展设置允许后重试');
+  }
+  const r = await call('cc:net.join', { room: ROOM });
+  if (!r.ok) throw new Error(r.error || '加入房间失败');
+  S.joinedRoom = true;
+  return true;
+}
+
+async function waitBudget() {
+  for (let guard = 0; guard < 200; guard += 1) {
+    const now = Date.now();
+    S.sendTimes = S.sendTimes.filter((t) => now - t < 1000);
+    if (S.sendTimes.length < 24) {
+      S.sendTimes.push(now);
+      return;
+    }
+    const wait = Math.max(5, 1000 - (now - S.sendTimes[0]) + 4);
+    await new Promise((r) => window.setTimeout(r, wait));
+  }
+}
+
+function utf8Bytes(text) {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
+async function sendFrame(obj) {
+  let payload;
+  try {
+    payload = JSON.stringify(obj);
+  } catch {
+    return { ok: false, error: '无法序列化帧' };
+  }
+  if (utf8Bytes(payload) > 2048) {
+    return { ok: false, error: '帧超过 2048 字节' };
+  }
+  await waitBudget();
+  try {
+    return await call('cc:net.send', { room: ROOM, payload });
+  } catch (e) {
+    return { ok: false, error: friendlyErr(e) };
+  }
+}
+
+function broadcast(obj) {
+  if (!S.session) return Promise.resolve({ ok: false });
+  return sendFrame({ ...obj, sid: S.session.sid, tag: S.session.tag });
+}
+
+function notify(text) {
+  if (!hasService('notify')) return;
+  const now = Date.now();
+  if (now - S.lastNotifyAt < 3500) return;
+  S.lastNotifyAt = now;
+  void call('cc:notify', { text }).catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Chat / AI assistant side
+// ---------------------------------------------------------------------------
+
+function renderMessages() {
+  const box = $('msgs');
+  if (!box) return;
+  box.textContent = '';
+  if (!S.messages.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-msgs';
+    empty.textContent = hasService('messages')
+      ? S.chatId
+        ? '这个会话还没有文字消息。发一句介绍一下当前协作吧。'
+        : '这个视图没有绑定会话，先把它开到群聊或 AI 助手会话里。'
+      : '未授权读取会话消息（read:messages:text）';
+    box.appendChild(empty);
+    return;
+  }
+  for (const m of S.messages.slice(-20)) {
+    const row = document.createElement('div');
+    row.className = 'msg' + (m.mine ? ' mine' : '');
+    const from = document.createElement('div');
+    from.className = 'from';
+    from.textContent = cleanName(m.from, m.mine ? '我' : '成员');
+    const text = document.createElement('div');
+    text.className = 'text';
+    text.textContent = String(m.text ?? '');
+    row.appendChild(from);
+    row.appendChild(text);
+    box.appendChild(row);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshMessages() {
+  if (!hasService('messages') || !S.chatId) {
+    renderMessages();
+    return;
+  }
+  try {
+    const r = await call('cc:messages.read', { limit: 20 });
+    if (r.ok && Array.isArray(r.messages)) {
+      S.messages = r.messages;
+      renderMessages();
+    }
+  } catch {
+    // Rate limit or transient: keep what we have.
+  }
+}
+
+async function sendChat(text, quiet = false) {
+  const clean = String(text ?? '').trim().slice(0, 500);
+  if (!clean) return false;
+  if (!hasService('chat')) {
+    if (!quiet) note('未授权发消息（send:messages:text），去扩展设置允许后重试', 'warn');
+    return false;
+  }
+  try {
+    const r = await call('cc:chat.send', { text: clean });
+    if (!r.ok) throw new Error(r.error || '发送失败');
+    window.setTimeout(() => void refreshMessages(), 450);
+    return true;
+  } catch (e) {
+    if (!quiet) note('发到会话失败：' + friendlyErr(e), 'warn');
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Host flow
+// ---------------------------------------------------------------------------
+
+function startHostTimers() {
+  clearTimers();
+  S.statusTimer = window.setInterval(() => void pollHostStatus(), 1500);
+  S.timers.push(S.statusTimer);
+  addInterval(() => {
+    if (S.role !== 'host') return;
+    prunePeers();
+    broadcastPresence();
+    render();
+  }, 3000);
+  addInterval(() => {
+    if (S.role === 'host') renderControlPanel();
+  }, 500);
+  S.reassembler = createReassembler();
+}
+
+async function startHost() {
+  if (S.role !== 'idle') return;
+  if (!hasService('realtime')) return note('缺少好友实时网络权限（access:network）', 'bad');
+  if (!hasService('screen')) {
+    return note('缺少屏幕共享权限（screen:capture）：到 设置 → 扩展 → 协同开发 打开并启用插件', 'bad');
+  }
+  S.quality = $('startQuality').value || 'medium';
+  savePrefs();
+  $('startBtn').disabled = true;
+  try {
+    await ensureJoined();
+    const share = await call('cc:desktop.share', { on: true });
+    if (!share.ok) throw new Error(share.error || '共享未获允许');
+  } catch (e) {
+    $('startBtn').disabled = false;
+    note('开始共享失败：' + friendlyErr(e), 'bad');
+    return;
+  }
+  $('startBtn').disabled = false;
+  const code = randomCode();
+  const session = sessionFromCode(code);
+  S.role = 'host';
+  S.session = session;
+  S.code = session.code;
+  S.hostLease = null;
+  S.hostSeen = Date.now();
+  S.pending.clear();
+  S.peers.clear();
+  S.frameId = 0;
+  S.captureFailures = 0;
+  S.pendingShot = null;
+  S.sendingShot = false;
+  resetStage();
+  startHostTimers();
+  broadcastPresence();
+  render();
+  void sendChat(inviteText(code), true).then((sent) => {
+    if (sent) note('已把邀请发到当前会话，并把邀请码显示在左侧。');
+  });
+  void captureTick();
+}
+
+async function pollHostStatus() {
+  if (S.role !== 'host') return;
+  try {
+    const r = await call('cc:desktop.status');
+    if (!r.ok) return;
+    const st = r.status;
+    if (!st.active) {
+      if (S.session) void broadcast({ t: 'end' });
+      cleanupSession();
+      note('共享已停止或到期。');
+      return;
+    }
+    if (S.hostLease && (!st.controller || st.controller.peer !== S.hostLease.peer)) {
+      S.hostLease = null;
+      void broadcast({ t: 'revoke' });
+      renderControlPanel();
+    }
+    if (S.hostLease && st.controller) {
+      S.hostLease.label = st.controller.label || S.hostLease.label;
+    }
+  } catch {
+    // Keep UI; next poll retries.
+  }
+}
+
+async function stopHost(reason) {
+  if (S.role !== 'host') return;
+  const session = S.session;
+  if (session) {
+    await sendFrame({ t: 'end', sid: session.sid, tag: session.tag }).catch(() => {});
+  }
+  try {
+    await call('cc:desktop.stop');
+  } catch {
+    // Nothing to stop is fine.
+  }
+  cleanupSession();
+  note(reason || '已停止共享并结束协作。');
+}
+
+function prunePeers(ttl = 10000) {
+  const now = Date.now();
+  for (const [id, p] of S.peers) {
+    if (peerIsStale(p, now, ttl)) S.peers.delete(id);
+  }
+}
+
+function addPeer(id, name) {
+  if (!id) return;
+  S.peers.set(id, { name: cleanName(name, '访客'), at: Date.now() });
+}
+
+function broadcastPresence() {
+  if (S.role !== 'host' || !S.session) return;
+  prunePeers();
+  void broadcast({
+    t: 'presence',
+    host: '主机',
+    peers: [...S.peers.values()].map((p) => p.name).slice(0, 16),
+  });
+}
+
+async function captureTick() {
+  if (S.role !== 'host') return;
+  if (S.capturing) {
+    S.captureTimer = window.setTimeout(() => void captureTick(), 400);
+    return;
+  }
+  S.capturing = true;
+  try {
+    const p = screenPreset(S.quality);
+    const r = await call('cc:desktop.capture', { width: p.width, quality: p.quality });
+    if (!r.ok) throw new Error(r.error || '截图失败');
+    S.captureFailures = 0;
+    S.frameId = (S.frameId + 1) % 1000000000;
+    const frames = buildScreenFrames(S.session, S.frameId, r.jpeg_base64, r.width, r.height);
+    if (frames) {
+      S.pendingShot = frames;
+      if (!S.sendingShot) void pumpShots();
+      $('frameInfo').textContent = `已发送第 ${S.frameId} 帧 · ${r.width}×${r.height} · ${r.bytes} B`;
+    } else {
+      $('frameInfo').textContent = '这一帧太大已跳过，试试切换到更流畅画质';
+    }
+  } catch (e) {
+    S.captureFailures += 1;
+    if (S.captureFailures === 1) note('截屏失败：' + friendlyErr(e), 'warn');
+    if (S.captureFailures >= 5) {
+      await stopHost('连续截屏失败，已自动停止共享。');
+      return;
+    }
+  }
+  S.capturing = false;
+  if (S.role === 'host') {
+    S.captureTimer = window.setTimeout(() => void captureTick(), 1100);
+  }
+}
+
+async function pumpShots() {
+  if (S.sendingShot) return;
+  S.sendingShot = true;
+  while (S.role === 'host' && S.pendingShot) {
+    const frames = S.pendingShot;
+    S.pendingShot = null;
+    for (const f of frames) {
+      if (S.role !== 'host') break;
+      const r = await sendFrame(f);
+      if (!r.ok) break;
+    }
+  }
+  S.sendingShot = false;
+}
+
+function renderControlPanel() {
+  const active = S.role === 'host';
+  $('controlPanel').hidden = !active;
+  if (!active) return;
+  const hasLease = !!S.hostLease;
+  $('controlState').textContent = hasLease ? '控制中' : '无人控制';
+  $('leaseRow').hidden = !hasLease;
+  if (hasLease) {
+    const left = Math.max(0, Math.ceil((S.hostLease.until - Date.now()) / 1000));
+    $('leaseText').textContent = `「${S.hostLease.label}」正在控制 · 剩余 ${fmtTime(left)}`;
+  }
+  const list = $('pendingList');
+  list.textContent = '';
+  if (S.hostLease) return;
+  for (const [key, p] of S.pending) {
+    const row = document.createElement('div');
+    row.className = 'pending-item';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = `「${p.name}」请求控制`;
+    const btns = document.createElement('span');
+    btns.className = 'btn-row';
+    const allow = document.createElement('button');
+    allow.type = 'button';
+    allow.className = 'btn primary tiny-btn';
+    allow.textContent = S.busyGrant ? '确认中…' : '允许 2 分钟';
+    allow.disabled = S.busyGrant || !hasService('input');
+    allow.addEventListener('click', () => void grantControl(p));
+    const deny = document.createElement('button');
+    deny.type = 'button';
+    deny.className = 'btn tiny-btn';
+    deny.textContent = '拒绝';
+    deny.addEventListener('click', () => {
+      S.pending.delete(key);
+      void broadcast({ t: 'revoke', req: p.reqId });
+      renderControlPanel();
+    });
+    btns.appendChild(allow);
+    btns.appendChild(deny);
+    row.appendChild(name);
+    row.appendChild(btns);
+    list.appendChild(row);
+  }
+}
+
+async function grantControl(p) {
+  if (S.role !== 'host' || S.hostLease || S.busyGrant) return;
+  if (!hasService('input')) {
+    return note('本机未授权输入控制（input:control），去扩展设置允许后再试', 'bad');
+  }
+  S.busyGrant = true;
+  renderControlPanel();
+  try {
+    const r = await call('cc:desktop.grant', { peer: p.peer, label: p.name, seconds: 120 });
+    if (!r.ok) throw new Error(r.error || '未授权');
+    const lease = r.lease;
+    S.hostLease = {
+      token: lease.token,
+      peer: lease.peer,
+      label: cleanName(lease.label, p.name),
+      until: Date.now() + (Number(lease.expires_in) || 120) * 1000,
+    };
+    S.pending.delete(p.reqId);
+    await broadcast({
+      t: 'lease',
+      req: p.reqId,
+      token: lease.token,
+      expires_in: Number(lease.expires_in) || 120,
+      label: S.hostLease.label,
+    });
+    note(`已允许「${S.hostLease.label}」控制本机 2 分钟；随时可以收回。`);
+  } catch (e) {
+    S.pending.delete(p.reqId);
+    await broadcast({ t: 'revoke', req: p.reqId });
+    note('未授权控制：' + friendlyErr(e), 'warn');
+  } finally {
+    S.busyGrant = false;
+    renderControlPanel();
+  }
+}
+
+async function revokeControl() {
+  if (S.role !== 'host') return;
+  try {
+    await call('cc:desktop.revoke');
+  } catch {
+    // Ignore; state below still stops forwarding input.
+  }
+  const had = !!S.hostLease;
+  S.hostLease = null;
+  await broadcast({ t: 'revoke' });
+  if (had) note('已收回控制权。');
+  renderControlPanel();
+}
+
+function handleRemoteInput(f) {
+  if (S.role !== 'host' || !S.hostLease || f.token !== S.hostLease.token) return;
+  if (!Array.isArray(f.events) || !f.events.length) return;
+  const events = f.events.slice(0, 32);
+  void call('cc:desktop.input', { token: f.token, events })
+    .then((r) => {
+      if (!r.ok) {
+        const err = String(r.error || '');
+        if (/failsafe|revoked|lease|token|not active|denied|expired/i.test(err)) {
+          S.hostLease = null;
+          void broadcast({ t: 'revoke' });
+          renderControlPanel();
+          if (/failsafe/i.test(err)) note('访客把鼠标移到了左上角，控制已紧急断开。', 'warn');
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+// ---------------------------------------------------------------------------
+// Guest flow
+// ---------------------------------------------------------------------------
+
+function startGuestTimers() {
+  clearTimers();
+  addInterval(() => {
+    if (S.role !== 'guest') return;
+    void sendFrame({
+      t: 'ping',
+      sid: S.session.sid,
+      tag: S.session.tag,
+      name: S.name,
+    });
+    prunePeers();
+    render();
+  }, 3000);
+  S.leaseTimer = window.setInterval(() => {
+    if (S.role !== 'guest') return;
+    if (S.guestLease && Date.now() >= S.guestLease.until) {
+      S.guestLease = null;
+      S.inputQueue = [];
+      note('2 分钟控制时间到了，已自动停止输入。');
+      render();
+      return;
+    }
+    if (S.guestLease) renderControlBar();
+  }, 500);
+  S.timers.push(S.leaseTimer);
+  S.reassembler = createReassembler();
+}
+
+async function joinGuest() {
+  if (S.role !== 'idle') return;
+  savePrefs();
+  const input = $('joinCode').value;
+  const code = normalizeCode(input);
+  if (!code) return note('邀请码格式不对：应为 12 位字母数字，例如 ABCD-EFGH-JKLM', 'warn');
+  if (!hasService('realtime')) return note('缺少好友实时网络权限（access:network）', 'bad');
+  try {
+    await ensureJoined();
+  } catch (e) {
+    return note('加入失败：' + friendlyErr(e), 'bad');
+  }
+  S.session = sessionFromCode(code);
+  S.code = code;
+  S.role = 'guest';
+  S.hostName = '主机';
+  S.hostSeen = 0;
+  S.guestLease = null;
+  S.myReq = null;
+  S.currentFrame = 0;
+  S.lastMovePos = null;
+  resetStage();
+  startGuestTimers();
+  await sendFrame({ t: 'join', sid: S.session.sid, tag: S.session.tag, name: S.name });
+  note('已加入协作。等待主机画面；需要的话点「请求控制」。');
+  render();
+}
+
+async function sendLeave() {
+  if (S.role !== 'guest' || !S.session) return;
+  await sendFrame({
+    t: 'leave',
+    sid: S.session.sid,
+    tag: S.session.tag,
+    name: S.name,
+  }).catch(() => {});
+}
+
+function endGuest(reason) {
+  if (S.role !== 'guest') return;
+  const msg = reason || '已退出协作。';
+  cleanupSession();
+  note(msg);
+}
+
+function requestControl() {
+  if (S.role !== 'guest' || S.guestLease || S.myReq) return;
+  S.myReq = 'rq' + randomCode().slice(0, 10).toLowerCase();
+  void sendFrame({
+    t: 'req',
+    sid: S.session.sid,
+    tag: S.session.tag,
+    req: S.myReq,
+    name: S.name,
+  });
+  note('已发出控制请求，等主机在当前电脑上确认。');
+  render();
+}
+
+function renderControlBar() {
+  const show = S.role === 'guest' && !!S.guestLease;
+  $('controlBar').hidden = !show;
+  $('stage').classList.toggle('controlling', show);
+  if (!show) return;
+  const left = Math.max(0, Math.ceil((S.guestLease.until - Date.now()) / 1000));
+  $('controlText').textContent = `你正在控制主机「${S.hostName}」· 剩余 ${fmtTime(left)}`;
+}
+
+function guestCanControl() {
+  return (
+    S.role === 'guest' &&
+    !!S.guestLease &&
+    Date.now() < S.guestLease.until &&
+    S.currentFrame > 0 &&
+    !!S.session
+  );
+}
+
+function queueInput(events) {
+  if (!guestCanControl()) return;
+  S.inputQueue.push(...events);
+  if (S.inputQueue.length >= 24) {
+    flushInput();
+    return;
+  }
+  if (!S.inputTimer) {
+    S.inputTimer = window.setTimeout(flushInput, 60);
+  }
+}
+
+function flushInput() {
+  if (S.inputTimer) {
+    window.clearTimeout(S.inputTimer);
+    S.inputTimer = null;
+  }
+  if (!guestCanControl()) {
+    S.inputQueue = [];
+    return;
+  }
+  const batch = S.inputQueue.splice(0, 24);
+  if (!batch.length) return;
+  void sendFrame({
+    t: 'input',
+    sid: S.session.sid,
+    tag: S.session.tag,
+    token: S.guestLease.token,
+    events: batch,
+  });
+}
+
+function sendSpecialKey(combo) {
+  if (!guestCanControl()) return;
+  queueInput([{ t: 'key', key: combo }]);
+  flushInput();
+}
+
+function sendControlText() {
+  if (!guestCanControl()) return;
+  const input = $('controlTextInput');
+  const text = input.value;
+  if (!text.trim()) return;
+  queueInput([{ t: 'text', text: text.slice(0, 500) }]);
+  flushInput();
+  input.value = '';
+  input.focus();
+}
+
+function showScreen(done) {
+  const img = $('screenImg');
+  img.src = 'data:image/jpeg;base64,' + done.b64;
+  img.hidden = false;
+  $('stageEmpty').hidden = true;
+  $('stageWait').hidden = true;
+  $('stageMeta').textContent = `${done.width || '?'}×${done.height || '?'} · ${done.chunks} 块`;
+}
+
+function onStagePointerMove(ev) {
+  if (!guestCanControl()) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.control-bar')) return;
+  const now = Date.now();
+  if (now - S.lastMoveAt < 65) return;
+  const rect = $('screenImg').getBoundingClientRect();
+  const pos = normalizePointer(ev.clientX, ev.clientY, rect);
+  if (
+    S.lastMovePos &&
+    Math.abs(pos.x - S.lastMovePos.x) < 0.001 &&
+    Math.abs(pos.y - S.lastMovePos.y) < 0.001
+  ) {
+    return;
+  }
+  S.lastMoveAt = now;
+  S.lastMovePos = pos;
+  queueInput([{ t: 'move', x: Number(pos.x.toFixed(4)), y: Number(pos.y.toFixed(4)) }]);
+}
+
+function onStageClick(ev) {
+  if (!guestCanControl()) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.control-bar')) return;
+  const rect = $('screenImg').getBoundingClientRect();
+  const pos = normalizePointer(ev.clientX, ev.clientY, rect);
+  queueInput([
+    { t: 'click', x: Number(pos.x.toFixed(4)), y: Number(pos.y.toFixed(4)), button: 'left' },
+  ]);
+  flushInput();
+}
+
+function onStageContextMenu(ev) {
+  if (!guestCanControl()) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.control-bar')) return;
+  ev.preventDefault();
+  const rect = $('screenImg').getBoundingClientRect();
+  const pos = normalizePointer(ev.clientX, ev.clientY, rect);
+  queueInput([
+    { t: 'click', x: Number(pos.x.toFixed(4)), y: Number(pos.y.toFixed(4)), button: 'right' },
+  ]);
+  flushInput();
+}
+
+function onStageWheel(ev) {
+  if (!guestCanControl()) return;
+  if (ev.target && ev.target.closest && ev.target.closest('.control-bar')) return;
+  ev.preventDefault();
+  const dy = clampWheel(ev.deltaY);
+  queueInput([{ t: 'wheel', dy }]);
+}
+
+// ---------------------------------------------------------------------------
+// Network frames
+// ---------------------------------------------------------------------------
+
+function onNetEvent(ev) {
+  let f;
+  try {
+    f = JSON.parse(ev.payload);
+  } catch {
+    return;
+  }
+  if (!f || typeof f !== 'object' || !S.session || !S.role || S.role === 'idle') return;
+  if (f.sid !== S.session.sid || f.tag !== S.session.tag) return;
+
+  if (S.role === 'host') {
+    switch (f.t) {
+      case 'join':
+      case 'ping':
+        addPeer(ev.from, f.name);
+        if (f.t === 'join') {
+          broadcastPresence();
+          note(`「${cleanName(f.name, '访客')}」加入了协作。`);
+        }
+        render();
+        break;
+      case 'leave':
+        S.peers.delete(ev.from);
+        if (S.hostLease && S.hostLease.peer === ev.from) {
+          S.hostLease = null;
+          void call('cc:desktop.revoke').catch(() => {});
+          void broadcast({ t: 'revoke' });
+          note('控制者已离开，控制权已收回。');
+        }
+        render();
+        break;
+      case 'req':
+        if (!S.hostLease) {
+          const reqId = typeof f.req === 'string' ? f.req : ev.from;
+          S.pending.set(reqId, {
+            peer: ev.from,
+            name: cleanName(f.name, '访客'),
+            reqId,
+          });
+          notify(`有访客（${cleanName(f.name, '访客')}）请求控制这台电脑`);
+          note(`「${cleanName(f.name, '访客')}」请求控制，请在左侧确认。`, 'warn');
+          renderControlPanel();
+        }
+        break;
+      case 'input':
+        handleRemoteInput(f);
+        break;
+      default:
+        break;
+    }
+    return;
+  }
+
+  // Guest side
+  switch (f.t) {
+    case 'presence':
+      S.hostName = cleanName(f.host, '主机');
+      S.hostSeen = Date.now();
+      S.remotePeerCount = Array.isArray(f.peers) ? f.peers.length : 0;
+      break;
+    case 'scr': {
+      const done = S.reassembler.push(f);
+      if (done) {
+        S.currentFrame += 1;
+        S.lastFrameAt = Date.now();
+        showScreen(done);
+        if (S.currentFrame === 1) render();
+      }
+      break;
+    }
+    case 'lease':
+      if (S.myReq && f.req === S.myReq && typeof f.token === 'string') {
+        S.myReq = null;
+        S.guestLease = {
+          token: f.token,
+          until: Date.now() + (Number(f.expires_in) || 120) * 1000,
+          label: cleanName(f.label, '访客'),
+        };
+        note('主机同意了！你现在可以控制鼠标键盘，持续 2 分钟；鼠标移到主机屏幕左上角可紧急断开。');
+        notify('已获得远程控制权（2 分钟）');
+        render();
+      }
+      break;
+    case 'revoke':
+      if (S.guestLease || S.myReq) {
+        S.guestLease = null;
+        S.myReq = null;
+        S.inputQueue = [];
+        note('主机没有同意或已收回控制权。');
+        render();
+      }
+      break;
+    case 'end':
+      endGuest('主机已结束共享。');
+      break;
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+function render() {
+  if (!S.init) return;
+  const role = S.role;
+  $('badge').textContent =
+    role === 'host' ? '本机共享中' : role === 'guest' ? (S.guestLease ? '控制中' : '已加入') : '未开始';
+  $('badge').className =
+    'badge ' + (role === 'host' || (role === 'guest' && S.guestLease) ? 'busy' : role === 'guest' ? 'on' : 'off');
+  $('subtitle').textContent =
+    role === 'host'
+      ? '你正在共享本机桌面；好友和会话里的 AI 助手可一起看画面、讨论和申请控制'
+      : role === 'guest'
+        ? `已加入协作，主机：${S.hostName || '主机'}`
+        : '邀请好友与 AI 助手一起看本机桌面、讨论和接手操作';
+
+  $('startCard').hidden = role !== 'idle';
+  $('sessionCard').hidden = role === 'idle';
+  $('inviteCard').hidden = role !== 'host';
+  $('hostActions').hidden = role !== 'host';
+  $('guestActions').hidden = role !== 'guest';
+  $('startBtn').disabled = role !== 'idle' || !hasService('screen');
+  $('startHint').textContent = hasService('screen')
+    ? '开始前宿主会单独确认；共享期间窗口顶部有宿主控制的红色提示条。'
+    : '本机还没开放 screen:capture：去 设置 → 扩展 → 协同开发 打开权限并启用插件。';
+
+  if (role === 'host' && S.session) {
+    $('inviteCode').textContent = sessionFromCode(S.session.code).display;
+    $('participantCount').textContent = `${S.peers.size} 位访客在线`;
+    const ul = $('participants');
+    ul.textContent = '';
+    const hostLi = document.createElement('li');
+    hostLi.textContent = '主机（我，本机）';
+    ul.appendChild(hostLi);
+    for (const p of S.peers.values()) {
+      const li = document.createElement('li');
+      li.textContent = p.name;
+      ul.appendChild(li);
+    }
+    $('stageTitle').textContent = '本机屏幕共享中';
+  }
+  if (role === 'guest' && S.session) {
+    $('guestStatus').textContent = S.guestLease
+      ? '控制中'
+      : S.myReq
+        ? '等待主机确认'
+        : S.currentFrame > 0
+          ? `已收到 ${S.currentFrame} 帧`
+          : '等待主机画面';
+    $('requestControl').hidden = !!S.guestLease || !!S.myReq;
+    $('requestControl').disabled = false;
+    $('guestNote').textContent = S.guestLease
+      ? '现在可以直接点画面、用滚轮和键盘按钮控制主机；控制权 2 分钟后自动到期。'
+      : S.myReq
+        ? '已经发出请求，等主机在电脑上点确认（主机会看到系统确认框）。'
+        : '请求控制会发到主机；主机同意后你才能操作画面，一次 2 分钟。';
+    $('stageWait').hidden = S.currentFrame > 0;
+    $('stageTitle').textContent = S.currentFrame > 0 ? `正在看「${S.hostName}」的屏幕` : '等待主机画面';
+  }
+  if (role === 'idle') {
+    $('stageTitle').textContent = '还没开始协作';
+  }
+
+  // Session summary card
+  if (role !== 'idle') {
+    const info = $('sessionInfo');
+    info.textContent = '';
+    const add = (label, value) => {
+      const row = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = label + '：';
+      row.appendChild(b);
+      row.appendChild(document.createTextNode(value));
+      info.appendChild(row);
+    };
+    if (role === 'host') {
+      add('身份', '发起人（本机）');
+      add('邀请码', formatCode(S.session.code));
+      add('画面', '本机主屏幕，最长 30 分钟');
+      add('控制', S.hostLease ? `「${S.hostLease.label}」控制中` : '无人控制');
+    } else {
+      add('身份', `访客（${S.name}）`);
+      add('主机', S.hostName || '主机');
+      add('画面', S.currentFrame > 0 ? `收到 ${S.currentFrame} 帧` : '等待中');
+      add('控制', S.guestLease ? '你正在控制' : S.myReq ? '等待主机同意' : '未申请');
+    }
+    const btns = $('sessionBtns');
+    btns.textContent = '';
+    if (role === 'host') {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn danger';
+      b.textContent = '停止共享';
+      b.addEventListener('click', () => void stopHost());
+      btns.appendChild(b);
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.className = 'btn';
+      copy.textContent = '复制邀请码';
+      copy.addEventListener('click', () => void copyInvite());
+      btns.appendChild(copy);
+    } else {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn';
+      b.textContent = '退出协作';
+      b.addEventListener('click', () => void leaveGuest());
+      btns.appendChild(b);
+    }
+  }
+
+  renderControlPanel();
+  renderControlBar();
+  renderPermissions();
+  renderMessages();
+}
+
+async function copyInvite() {
+  if (!S.session) return;
+  try {
+    const r = await call('cc:clipboard.set', { text: inviteText(S.session.code) });
+    if (!r.ok) throw new Error(r.error || '复制失败');
+    note('邀请已复制（宿主 60 秒后自动恢复剪贴板）。');
+  } catch (e) {
+    note('复制失败：' + friendlyErr(e), 'warn');
+  }
+}
+
+async function leaveGuest() {
+  if (S.role !== 'guest') return;
+  await sendLeave();
+  endGuest('已退出协作。');
+}
+
+function renderPermissions() {
+  const defs = [
+    ['realtime', '好友实时'],
+    ['screen', '本机截屏'],
+    ['input', '本机键鼠'],
+    ['chat', '发到会话'],
+    ['messages', '读会话'],
+    ['clipboard', '复制邀请码'],
+    ['storage', '保存偏好'],
+  ];
+  const box = $('permChips');
+  box.textContent = '';
+  for (const [svc, label] of defs) {
+    const chip = document.createElement('span');
+    const ok = hasService(svc);
+    chip.className = 'chip ' + (ok ? 'ok' : 'no');
+    chip.textContent = (ok ? '✓ ' : '○ ') + label;
+    box.appendChild(chip);
+  }
+  const missing = [];
+  if (!hasService('realtime')) missing.push('access:network（实时房间）');
+  if (!hasService('screen')) missing.push('screen:capture（发起共享本机时）');
+  if (!hasService('input')) missing.push('input:control（允许访客控制本机时）');
+  if (!hasService('chat')) missing.push('send:messages:text（发邀请到会话）');
+  $('permHint').textContent = missing.length
+    ? `本机还缺：${missing.join('、')}。到 设置 → 扩展 → 协同开发 里打开对应权限并启用插件；访客只看别人屏幕不需要本机开截屏/键鼠。`
+    : '本机所需权限都已开启；每次开始共享和授权控制仍会由宿主单独确认。';
+}
+
+function applyTheme(theme) {
+  if (!theme || !theme.surface) return;
+  const root = document.documentElement.style;
+  const dark = !!theme.dark;
+  root.setProperty('--cc-bg', dark ? '#10141a' : '#f5f7fa');
+  root.setProperty('--cc-surface', theme.surface || (dark ? '#171c24' : '#ffffff'));
+  root.setProperty('--cc-ink', theme.ink || (dark ? '#e6e8eb' : '#17202a'));
+  root.setProperty('--cc-primary', theme.primary || '#2f6fed');
+  root.setProperty('--cc-accent', theme.accent || '#0ea5a4');
+  root.setProperty('--cc-line', dark ? '#2d3642' : '#d8dee8');
+  root.setProperty('--cc-muted', dark ? '#93a3b8' : '#667085');
+  if (theme.backdrop === 'meteor') {
+    document.body.style.background =
+      'radial-gradient(circle at 80% 0%, rgba(138,180,255,.10), transparent 40%), var(--cc-bg)';
+  }
+}
+
+async function loadPrefs() {
+  try {
+    const r = await call('cc:storage.get', { key: 'prefs' });
+    if (r.ok && r.value) {
+      const p = JSON.parse(r.value);
+      if (p && typeof p.name === 'string') S.name = cleanName(p.name, S.name);
+      if (p && ['low', 'medium', 'high'].includes(p.quality)) S.quality = p.quality;
+    }
+  } catch {
+    // Fresh install: defaults are fine.
+  }
+  $('guestName').value = S.name;
+  $('startQuality').value = S.quality;
+}
+
+function savePrefs() {
+  if (!hasService('storage')) return;
+  S.name = cleanName($('guestName').value, S.name);
+  S.quality = $('startQuality').value || S.quality;
+  void call('cc:storage.set', {
+    key: 'prefs',
+    value: JSON.stringify({ name: S.name, quality: S.quality }),
+  }).catch(() => {});
+}
+
+async function onInit(init) {
+  S.init = init;
+  S.services = new Set(Array.isArray(init.services) ? init.services : []);
+  S.rooms = new Set(Array.isArray(init.rooms) ? init.rooms : []);
+  S.chatId = init.chatId || '';
+  S.chatType = init.chatType || '';
+  S.chatName = init.chatName || '';
+  S.locale = init.locale || 'zh-CN';
+  applyTheme(init.theme);
+  $('boot').hidden = true;
+  $('app').hidden = false;
+  S.name = '访客' + randomCode().slice(0, 2);
+
+  bindUi();
+  await loadPrefs();
+  render();
+  parent.postMessage({ type: 'cc:ready' }, '*');
+
+  if (hasService('realtime') && !S.rooms.has(ROOM)) {
+    note('清单缺少 collab 实时房间声明，协作无法工作', 'bad');
+  }
+  if (!hasService('messages')) {
+    $('msgs').textContent = '';
+  } else {
+    await refreshMessages();
+    // Not in S.timers: message polling survives starting/stopping a session.
+    window.setInterval(() => {
+      if (document.visibilityState === 'visible') void refreshMessages();
+    }, 7000);
+  }
+}
+
+function onHostMessage(data) {
+  if (!data || typeof data !== 'object') return;
+  if (data.type === 'cc:init') {
+    void onInit(data);
+    return;
+  }
+  if (data.type === 'cc:net.event') {
+    onNetEvent(data);
+    return;
+  }
+  if (data.type === 'cc:host') return;
+  replyMessage(data);
+}
+
+function bindUi() {
+  if (S.uiBound) return;
+  S.uiBound = true;
+  $('startQuality').addEventListener('change', () => {
+    S.quality = $('startQuality').value;
+    savePrefs();
+  });
+  $('guestName').addEventListener('change', savePrefs);
+  $('joinCode').addEventListener('input', (ev) => {
+    const raw = ev.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+    ev.target.value = raw.length > 4 ? raw.replace(/(.{4})(?=.)/g, '$1-') : raw;
+  });
+  $('startBtn').addEventListener('click', () => void startHost());
+  $('joinBtn').addEventListener('click', () => void joinGuest());
+  $('stopHost').addEventListener('click', () => void stopHost());
+  $('leaveGuest').addEventListener('click', () => void leaveGuest());
+  $('requestControl').addEventListener('click', requestControl);
+  $('revokeControl').addEventListener('click', () => void revokeControl());
+  $('copyInvite').addEventListener('click', () => void copyInvite());
+  $('sendInvite').addEventListener('click', () => {
+    if (S.session) void sendChat(inviteText(S.session.code));
+  });
+  $('refreshMsgs').addEventListener('click', () => void refreshMessages());
+  $('sendMsg').addEventListener('click', () => {
+    const input = $('msgInput');
+    const text = input.value;
+    if (!text.trim()) return;
+    void sendChat(text).then((ok) => {
+      if (ok) {
+        input.value = '';
+        void refreshMessages();
+      }
+    });
+  });
+  $('msgInput').addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+      ev.preventDefault();
+      $('sendMsg').click();
+    }
+  });
+
+  // Stage remote input (guest with an active lease only)
+  const stage = $('stage');
+  stage.addEventListener('pointermove', onStagePointerMove);
+  stage.addEventListener('click', onStageClick);
+  stage.addEventListener('contextmenu', onStageContextMenu);
+  stage.addEventListener('wheel', onStageWheel, { passive: false });
+  $('controlBar').addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const btn = ev.target.closest('button[data-key]');
+    if (btn) sendSpecialKey(btn.getAttribute('data-key'));
+  });
+  $('controlTextSend').addEventListener('click', sendControlText);
+  $('controlTextInput').addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      sendControlText();
+    }
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (S.role === 'guest') void sendLeave();
+    if (S.role === 'host') {
+      parent.postMessage({ type: 'cc:desktop.stop', rid: ridSeq++ }, '*');
+    }
+  });
+}
+
+// Listen before cc:init arrives: the host posts it on iframe load, possibly
+// before any async work in onInit finishes.
+window.addEventListener('message', (ev) => onHostMessage(ev && ev.data));
+
+// The script is loaded after #boot/#app exist; wait for cc:init from the host.
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => {});
+}
+})();
+    </script>
+  </body>
+</html>

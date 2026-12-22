@@ -19,7 +19,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@tauri-apps/api/event';
-import { api } from '../lib/api';
+import { api, type ExtDesktopStatus } from '../lib/api';
 import { themePackFromCustom, themePackFromDeclared } from '../lib/themePack';
 import { useAppStore } from '../stores/appStore';
 
@@ -96,6 +96,10 @@ export default function ExtensionFrame({
   }, [ready, extensionId]);
   /** The package folder moved on disk while this view was open (card 13). */
   const [stale, setStale] = useState(false);
+  /** Host-owned remote-collaboration bar state. The plugin cannot hide this:
+   *  it lives outside the iframe and stops/revokes through host commands. */
+  const [desktop, setDesktop] = useState<ExtDesktopStatus | null>(null);
+  const desktopRelevant = (services ?? []).some((s) => s === 'screen' || s === 'input');
   /** Bumped to remount the iframe — React reloads an iframe when its key
    *  changes, which re-reads every asset through `ccasset`. */
   const [reloadKey, setReloadKey] = useState(0);
@@ -109,15 +113,44 @@ export default function ExtensionFrame({
   const servicesRef = useRef<string[]>(services ?? []);
   servicesRef.current = services ?? [];
 
+  // Host-owned screen-share / remote-control bar poll. Only packages whose
+  // L4 doors are open get polled, and only an active share or lease renders.
+  useEffect(() => {
+    if (!desktopRelevant) {
+      setDesktop(null);
+      return;
+    }
+    let alive = true;
+    const tick = async () => {
+      try {
+        const status = await api.extDesktopStatus(extensionId);
+        if (alive) setDesktop(status);
+      } catch {
+        // Package gone or backend shutting down: the bar simply disappears.
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 1500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [desktopRelevant, extensionId]);
+
   useEffect(() => {
     setReady(false);
     // Leaving a view leaves its rooms. Backend `leave` is idempotent, so this
-    // is safe even if the join never landed.
+    // is safe even if the join never landed. Closing a view that holds the
+    // remote-collaboration doors also drops any live screen share / control
+    // lease: a share never outlives the frame that started it.
     return () => {
       const open = Array.from(joined.current);
       joined.current.clear();
       for (const room of open) {
         void api.extNetLeave(extensionId, room).catch(() => {});
+      }
+      if (servicesRef.current.some((s) => s === 'screen' || s === 'input')) {
+        void api.extDesktopStop(extensionId).catch(() => {});
       }
     };
   }, [src, extensionId]);
@@ -495,6 +528,65 @@ export default function ExtensionFrame({
       replyTheme({ ok: true, packId: res.pack.packId, name: res.pack.name });
     };
 
+    /** Remote collaboration doors: screen capture + input control. Backend
+     *  re-checks every L4 grant, session confirmation, lease token and limit;
+     *  this handler only forwards the call and mirrors status to the bar. */
+    const handleDesktop = async (data: Record<string, unknown>) => {
+      const rid = data.rid;
+      const replyDesktop = (body: Record<string, unknown>) => {
+        frameRef.current?.contentWindow?.postMessage(
+          { type: 'cc:desktop.result', rid, ...body },
+          '*',
+        );
+      };
+      try {
+        if (data.type === 'cc:desktop.share') {
+          if (typeof data.on !== 'boolean') throw new Error('`on` must be boolean');
+          const status = await api.extDesktopShare(extensionId, data.on);
+          setDesktop(status);
+          replyDesktop({ ok: true, status });
+        } else if (data.type === 'cc:desktop.capture') {
+          const width = typeof data.width === 'number' ? data.width : undefined;
+          const quality = typeof data.quality === 'number' ? data.quality : undefined;
+          const shot = await api.extDesktopCapture(extensionId, width, quality);
+          replyDesktop({ ok: true, ...shot });
+        } else if (data.type === 'cc:desktop.grant') {
+          const peer = typeof data.peer === 'string' ? data.peer : '';
+          const label = typeof data.label === 'string' ? data.label : undefined;
+          const seconds = typeof data.seconds === 'number' ? data.seconds : undefined;
+          const lease = await api.extDesktopGrant(extensionId, peer, label, seconds);
+          const status = await api.extDesktopStatus(extensionId);
+          setDesktop(status);
+          replyDesktop({ ok: true, lease, status });
+        } else if (data.type === 'cc:desktop.revoke') {
+          const status = await api.extDesktopRevoke(extensionId);
+          setDesktop(status);
+          replyDesktop({ ok: true, status });
+        } else if (data.type === 'cc:desktop.stop') {
+          const status = await api.extDesktopStop(extensionId);
+          setDesktop(status);
+          replyDesktop({ ok: true, status });
+        } else if (data.type === 'cc:desktop.input') {
+          const token = typeof data.token === 'string' ? data.token : '';
+          if (!Array.isArray(data.events)) throw new Error('`events` must be an array');
+          const ack = await api.extDesktopInput(
+            extensionId,
+            token,
+            data.events as Array<Record<string, unknown>>,
+          );
+          replyDesktop({ ok: true, ...ack });
+        } else if (data.type === 'cc:desktop.status') {
+          const status = await api.extDesktopStatus(extensionId);
+          setDesktop(status);
+          replyDesktop({ ok: true, status });
+        } else {
+          replyDesktop({ ok: false, error: `unknown desktop action ${String(data.type)}` });
+        }
+      } catch (e) {
+        replyDesktop({ ok: false, error: String(e) });
+      }
+    };
+
     const onMessage = (ev: MessageEvent) => {
       // Only this frame may talk to us.
       if (!frameRef.current || ev.source !== frameRef.current.contentWindow) return;
@@ -526,6 +618,8 @@ export default function ExtensionFrame({
         void handleNotify(data);
       } else if (typeof data.type === 'string' && data.type.startsWith('cc:theme.')) {
         handleTheme(data);
+      } else if (typeof data.type === 'string' && data.type.startsWith('cc:desktop.')) {
+        void handleDesktop(data);
       } else if (data.type === 'cc:log') {
         // The developer's own log line (card 13). Best effort: a throttled or
         // refused line must never break the view that wrote it.
@@ -677,6 +771,50 @@ export default function ExtensionFrame({
           >
             {t('extensions.reloadView')}
           </button>
+        </div>
+      )}
+      {desktop && (desktop.active || desktop.controller) && (
+        <div className="flex items-center gap-2 px-2 py-1 text-[11px] bg-red-600/15 border-b border-red-600/40">
+          <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse shrink-0" />
+          <span className="truncate text-red-800 dark:text-red-200">
+            {desktop.active &&
+              t('extensions.desktopSharing', {
+                time: `${Math.floor(desktop.expires_in / 60)}:${String(desktop.expires_in % 60).padStart(2, '0')}`,
+              })}
+            {desktop.controller &&
+              `${desktop.active ? ' · ' : ''}${t('extensions.desktopController', {
+                name: desktop.controller.label || desktop.controller.peer,
+                time: `${Math.floor(desktop.controller.expires_in / 60)}:${String(desktop.controller.expires_in % 60).padStart(2, '0')}`,
+              })}`}
+          </span>
+          <div className="ml-auto flex items-center gap-1 shrink-0">
+            {desktop.controller && (
+              <button
+                className="btn-chip text-[10px] px-2 py-0.5"
+                onClick={() => {
+                  void api
+                    .extDesktopRevoke(extensionId)
+                    .then(setDesktop)
+                    .catch(() => {});
+                }}
+              >
+                {t('extensions.desktopRevoke')}
+              </button>
+            )}
+            {desktop.active && (
+              <button
+                className="btn-chip text-[10px] px-2 py-0.5 text-red-700 dark:text-red-300"
+                onClick={() => {
+                  void api
+                    .extDesktopStop(extensionId)
+                    .then(setDesktop)
+                    .catch(() => {});
+                }}
+              >
+                {t('extensions.desktopStopShare')}
+              </button>
+            )}
+          </div>
         </div>
       )}
       <iframe

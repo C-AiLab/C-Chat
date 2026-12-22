@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>协同开发</title>
+    <style>
+/*__STYLE__*/
+    </style>
+  </head>
+  <body>
+    <div id="boot" class="boot">正在连接宿主…</div>
+    <div id="app" hidden>
+      <header class="top">
+        <div class="top-main">
+          <h1>协同开发</h1>
+          <div id="subtitle" class="subtitle">邀请好友与 AI 助手一起看本机桌面、讨论和接手操作</div>
+        </div>
+        <span id="badge" class="badge off">未开始</span>
+      </header>
+
+      <div id="notice" class="notice" hidden></div>
+
+      <main class="layout">
+        <section class="stage-col">
+          <div class="card stage-card">
+            <div class="stage-head">
+              <span id="stageTitle">还没开始协作</span>
+              <span id="stageMeta" class="meta"></span>
+            </div>
+            <div id="stage" class="stage" tabindex="0">
+              <img id="screenImg" alt="共享屏幕" hidden draggable="false" />
+              <div id="stageEmpty" class="stage-empty">
+                <div class="empty-icon">🖥️</div>
+                <div id="emptyTitle">发起共享，或输入邀请码加入</div>
+                <div id="emptyHint" class="muted">
+                  共享屏幕最长 30 分钟；控制权每次 2 分钟且只能给一个人，随时可在窗口顶部收回。
+                </div>
+              </div>
+              <div id="controlBar" class="control-bar" hidden>
+                <div class="control-line">
+                  <span class="dot red"></span>
+                  <span id="controlText">你正在控制主机</span>
+                </div>
+                <div class="keys">
+                  <button type="button" data-key="enter">Enter</button>
+                  <button type="button" data-key="backspace">Backspace</button>
+                  <button type="button" data-key="tab">Tab</button>
+                  <button type="button" data-key="esc">Esc</button>
+                  <button type="button" data-key="ctrl+c">Ctrl+C</button>
+                  <button type="button" data-key="ctrl+v">Ctrl+V</button>
+                  <button type="button" data-key="ctrl+s">Ctrl+S</button>
+                  <button type="button" data-key="ctrl+z">Ctrl+Z</button>
+                </div>
+                <div class="text-line">
+                  <input id="controlTextInput" maxlength="500" placeholder="输入文字发给主机（回车发送）" />
+                  <button id="controlTextSend" type="button">发送文字</button>
+                </div>
+                <div class="muted tiny">点画面 = 点击；右键 = 右键；滚轮 = 滚动；鼠标移到主机屏幕左上角可紧急断开。</div>
+              </div>
+              <div id="stageWait" class="stage-wait" hidden>等待主机画面…</div>
+            </div>
+            <div class="stage-foot">
+              <span id="frameInfo" class="muted tiny"></span>
+              <span id="shareSafety" class="muted tiny">关闭此视图或点顶部红条会立刻停止共享/收回控制</span>
+            </div>
+          </div>
+
+          <div id="inviteCard" class="card" hidden>
+            <div class="card-head">
+              <h2>邀请与参与</h2>
+              <span id="participantCount" class="muted tiny"></span>
+            </div>
+            <div class="code-row">
+              <span class="label">邀请码</span>
+              <code id="inviteCode" class="code">----</code>
+            </div>
+            <div class="btn-row">
+              <button id="copyInvite" type="button" class="btn">复制邀请</button>
+              <button id="sendInvite" type="button" class="btn">发到当前会话</button>
+            </div>
+            <div class="subhead">参与者</div>
+            <ul id="participants" class="list"></ul>
+          </div>
+
+          <div id="controlPanel" class="card" hidden>
+            <div class="card-head">
+              <h2>远程控制</h2>
+              <span id="controlState" class="muted tiny">无人控制</span>
+            </div>
+            <div id="leaseRow" class="lease-row" hidden>
+              <span id="leaseText"></span>
+              <button id="revokeControl" type="button" class="btn danger">收回控制</button>
+            </div>
+            <div id="pendingList" class="pending-list"></div>
+            <div id="controlHint" class="muted tiny">
+              只有你在本机确认后访客才能操作鼠标键盘；每次最长 2 分钟，一次只能一个人。
+            </div>
+          </div>
+
+          <div id="hostActions" class="card btn-row" hidden>
+            <button id="stopHost" type="button" class="btn danger">停止共享并结束协作</button>
+          </div>
+
+          <div id="guestActions" class="card" hidden>
+            <div class="card-head">
+              <h2>你的身份：访客</h2>
+              <span id="guestStatus" class="muted tiny"></span>
+            </div>
+            <div class="btn-row">
+              <button id="requestControl" type="button" class="btn primary">请求控制（2 分钟）</button>
+              <button id="leaveGuest" type="button" class="btn">退出协作</button>
+            </div>
+            <div id="guestNote" class="muted tiny"></div>
+          </div>
+        </section>
+
+        <aside class="side-col">
+          <div id="startCard" class="card">
+            <h2>发起或加入</h2>
+            <div class="field">
+              <label for="startQuality">共享画质</label>
+              <select id="startQuality" class="input">
+                <option value="low">流畅（800px，省流量）</option>
+                <option value="medium" selected>均衡（960px）</option>
+                <option value="high">清晰（1280px，较慢）</option>
+              </select>
+            </div>
+            <button id="startBtn" type="button" class="btn primary wide">开始共享本机桌面</button>
+            <div id="startHint" class="muted tiny">
+              开始前宿主会单独确认；共享期间窗口顶部有宿主控制的红色提示条。
+            </div>
+            <div class="divider"><span>或输入邀请码加入</span></div>
+            <div class="field">
+              <label for="joinCode">邀请码</label>
+              <input id="joinCode" class="input code-input" maxlength="16" placeholder="XXXX-XXXX-XXXX" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="guestName">你的名字（显示给主机）</label>
+              <input id="guestName" class="input" maxlength="16" placeholder="访客" autocomplete="off" />
+            </div>
+            <button id="joinBtn" type="button" class="btn wide">加入协作</button>
+          </div>
+
+          <div id="sessionCard" class="card" hidden>
+            <h2>当前协作</h2>
+            <div id="sessionInfo" class="session-info"></div>
+            <div class="btn-row" id="sessionBtns"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>协作会话</h2>
+              <button id="refreshMsgs" type="button" class="btn tiny-btn">刷新</button>
+            </div>
+            <div id="msgs" class="msgs"></div>
+            <div class="msg-form">
+              <textarea id="msgInput" class="input" maxlength="500" rows="2" placeholder="发给当前会话的成员（包括群里的 AI 助手）…"></textarea>
+              <button id="sendMsg" type="button" class="btn primary">发到会话</button>
+            </div>
+            <div class="muted tiny">
+              把「协作」开在群聊或 AI 助手会话里：邀请和说明会发进聊天，AI 助手/群成员的回复会自动列在上面。AI 助手不会直接操作鼠标键盘，远程控制始终由你逐次确认。
+            </div>
+          </div>
+
+          <div id="permCard" class="card">
+            <h2>本机权限</h2>
+            <div id="permChips" class="chips"></div>
+            <div id="permHint" class="muted tiny"></div>
+          </div>
+        </aside>
+      </main>
+    </div>
+    <script>
+/*__APP__*/
+    </script>
+  </body>
+</html>

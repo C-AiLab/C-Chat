@@ -15,6 +15,8 @@ interface AskTicket {
   permission: string;
   risk: string;
   detail: string;
+  /** Per-session desktop confirmations never get an "always" shortcut. */
+  once_only?: boolean;
 }
 
 export default function PermissionAsk() {
@@ -72,7 +74,9 @@ export default function PermissionAsk() {
         </div>
 
         <p className="text-sm leading-relaxed">{ticket.detail}</p>
-        <p className="text-[11px] text-text-secondary">{t('permAsk.why')}</p>
+        <p className="text-[11px] text-text-secondary">
+          {t(ticket.once_only ? 'permAsk.whyOnce' : 'permAsk.why')}
+        </p>
 
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
@@ -83,14 +87,16 @@ export default function PermissionAsk() {
           >
             {t('permAsk.once')}
           </button>
-          <button
-            type="button"
-            className="btn-chip text-xs px-3 py-1.5"
-            disabled={busy}
-            onClick={() => void answer('always')}
-          >
-            {t('permAsk.always')}
-          </button>
+          {!ticket.once_only && (
+            <button
+              type="button"
+              className="btn-chip text-xs px-3 py-1.5"
+              disabled={busy}
+              onClick={() => void answer('always')}
+            >
+              {t('permAsk.always')}
+            </button>
+          )}
           <button
             type="button"
             className="btn-chip text-xs px-3 py-1.5 ml-auto text-text-secondary"

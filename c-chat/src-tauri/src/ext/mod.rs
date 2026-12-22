@@ -40,6 +40,9 @@ pub mod files;
 /// Folders the user handed over, by alias (card 25).
 pub mod folders;
 pub mod messages;
+/// Screen capture and input injection for remote collaboration (L4, always
+/// re-confirmed per session, host-owned stop bar and audit).
+pub mod desktop;
 
 /// Adversarial corpus for the whole platform (attack cases, not features).
 #[cfg(test)]
@@ -962,6 +965,15 @@ pub fn services_for(db: &Database, manifest: &Manifest) -> Vec<String> {
             out.push(service.to_string());
         }
     }
+    // Remote collaboration: the plugin only receives these service names when
+    // the user has actually opened the L4 door (or left it at "ask", which
+    // still requires a host-owned confirmation at the moment of use).
+    if usable("screen:capture") {
+        out.push("screen".to_string());
+    }
+    if usable("input:control") {
+        out.push("input".to_string());
+    }
     out
 }
 
@@ -1106,6 +1118,9 @@ pub struct AskTicket {
     pub risk: String,
     /// What it is about to do, in the package's own call terms.
     pub detail: String,
+    /// `true` for the per-session desktop confirmations: the "always" button
+    /// would be a lie, because the next share / control grant asks again.
+    pub once_only: bool,
 }
 
 type Pending = Mutex<std::collections::HashMap<u64, mpsc::Sender<String>>>;
@@ -1142,12 +1157,13 @@ pub fn answer_ask(id: u64, verdict: &str) -> Result<(), String> {
         .map_err(|_| "the package stopped waiting for an answer".to_string())
 }
 
-fn ask_user(
+fn ask_ticket(
     db: &Database,
     id: &str,
     permission: &str,
     detail: &str,
-) -> Result<(), String> {
+    once_only: bool,
+) -> Result<String, String> {
     let Some(app) = ask_window().get() else {
         // Headless (tests, CLI): there is nobody to ask, so the door stays shut.
         return Err(format!(
@@ -1176,6 +1192,7 @@ fn ask_user(
         permission: permission.to_string(),
         risk: risk_of(permission).as_str().to_string(),
         detail: detail.to_string(),
+        once_only,
     };
     if let Err(e) = app.emit("ext:permission-ask", &ticket) {
         if let Ok(mut map) = pending().lock() {
@@ -1189,11 +1206,35 @@ fn ask_user(
     if let Ok(mut map) = pending().lock() {
         map.remove(&ticket_id);
     }
-    match verdict {
-        Ok(v) if v == "allow" => Ok(()),
-        Ok(v) if v == "always" => set_permission(db, id, permission, "allow"),
-        Ok(_) => Err(format!("`{permission}`: the user said no")),
-        Err(_) => Err(format!("`{permission}`: no answer in time, so no")),
+    verdict.map_err(|_| format!("`{permission}`: no answer in time, so no"))
+}
+
+fn ask_user(
+    db: &Database,
+    id: &str,
+    permission: &str,
+    detail: &str,
+) -> Result<(), String> {
+    match ask_ticket(db, id, permission, detail, false)?.as_str() {
+        "allow" => Ok(()),
+        "always" => set_permission(db, id, permission, "allow"),
+        _ => Err(format!("`{permission}`: the user said no")),
+    }
+}
+
+/// A host-owned confirmation that is deliberately *not* remembered: used by
+/// the desktop sharing / input-control doors so even an `allow` grant still
+/// asks the person at the start of every share or control lease. The ticket
+/// hides the "always allow" button — there is nothing to remember by design.
+pub fn ask_once(
+    db: &Database,
+    id: &str,
+    permission: &str,
+    detail: &str,
+) -> Result<(), String> {
+    match ask_ticket(db, id, permission, detail, true)?.as_str() {
+        "allow" | "always" => Ok(()),
+        _ => Err(format!("`{permission}`: the user said no")),
     }
 }
 
@@ -1471,6 +1512,9 @@ pub fn set_enabled_at(db: &Database, root: &Path, id: &str, enabled: bool) -> Re
         clipboard::forget(id);
         // And every handle it picked (card 23).
         files::forget(id);
+        // Remote collaboration: turning the package off must never leave a
+        // screen share or a control lease running with no UI to stop it.
+        desktop::forget(id);
     }
     runtime::refresh(db, root);
     Ok(())
@@ -1526,6 +1570,12 @@ pub fn set_permission(db: &Database, id: &str, permission: &str, state: &str) ->
         ],
     )
     .map_err(|e| e.to_string())?;
+    // Taking back either desktop door drops live capture/control immediately.
+    if matches!(permission, "screen:capture" | "input:control")
+        && matches!(parsed, PermissionState::Deny | PermissionState::Restricted)
+    {
+        desktop::forget(id);
+    }
     Ok(())
 }
 
@@ -1574,6 +1624,7 @@ pub fn uninstall_at(db: &Database, root: &Path, id: &str) -> Result<(), String> 
     notify::forget(id);
     clipboard::forget(id);
     files::forget(id);
+    desktop::forget(id);
     folders::forget(db, id);
 
     // Then the rows. Grants and the storage drawer are the two things the user

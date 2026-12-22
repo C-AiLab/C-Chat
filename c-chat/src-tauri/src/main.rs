@@ -989,6 +989,15 @@ fn run_app() -> Result<(), String> {
             commands::ext::ext_logs,
             commands::ext::ext_logs_clear,
             commands::ext::ext_stamp,
+            // Remote collaboration: screen capture + input control, host
+            // confirmation per session and host-owned stop bar.
+            commands::ext::ext_desktop_share,
+            commands::ext::ext_desktop_capture,
+            commands::ext::ext_desktop_grant,
+            commands::ext::ext_desktop_revoke,
+            commands::ext::ext_desktop_input,
+            commands::ext::ext_desktop_status,
+            commands::ext::ext_desktop_stop,
             // 卡 K: the programs the user registered. Host verbs, no plugin door.
             commands::launch::launch_targets,
             commands::launch::launch_pick,

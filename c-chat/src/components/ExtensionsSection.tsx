@@ -100,6 +100,8 @@ const PERM_KEY: Record<string, string> = {
   'ui:canvas': 'uiCanvas',
   'ui:theme': 'uiTheme',
   commands: 'commands',
+  'screen:capture': 'screenCapture',
+  'input:control': 'inputControl',
 };
 
 function permKey(name: string): string {

@@ -1848,3 +1848,42 @@ error[E0583]: file not found for module `net`
 - `cargo test`：**255 passed / 0 failed / 0 警告**（新增 1 条守卫 + 1 条"关闭的名字给原因、拼错的名字不给"）
 - `main --validate-extension` 造一个声明 `files:read:any` 的包：`[FAIL]` 一行，内容如上，退出码非 0
 - 全 12 个样例包复验仍全 0
+
+---
+
+## 45 协同开发：把桌面协作放进 L4 通用门里
+
+**一句话**：`cc.collab` 能做“共享屏幕 + 访客受控键鼠 + 会话/AI 助手协同”，靠的不是给插件开后门，而是宿主新增两扇通用动词：`screen:capture`（取主屏 JPEG）与 `input:control`（批量注入键鼠）。任何包都能按同一套规则申请，不针对某个插件特制。
+
+### 45.1 两扇门的边界
+
+| 权限 | 层级 / 风险 | 默认 | 服务名 | 它能做什么 | 它绝不能做什么 |
+|---|---|---|---|---|---|
+| `screen:capture` | L4 / High | `deny` | `screen` | 在活跃共享会话里读取一帧主屏 JPEG（钳制宽 480–1600、质量 25–75、≥180 ms/帧、≤1.6 MiB） | 未开始共享、未启用、未声明或被拒时一律失败；控制不了窗口/多屏/特定程序 |
+| `input:control` | L4 / Critical | `deny` | `input` | 在租约 token 下注入一小批鼠标键盘事件（≤32 事件/批、≤1200 字文本、≤20 批/秒） | 不能自己发租约、不能越过占用中的租约、不能注入拖拽/多屏坐标/未列入的键 |
+
+### 45.2 为什么放开权限仍然不够
+
+远程控制是插件能申请的最危险能力，所以“允许权限”只解开第一层锁：
+
+1. **每次开始共享 / 每次授权控制**，宿主都强制走 `ask_once`：只提供“本次允许/拒绝”，没有“总是允许”。即使权限状态已是 `allow` 也一样。
+2. **共享是会话不是常开**：最长 30 分钟；重新开始共享会清掉旧租约；租约默认 120 秒、上限 300 秒，同一时间只能有一个控制者。
+3. **宿主控制条在 iframe 外**：`ExtensionFrame` 直接轮询后端状态并渲染红色条（停止共享/收回控制），插件页面无法隐藏、伪造或绕过。
+4. **多个独立清理点**：关闭视图、停用插件、收回权限、账号切换/删除、共享或租约到期都会清空运行态；`desktop::forget_all` 挂在账号切换与删除的 teardown 上。
+5. **紧急停止角**：归一化坐标 `x ≤ 0.008 && y ≤ 0.008` 的输入会先吊销租约、写审计并拒绝注入该批（连那一下点击都不会落下去）。
+6. **审计可查**：`desktop-share-start/stop`、`desktop-control-grant/revoke/denied`、`desktop-input` 全部写进 `plugin_audit`；输入批次审计每秒最多一条，**绝不记录敲入的文字内容**。
+7. **平台门禁**：目前只有 Windows 用 GDI + `SendInput` 原生 FFI 实现；其他平台明确报“不支持”，不会假装成功。宿主没有为了这个插件拉入新的运行时依赖。
+
+### 45.3 插件侧怎么协作
+
+- `cc.collab` 清单声明 `storage`、`ui:canvas`、`access:network`、`read:messages:text`、`send:messages:text`、`clipboard:write`、`notify`、`screen:capture`、`input:control`，住在一个 `collab` 实时房间（max 16）。
+- 12 位邀请码派生会话 id 与校验 tag（FNV），房间里的 `presence/join/req/lease/revoke/end/scr/input` 帧都按它过滤；画面切成 ≤1350 字符且整帧 JSON ≤2048 字节的分块，经已有好友实时房间传输，不经过第三方服务器。
+- 会话协同走宿主已有 `cc:messages.read` / `cc:chat.send`：邀请码和说明发进当前群聊或与 AI 助手的会话；AI 助手像普通成员一样读消息、回消息，**插件不会把键鼠控制暴露给 AI**。
+- 插件核心纯函数与打包后的视图各有一组 Node 测试（分块/重组/坐标/租约门控 + JSDOM 假宿主串起开始共享、嘉宾加入、申请控制、注入转发）。
+
+### 45.4 这一段的验证
+
+- `cargo check`：0 警告；`cargo test`：全量通过（含权限守卫与桌面模块单测）。
+- `npm run build`（tsc + vite）通过。
+- `node --test c-chat/plugins/cc.collab/test/core.test.mjs test/ui.test.mjs`：9/9 通过。
+- 产物：`cc.collab-0.1.0.ccext`，随 Windows release 构建一起交付。

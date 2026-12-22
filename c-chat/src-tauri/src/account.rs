@@ -451,6 +451,7 @@ pub async fn switch_account(
     // profile told them (grants, chat ids). Drop every instance on switch so
     // the next event starts from the new profile's truth.
     crate::ext::runtime::forget_all();
+    crate::ext::desktop::forget_all();
     let (new_state, net_rx) = match build_account_state(&dir) {
         Ok(built) => built,
         Err(e) => {
@@ -612,6 +613,7 @@ pub async fn delete_account(
             Err(_) => warn!("Network loop was not running; skipping teardown"),
         }
         crate::ext::runtime::forget_all();
+        crate::ext::desktop::forget_all();
     }
 
     destroy_account_at(&crate::data_dir_root(), &target)

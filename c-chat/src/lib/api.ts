@@ -423,6 +423,34 @@ export interface ExtLogLine {
   text: string;
 }
 
+export interface ExtDesktopController {
+  peer: string;
+  label: string;
+  expires_in: number;
+}
+
+export interface ExtDesktopStatus {
+  active: boolean;
+  expires_in: number;
+  controller: ExtDesktopController | null;
+  supported: boolean;
+}
+
+export interface ExtDesktopCapture {
+  jpeg_base64: string;
+  width: number;
+  height: number;
+  bytes: number;
+  at: number;
+}
+
+export interface ExtDesktopLease {
+  token: string;
+  peer: string;
+  label: string;
+  expires_in: number;
+}
+
 export interface ExtensionInfo {
   id: string;
   name: string;
@@ -924,6 +952,46 @@ export const api = {
   /** Fingerprint of the package folder. Changes when the author saves; the
    *  frame polls this and offers a reload instead of making them restart. */
   extStamp: (id: string) => invoke<string>('ext_stamp', { id }),
+
+  // Remote collaboration doors: screen pixels out, input control in. Every
+  // start/grant is still confirmed host-side; these wrappers only carry the
+  // call and let the host-owned bar read/stop the live state.
+  extDesktopShare: (id: string, on: boolean) =>
+    invoke<ExtDesktopStatus>('ext_desktop_share', { id, on }),
+  extDesktopCapture: (id: string, width?: number, quality?: number) =>
+    invoke<ExtDesktopCapture>('ext_desktop_capture', {
+      id,
+      width: width ?? null,
+      quality: quality ?? null,
+    }),
+  extDesktopGrant: (
+    id: string,
+    peer: string,
+    label?: string,
+    seconds?: number,
+  ) =>
+    invoke<ExtDesktopLease>('ext_desktop_grant', {
+      id,
+      peer,
+      label: label ?? null,
+      seconds: seconds ?? null,
+    }),
+  extDesktopRevoke: (id: string) =>
+    invoke<ExtDesktopStatus>('ext_desktop_revoke', { id }),
+  extDesktopInput: (
+    id: string,
+    token: string,
+    events: Array<Record<string, unknown>>,
+  ) =>
+    invoke<{ accepted: number; lease_expires_in: number }>('ext_desktop_input', {
+      id,
+      token,
+      events,
+    }),
+  extDesktopStatus: (id: string) =>
+    invoke<ExtDesktopStatus>('ext_desktop_status', { id }),
+  extDesktopStop: (id: string) =>
+    invoke<ExtDesktopStatus>('ext_desktop_stop', { id }),
 
   // 卡 K: 外部程序。宿主能力，插件没有入口。
   /** 登记过的程序 + 最近一次运行结果。 */

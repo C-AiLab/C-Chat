@@ -1,0 +1,12 @@
+{
+  "name": "cc-collab-plugin",
+  "private": true,
+  "type": "module",
+  "description": "C-Chat 桌面协作插件：屏幕分块共享、邀请制加入、2 分钟受控键鼠、会话与 AI 助手协同",
+  "scripts": {
+    "test": "node --test --test-force-exit test/core.test.mjs test/ui.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  }
+}

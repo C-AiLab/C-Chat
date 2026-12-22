@@ -701,3 +701,82 @@ pub fn ext_stamp(id: String) -> Result<String, String> {
     }
     Ok(ext::dev::signature(&dir))
 }
+
+// ---------------------------------------------------------------------------
+// Remote collaboration doors (`screen:capture`, `input:control`)
+// ---------------------------------------------------------------------------
+
+/// Start or stop a screen share. Starting always raises a host-owned
+/// confirmation; stopping never asks.
+#[tauri::command(async)]
+pub fn ext_desktop_share(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    on: bool,
+) -> Result<ext::desktop::Status, String> {
+    let db = &mgr.current().db;
+    ext::desktop::share(db, &id, on)
+}
+
+/// One JPEG snapshot for an active share. Clamps width and quality host-side.
+#[tauri::command(async)]
+pub fn ext_desktop_capture(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    width: Option<u32>,
+    quality: Option<u8>,
+) -> Result<ext::desktop::CaptureResult, String> {
+    let db = &mgr.current().db;
+    ext::desktop::capture(db, &id, width, quality)
+}
+
+/// Grant one collaborator a short control lease (host confirmation required).
+#[tauri::command(async)]
+pub fn ext_desktop_grant(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    peer: String,
+    label: Option<String>,
+    seconds: Option<u32>,
+) -> Result<ext::desktop::LeaseInfo, String> {
+    let db = &mgr.current().db;
+    ext::desktop::grant(db, &id, &peer, label.as_deref(), seconds)
+}
+
+/// Revoke the control lease but keep the screen share running.
+#[tauri::command(async)]
+pub fn ext_desktop_revoke(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<ext::desktop::Status, String> {
+    let db = &mgr.current().db;
+    ext::desktop::revoke(db, &id)
+}
+
+/// Inject one validated batch of input events under an active lease token.
+#[tauri::command(async)]
+pub fn ext_desktop_input(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+    token: String,
+    events: serde_json::Value,
+) -> Result<ext::desktop::InputAck, String> {
+    let db = &mgr.current().db;
+    ext::desktop::input(db, &id, &token, &events)
+}
+
+/// Host-owned status bar poll: reads runtime state only, no permission check.
+#[tauri::command]
+pub fn ext_desktop_status(id: String) -> ext::desktop::Status {
+    ext::desktop::status(&id)
+}
+
+/// Host-owned kill switch: stop the share and revoke any lease at once.
+#[tauri::command(async)]
+pub fn ext_desktop_stop(
+    mgr: State<'_, Arc<AccountManager>>,
+    id: String,
+) -> Result<ext::desktop::Status, String> {
+    let db = &mgr.current().db;
+    ext::desktop::stop(db, &id)
+}

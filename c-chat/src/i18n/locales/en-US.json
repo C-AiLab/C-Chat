@@ -282,7 +282,9 @@
       "uiSidebar": "A sidebar panel",
       "uiCanvas": "A canvas in a chat",
       "uiTheme": "Repaints the window",
-      "commands": "Composer commands"
+      "commands": "Composer commands",
+      "screenCapture": "Sees your whole screen",
+      "inputControl": "Controls mouse and keyboard"
     },
     "layer": {
       "l1": "L1 · itself",
@@ -321,6 +323,10 @@
     "foldersRemove": "Take back",
     "foldersHint": "Reads only inside folders you picked, at most 8; the extension sees aliases like d1, d2, never paths.",
     "canvas": "Canvas",
+    "desktopSharing": "Screen sharing · {{time}} left",
+    "desktopController": "Remote control: {{name}} · {{time}} left",
+    "desktopStopShare": "Stop sharing",
+    "desktopRevoke": "Revoke control",
     "noChatTarget": "No conversation is open here — put this view in a chat canvas first",
     "permDesc": {
       "storage": "Keeps a small drawer of its own (128 KB total)",
@@ -343,7 +349,9 @@
       "uiSidebar": "Can occupy one tab in the left sidebar, drawn only inside the panel you open",
       "uiCanvas": "Can pull a canvas out on the right of a conversation, and only when you click its chip in the chat header",
       "uiTheme": "Can repaint the whole window from its own two colours; removable at any time, and it keeps nothing of yours",
-      "commands": "Can register slash-prefixed commands in the composer; they fire only when you type them yourself"
+      "commands": "Can register slash-prefixed commands in the composer; they fire only when you type them yourself",
+      "screenCapture": "Can capture the primary screen as JPEG frames (longest side up to 1600 px, at most 1.6 MB a frame); every share start still asks you separately, a share stops after 30 minutes, and the host-owned bar at the top can stop it at any time",
+      "inputControl": "Can inject mouse moves, clicks, wheel and keyboard input (at most 32 events a batch and 20 batches a second); every control grant asks you separately, lasts at most 5 minutes, allows one controller, and is revoked immediately by the top-left screen corner or the host-owned bar"
     },
     "foldersModeRead": "read-only",
     "foldersModeWrite": "writable",
@@ -625,6 +633,7 @@
   "permAsk": {
     "title": "“{{name}}” wants to do something now",
     "why": "This door is set to ask every time. “Allow once” covers this call only; “Always allow” stops the asking and can be undone in the extension card at any time. No answer within two minutes counts as no.",
+    "whyOnce": "This confirms only the current session. Nothing is remembered as “always allow” — the next screen share or control grant asks again. No answer within two minutes counts as no.",
     "once": "Allow once",
     "always": "Always allow",
     "deny": "Deny",

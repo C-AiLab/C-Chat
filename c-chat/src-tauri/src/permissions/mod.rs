@@ -114,6 +114,11 @@ pub const KNOWN_PERMISSIONS: &[&str] = &[
     // Card 35: id-shaped commands the composer offers. L3 — a whole class of
     // input, not one message the user typed themselves.
     "commands",
+    // Remote collaboration: pixels of the whole desktop, and injecting mouse /
+    // keyboard input back into it. Both are L4 — the blast radius is the
+    // machine itself — and both are always confirmed again per session.
+    "screen:capture",
+    "input:control",
 ];
 
 /// Doors developer mode may take over on this machine.
@@ -205,6 +210,10 @@ pub fn risk_of(perm: &str) -> RiskLevel {
         "ui:canvas" => RiskLevel::Low,
         "ui:theme" => RiskLevel::Medium,
         "commands" => RiskLevel::Medium,
+        // Seeing the whole screen is high; typing into other programs is the
+        // worst thing a package can do on this machine.
+        "screen:capture" => RiskLevel::High,
+        "input:control" => RiskLevel::Critical,
         _ => RiskLevel::Critical, // unknown → worst case, fail closed
     }
 }
@@ -316,6 +325,8 @@ pub const DEFINED_PERMISSIONS: &[(&str, Layer)] = &[
     ("send:messages:custom", Layer::L4),
     ("access:network", Layer::L4),
     ("http", Layer::L4),
+    ("screen:capture", Layer::L4),
+    ("input:control", Layer::L4),
 ];
 
 /// Rung of a defined permission. `None` for a name the ladder has never heard
@@ -391,6 +402,8 @@ pub fn asks_every_time(perm: &str) -> bool {
             | "send:messages:custom"
             | "access:network"
             | "http"
+            | "screen:capture"
+            | "input:control"
     )
 }
 
@@ -618,7 +631,18 @@ mod tests {
             assert!(KNOWN_PERMISSIONS.contains(&perm), "`{perm}` is not declareable");
             assert_eq!(risk_of(perm), risk);
         }
-        assert_eq!(KNOWN_PERMISSIONS.len(), 21);
+        // Remote collaboration: the whole screen out, and keyboard/mouse back in.
+        assert!(KNOWN_PERMISSIONS.contains(&"screen:capture"));
+        assert_eq!(risk_of("screen:capture"), RiskLevel::High);
+        assert_eq!(layer_of("screen:capture"), Some(Layer::L4));
+        assert_eq!(default_state("screen:capture"), PermissionState::Deny);
+        assert!(asks_every_time("screen:capture"));
+        assert!(KNOWN_PERMISSIONS.contains(&"input:control"));
+        assert_eq!(risk_of("input:control"), RiskLevel::Critical);
+        assert_eq!(layer_of("input:control"), Some(Layer::L4));
+        assert_eq!(default_state("input:control"), PermissionState::Deny);
+        assert!(asks_every_time("input:control"));
+        assert_eq!(KNOWN_PERMISSIONS.len(), 23);
         assert_eq!(risk_of("send:messages"), RiskLevel::High);
     }
 
@@ -738,11 +762,21 @@ mod tests {
         // something nobody has placed would be a policy hole.
         for perm in KNOWN_PERMISSIONS {
             let layer = layer_of(perm).unwrap_or_else(|| panic!("`{perm}` has no rung"));
-            assert_ne!(
-                risk_of(perm),
-                RiskLevel::Critical,
-                "`{perm}` is offered but graded Critical"
-            );
+            // Critical is the worst grade and is normally how an unknown name
+            // fails closed. A door the host actually offers may carry it only
+            // on the outermost rung AND only when every use is re-confirmed by
+            // the host (today: `input:control`, full keyboard/mouse takeover).
+            if risk_of(perm) == RiskLevel::Critical {
+                assert_eq!(
+                    layer,
+                    Layer::L4,
+                    "`{perm}` is offered as Critical but is not on L4"
+                );
+                assert!(
+                    asks_every_time(perm),
+                    "`{perm}` is offered as Critical but does not ask every time"
+                );
+            }
             // Risk grades how bad, the rung grades how far — two axes, so not a
             // bijection. The rule is one-way: a wider door is never graded
             // lower than a narrower one. Medium therefore spans L2 (one thing

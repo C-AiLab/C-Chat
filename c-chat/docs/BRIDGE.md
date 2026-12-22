@@ -378,6 +378,47 @@ parent.postMessage({ type: 'cc:theme.clear', rid: 13 }, '*');
 - 中性色板（背景加深、次级文字、边框）由宿主按背景/文字色推导，视图不能指定。
 - 失败回复 `{ type: 'cc:theme.result', rid, ok: false, error }`：未授权 `ui:theme is not granted`、未知预设 `unknown theme preset`、对比度不足等。
 
+### 4.17 本机桌面协作：`cc:desktop.*`
+
+需要 `screen:capture`（服务名 `screen`）或 `input:control`（服务名 `input`）。这两扇门是宿主级通用 L4 动词，默认拒绝；即使扩展卡片里已选「允许」，**每次**开始共享、每次授权控制仍由宿主强制弹一次确认（没有「总是允许」）。当前宿主只在 Windows 上实现截屏与键鼠注入，其他平台返回明确的「不支持」错误。
+
+```js
+// 开始/停止整个屏幕共享（每次开始都要宿主确认；上限 30 分钟）
+parent.postMessage({ type: 'cc:desktop.share', rid: 21, on: true }, '*');
+// → { type: 'cc:desktop.result', rid: 21, ok: true, status: { active: true, expires_in: 1800, controller: null, supported: true } }
+
+// 取一帧 JPEG（共享必须处于活跃状态；宿主限速 ≥180ms 一帧）
+parent.postMessage({ type: 'cc:desktop.capture', rid: 22, width: 960, quality: 45 }, '*');
+// → { ok: true, jpeg_base64: '…', width: 960, height: 540, bytes: 41234, at: 1733000000123 }
+
+// 授权一位访客控制键鼠（每次都要宿主确认；默认 120 秒，夹紧 15–300 秒；同时只能一个控制者）
+parent.postMessage({ type: 'cc:desktop.grant', rid: 23, peer: 'peer-id', label: '小明', seconds: 120 }, '*');
+// → { ok: true, lease: { token: '…', peer: 'peer-id', label: '小明', expires_in: 120 }, status: {…} }
+
+// 收回控制租约（保持共享）/ 停止共享并收回租约 / 查询状态
+parent.postMessage({ type: 'cc:desktop.revoke', rid: 24 }, '*');
+parent.postMessage({ type: 'cc:desktop.stop', rid: 25 }, '*');
+parent.postMessage({ type: 'cc:desktop.status', rid: 26 }, '*');
+// → { ok: true, status: { active, expires_in, controller: { peer, label, expires_in } | null, supported } }
+
+// 在租约下注入一批输入（最多 32 个事件/批，文本最多 1200 字，最多 20 批/秒）
+parent.postMessage({
+  type: 'cc:desktop.input', rid: 27, token: '…',
+  events: [
+    { t: 'move', x: 0.5, y: 0.25 },
+    { t: 'click', x: 0.5, y: 0.25, button: 'left' },
+    { t: 'wheel', dy: -3 },
+    { t: 'key', key: 'ctrl+v' },
+    { t: 'text', text: 'hello' }
+  ]
+}, '*');
+// → { ok: true, accepted: 5, lease_expires_in: 110 }
+```
+
+坐标 `x` / `y` 是主屏幕归一化坐标（0–1）；`click` 的 `button` 取 `left` / `right` / `middle`。`key` 支持常用单键与 Ctrl/Shift/Alt 组合（例如 `enter`、`esc`、`ctrl+c`、`ctrl+shift+z`）。将指针移到左上角（`x ≤ 0.008` 且 `y ≤ 0.008`）会立即吊销租约，该批事件不会注入。
+
+宿主在 `ExtensionFrame` 的 iframe 之外渲染红色控制条（共享中显示到期时间，可一键「停止共享 / 收回控制」），插件无法隐藏或伪造。关闭视图、停用插件、收回权限、切换/删除账号都会立刻清理共享与租约。审计动作：`desktop-share-start/stop`、`desktop-control-grant/revoke/denied`、`desktop-input`（输入审计每秒最多一条，不记录输入文字）。该组消息是加法，`bridge` 仍为 `1`。
+
 ## 5 宿主 → 视图
 
 ### 5.1 `cc:init`
@@ -391,7 +432,7 @@ parent.postMessage({ type: 'cc:theme.clear', rid: 13 }, '*');
   locale: 'zh-CN',
 
   rooms: ['lobby'],                    // 已经声明过的房间 id
-  services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files / theme
+  services: ['storage', 'realtime'],   // 现在真的能用的服务：同上，另加 clipboard / files / theme / screen / input
   host: { closeToTray: false },        // 宿主自身的事实，今天只有这一项
   theme: { id: 'cc.themes', packId: 'meteor', name: '流星',
            primary: '#10a37f', accent: '#8ab4ff',
@@ -459,6 +500,8 @@ parent.postMessage({ type: 'cc:theme.clear', rid: 13 }, '*');
 | 文件写 | 2 MiB/次 · 10 次/分 · 只写用户当场指定的那一个文件 |
 | 文件夹 | 8 个/包 · 一层 500 条 · 相对路径且必须留在文件夹里 · 读取额度与文件读共用 |
 | 日志 | 500 字/行 · 120 行/包 |
+| 桌面共享 | 每次开始都确认 · 最长 30 分钟 · 截屏 ≥180 ms/帧 · 宽 480–1600 · JPEG 质量 25–75 · 单帧 ≤1.6 MiB |
+| 键鼠控制 | 每次授权都确认 · 15–300 秒（默认 120）· 同时 1 人 · 20 批/秒 · 32 事件/批 · 文本 1200 字/批 · 左上角紧急停止 |
 | 视图高度 | 120–900 px（`canvas`/`tab` 容器忽略） |
 
 ## 8 权限与可达性
@@ -474,6 +517,8 @@ parent.postMessage({ type: 'cc:theme.clear', rid: 13 }, '*');
 | `files:read:picked` | `services` 里有 `files` | 连文件对话框都不弹，`cc:file.*` 一律被拒 |
 | `files:write:picked` | 同上 | `cc:file.save` 被拒，一个字节都不落盘 |
 | `files:read:common` | `services` 里有 `files`，且用户交过文件夹 | `cc:dir.*` 被拒；允许了但没交文件夹，同样什么都读不到 |
+| `screen:capture` | `services` 里有 `screen` | `cc:desktop.share` / `capture` 被拒；即使已允许，开始共享仍需宿主当场确认 |
+| `input:control` | `services` 里有 `input` | `cc:desktop.grant` / `input` 被拒；即使已允许，每次授权仍需宿主当场确认 |
 
 `compat: ["localStorage"]` 是例外：它需要同时声明 `storage`，否则清单直接不合格。
 
