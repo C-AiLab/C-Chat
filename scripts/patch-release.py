@@ -9,7 +9,7 @@ import sys
 
 TOKEN = sys.argv[1]
 RELEASE_ID = "1309550"
-API = f"https://gitee.com/api/v5/repos/C-Space-AI-Project-Lab/c-chat/releases/{RELEASE_ID}"
+API = f"https://gitee.com/api/v5/repos/C-AiLab/c-chat/releases/{RELEASE_ID}"
 
 # --- fetch current release -------------------------------------------------
 req = urllib.request.Request(API + f"?access_token={TOKEN}")

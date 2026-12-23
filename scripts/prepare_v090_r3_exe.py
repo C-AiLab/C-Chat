@@ -24,7 +24,7 @@ import subprocess
 import zipfile
 
 REPO = '/home/z/my-project'
-ZIP_URL = ('https://gitee.com/C-Space-AI-Project-Lab/c-chat/releases/'
+ZIP_URL = ('https://gitee.com/C-AiLab/c-chat/releases/'
            'download/v0.9.0/c-chat-v0.9.0-win-x64.zip')
 LOCAL_ZIP = '/tmp/cchat-win.zip'
 EXE_SRC = '/tmp/winzip/main.exe'

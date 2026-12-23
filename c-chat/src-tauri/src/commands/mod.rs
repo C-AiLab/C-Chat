@@ -1193,7 +1193,7 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
             .build()
             .map_err(|e| e.to_string())?;
         let resp = client
-            .get("https://gitee.com/api/v5/repos/C-Space-AI-Project-Lab/c-chat/releases/latest")
+            .get("https://gitee.com/api/v5/repos/C-AiLab/c-chat/releases/latest")
             .send()
             .map_err(|e| format!("network: {e}"))?;
         if !resp.status().is_success() {
@@ -1223,7 +1223,7 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
             url: v
                 .get("html_url")
                 .and_then(|x| x.as_str())
-                .unwrap_or("https://gitee.com/C-Space-AI-Project-Lab/c-chat/releases")
+                .unwrap_or("https://gitee.com/C-AiLab/c-chat/releases")
                 .to_string(),
             notes: v
                 .get("body")

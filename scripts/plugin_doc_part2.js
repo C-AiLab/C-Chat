@@ -261,7 +261,7 @@ function docHeader() {
 }
 
 const doc = new Document({
-  creator: "C-Space AI Project Lab",
+  creator: "C-AiLab",
   title: "C-Chat 插件系统架构设计 v0.1",
   styles: {
     default: {
@@ -297,7 +297,7 @@ const doc = new Document({
           "适用版本：C-Chat v0.10 预埋 / v1.0 完整实现",
           "2026 年 11 月 8 日",
         ],
-        footerRight: "C-Space AI Project Lab · c-chat",
+        footerRight: "C-AiLab · c-chat",
       }),
     },
     // ── Section 2: TOC (Roman) ──

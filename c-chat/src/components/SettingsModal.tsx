@@ -22,7 +22,7 @@ import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
  *  (opener:default already allows https:// URLs). */
-const REPO_URL = 'https://gitee.com/C-Space-AI-Project-Lab/c-chat';
+const REPO_URL = 'https://gitee.com/C-AiLab/c-chat';
 
 type SettingsTab = 'general' | 'data' | 'assistant' | 'extensions' | 'advanced' | 'update' | 'about';
 
