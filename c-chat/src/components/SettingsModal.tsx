@@ -1,5 +1,5 @@
-// Settings modal: 通用（账号/外观/窗口/通知）· 数据与备份 · AI 助手 · 扩展 ·
-// 高级（头像/外部程序/隐私与网络/开发者）· 关于
+// Settings modal tabs: 通用（账号/外观/窗口/通知）· 数据与备份 · AI 助手 · 扩展 ·
+// 高级（外部程序/隐私与网络/开发者）· 更新（仅手动检查）· 关于
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -17,12 +17,31 @@ import PixelArtEditor from './PixelArtEditor';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
 import LaunchPrograms from './LaunchPrograms';
-import type { ExtensionInfo, ExtensionThemeInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
+import type { ExtensionInfo, ExtensionThemeInfo, ExtensionViewInfo, FriendRow, UpdateInfo } from '../lib/api';
 import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
  *  (opener:default already allows https:// URLs). */
 const REPO_URL = 'https://gitee.com/C-Space-AI-Project-Lab/c-chat';
+
+type SettingsTab = 'general' | 'data' | 'assistant' | 'extensions' | 'advanced' | 'update' | 'about';
+
+const SETTINGS_TABS: { id: SettingsTab; labelKey: string }[] = [
+  { id: 'general', labelKey: 'settings.groupGeneral' },
+  { id: 'data', labelKey: 'settings.groupData' },
+  { id: 'assistant', labelKey: 'settings.groupAssistant' },
+  { id: 'extensions', labelKey: 'settings.groupExtensions' },
+  { id: 'advanced', labelKey: 'settings.groupAdvanced' },
+  { id: 'update', labelKey: 'settings.groupUpdate' },
+  { id: 'about', labelKey: 'settings.groupAbout' },
+];
+
+type UpdateState =
+  | { status: 'idle' }
+  | { status: 'checking' }
+  | { status: 'up-to-date'; info: UpdateInfo }
+  | { status: 'available'; info: UpdateInfo }
+  | { status: 'error' };
 
 /** Theme swatches — hexes mirror the CSS variable values in globals.css. */
 const THEME_SWATCHES: { id: ThemeColor; hex: string }[] = [
@@ -100,8 +119,8 @@ const settingsSection = useAppStore((s) => s.settingsSection);
   /** 卡 F：关窗收进托盘，而不是退出。默认关，和后端的缺省一致。 */
   const [reside, setReside] = useState(false);
   const [autoBackup, setAutoBackup] = useState(false);
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updateMsg, setUpdateMsg] = useState('');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [updateState, setUpdateState] = useState<UpdateState>({ status: 'idle' });
   /** 卡 F 修正：插件的"建议"，只显示，不写入。一个包一条，多个包合成一行。 */
   const [suggestions, setSuggestions] = useState<
     { name: string; reason: string }[]
@@ -247,9 +266,15 @@ const settingsSection = useAppStore((s) => s.settingsSection);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open_]);
 
+  // 打开设置时回到第一个选项卡；从助手引导卡片进来时直接落到「AI 助手」。
+  useEffect(() => {
+    if (!open_) return;
+    setSettingsTab(settingsSection === 'assistant' ? 'assistant' : 'general');
+  }, [open_, settingsSection]);
+
   // 从助手引导卡片点「去完成设置」进来：滚到模型配置区并高亮几秒。
   useEffect(() => {
-    if (!open_ || settingsSection !== 'assistant' || !profile) return;
+    if (!open_ || settingsSection !== 'assistant' || settingsTab !== 'assistant' || !profile) return;
     let off = 0;
     const timer = window.setTimeout(() => {
       aiSectionRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -261,7 +286,7 @@ const settingsSection = useAppStore((s) => s.settingsSection);
       window.clearTimeout(timer);
       window.clearTimeout(off);
     };
-  }, [open_, settingsSection, profile]);
+  }, [open_, settingsSection, settingsTab, profile]);
 
   // 这三个输入框的 Ctrl+V 由宿主自己读剪贴板，而不是交给 WebView。
   // 原因很具体：WebView 的粘贴偶尔会交出一份旧快照，于是"刚复制的 URL"
@@ -388,23 +413,15 @@ const settingsSection = useAppStore((s) => s.settingsSection);
     }
   };
 
+  // 更新只在这里由用户主动触发：不自动检查、不弹 toast、不自动跳浏览器。
   const checkForUpdate = async () => {
-    if (updateBusy) return;
-    setUpdateBusy(true);
-    setUpdateMsg('');
+    if (updateState.status === 'checking') return;
+    setUpdateState({ status: 'checking' });
     try {
-      const info = await useAppStore.getState().checkUpdate();
-      if (!info) {
-        setUpdateMsg(t('settings.updateCheckFailed'));
-      } else if (info.has_update) {
-        setUpdateMsg(t('settings.updateAvailable', { version: info.latest }));
-        showToast(t('settings.updateAvailableToast', { version: info.latest }), 'ok', 5000);
-        if (info.url) openUrl(info.url).catch(() => {});
-      } else {
-        setUpdateMsg(t('settings.upToDate', { version: info.current }));
-      }
-    } finally {
-      setUpdateBusy(false);
+      const info = await api.checkUpdate();
+      setUpdateState({ status: info.has_update ? 'available' : 'up-to-date', info });
+    } catch {
+      setUpdateState({ status: 'error' });
     }
   };
 
@@ -494,7 +511,7 @@ return (
       {...scrim}
     >
       <div
-        className="card w-full max-w-md max-h-[85vh] overflow-y-auto"
+        className="card w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b flex items-center justify-between">
@@ -508,8 +525,35 @@ return (
           </button>
         </div>
 
-        <div className="p-6 space-y-6">
+        <div
+          role="tablist"
+          aria-label={t('settings.title')}
+          className="px-5 py-2 border-b flex items-center gap-1 overflow-x-auto shrink-0"
+        >
+          {SETTINGS_TABS.map(({ id, labelKey }) => {
+            const active = settingsTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-primary/10 text-primary'
+                    : 'text-text-secondary hover:bg-surface-alt hover:text-text-primary'
+                }`}
+                onClick={() => setSettingsTab(id)}
+              >
+                {t(labelKey)}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="p-6 overflow-y-auto flex-1">
           {/* 通用：账号、语言、外观、窗口、通知 */}
+          {settingsTab === 'general' && (
           <Group title={t('settings.groupGeneral')}>
             {/* Profile */}
             <div className="flex items-center gap-3">
@@ -771,8 +815,10 @@ return (
               </div>
             </div>
           </Group>
+          )}
 
           {/* 数据与备份：加密备份 + 自动本地快照 */}
+          {settingsTab === 'data' && (
           <Group title={t('settings.groupData')}>
             <div>
               <h3 className="text-sm font-medium mb-2">{t('backup.title')}</h3>
@@ -821,8 +867,10 @@ return (
               </div>
             </div>
           </Group>
+          )}
 
           {/* AI 助手：模型配置 + 代发白名单 */}
+          {settingsTab === 'assistant' && (
           <Group title={t('settings.groupAssistant')}>
             <div
               ref={aiSectionRef}
@@ -916,8 +964,10 @@ return (
               </div>
             </div>
           </Group>
+          )}
 
           {/* 扩展：权限中心 + 包贡献的设置区块 */}
+          {settingsTab === 'extensions' && (
           <Group title={t('settings.groupExtensions')}>
             <ExtensionsSection />
             {sections.map((s) => (
@@ -941,8 +991,10 @@ return (
               </div>
             ))}
           </Group>
+          )}
 
           {/* 高级：外部程序、隐私与网络、开发者模式 */}
+          {settingsTab === 'advanced' && (
           <Group title={t('settings.groupAdvanced')}>
             <LaunchPrograms />
 
@@ -1038,21 +1090,85 @@ return (
               </button>
             </div>
           </Group>
+          )}
 
-          {/* 关于：版本、检查更新、仓库、许可证 */}
-          <Group title={t('settings.groupAbout')}>
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-text-secondary min-w-0">
-                <span className="font-medium">💬 {t('app.name')}</span>
-                <span className="rounded-full bg-surface-alt px-2 py-0.5 font-mono">v{version}</span>
+          {/* 更新：只在此选项卡手动检查；切换进来不会自动请求。 */}
+          {settingsTab === 'update' && (
+          <Group title={t('settings.updateTitle')}>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <span>💬 {t('app.name')}</span>
+                    <span className="rounded-full bg-surface-alt px-2 py-0.5 font-mono text-[11px] font-normal text-text-secondary">
+                      v{version}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-text-secondary mt-1">
+                    {t('settings.updateHint')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn-primary text-xs shrink-0"
+                  onClick={checkForUpdate}
+                  disabled={updateState.status === 'checking'}
+                >
+                  {updateState.status === 'checking' ? t('settings.checkingUpdate') : t('settings.checkUpdate')}
+                </button>
               </div>
-              <button className="btn-secondary text-xs shrink-0" onClick={checkForUpdate} disabled={updateBusy}>
-                {updateBusy ? '…' : t('settings.checkUpdate')}
-              </button>
+
+              {updateState.status === 'up-to-date' && (
+                <p role="status" className="rounded-xl border border-green-500/25 bg-green-500/5 px-3 py-2.5 text-xs text-green-600 dark:text-green-400">
+                  {t('settings.upToDate', { version: updateState.info.current })}
+                </p>
+              )}
+
+              {updateState.status === 'available' && (
+                <div role="status" className="rounded-xl border border-primary/30 bg-primary/5 p-3 space-y-2.5">
+                  <p className="text-sm font-medium text-primary">
+                    {t('settings.updateAvailable', { version: updateState.info.latest })}
+                  </p>
+                  {updateState.info.notes && (
+                    <div>
+                      <div className="text-[11px] font-medium text-text-secondary mb-1">
+                        {t('settings.updateNotes')}
+                      </div>
+                      <pre className="text-[11px] whitespace-pre-wrap break-words max-h-40 overflow-y-auto text-text-secondary font-sans">
+                        {updateState.info.notes}
+                      </pre>
+                    </div>
+                  )}
+                  {updateState.info.url && (
+                    <button
+                      type="button"
+                      className="btn-secondary text-xs"
+                      onClick={() => {
+                        openUrl(updateState.info.url).catch(() => {});
+                      }}
+                    >
+                      {t('settings.openReleasePage')}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {updateState.status === 'error' && (
+                <p role="status" className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-600 dark:text-amber-400">
+                  {t('settings.updateCheckFailed')}
+                </p>
+              )}
             </div>
-            <p className="text-[11px] text-text-secondary -mt-2">
-              {updateMsg || t('app.tagline')}
-            </p>
+          </Group>
+          )}
+
+          {/* 关于：版本、仓库、许可证 */}
+          {settingsTab === 'about' && (
+          <Group title={t('settings.groupAbout')}>
+            <div className="flex items-center gap-2 text-xs text-text-secondary min-w-0">
+              <span className="font-medium">💬 {t('app.name')}</span>
+              <span className="rounded-full bg-surface-alt px-2 py-0.5 font-mono">v{version}</span>
+            </div>
             <div className="flex justify-center">
               <button
                 className="btn-secondary text-xs"
@@ -1067,6 +1183,7 @@ return (
               {t('settings.aboutLicense')}
             </p>
           </Group>
+          )}
         </div>
       </div>
     </div>

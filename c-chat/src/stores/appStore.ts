@@ -22,7 +22,6 @@ import {
   type ProfileInfo,
   type SafetyCodeInfo,
   type TransferInfo,
-  type UpdateInfo,
 } from '../lib/api';
 
 export type Stage = 'loading' | 'error' | 'compliance' | 'setup' | 'login' | 'main';
@@ -201,16 +200,12 @@ interface AppStore {
   drafts: Record<string, string>;
   /** Divider anchor when opening a chat that had unread messages. */
   unreadDivider: { chatId: string; fromId: number } | null;
-  /** Latest release info when the silent startup check finds a newer build. */
-  updateInfo: UpdateInfo | null;
   /** Toggle a group chat's mute (persisted to localStorage). */
   toggleMuteChat: (chatId: string) => void;
   /** Pin/unpin a conversation (pinned rows sort to the top). */
   togglePinChat: (chatId: string) => void;
   /** Save/clear a chat's draft (persisted per account). */
   setDraft: (chatId: string, text: string) => void;
-  /** Silent startup update check (also callable from Settings). */
-  checkUpdate: () => Promise<UpdateInfo | null>;
   /** Developer mode: per-account, per-machine debugging stance. Read from the
    *  backend (the active profile's settings table), never from localStorage
    *  and never part of an export package. Reveals the telemetry panel entry
@@ -393,7 +388,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
   pinnedChats: loadPinnedChats(),
   drafts: {},
   unreadDivider: null,
-  updateInfo: null,
   togglePinChat: (chatId) => {
     const next = get().pinnedChats.includes(chatId)
       ? get().pinnedChats.filter((c) => c !== chatId)
@@ -412,15 +406,6 @@ export const useAppStore = create<AppStore>((set, get) => ({
       } catch {
         /* storage full — draft stays in memory */
       }
-    }
-  },
-  checkUpdate: async () => {
-    try {
-      const info = await api.checkUpdate();
-      set({ updateInfo: info });
-      return info;
-    } catch {
-      return null;
     }
   },
   toggleMuteChat: (chatId) => {
@@ -458,13 +443,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setStage: (stage) => set({ stage }),
   setProfile: (profile) => {
     set({ profile, unread: loadPersistedUnread(profile.peer_id), drafts: loadDrafts(profile.peer_id), unreadDivider: null });
-    // Silent local snapshot (only if enabled in Settings) + release check.
+    // Silent local snapshot (only if enabled in Settings). Updates are
+    // manual-only from Settings; startup never checks or prompts.
     api.autoBackupIfDue().catch(() => {});
-    void get().checkUpdate().then((info) => {
-      if (info?.has_update) {
-        get().showToast(i18n.t('settings.updateAvailableToast', { version: info.latest }), 'ok', 6000);
-      }
-    });
   },
   setLanguage: (lang) => {
     localStorage.setItem('cchat-lang', lang);
