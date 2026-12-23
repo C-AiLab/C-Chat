@@ -13,7 +13,8 @@ Windows（x86_64）可执行文件，双击运行。需要系统自带的 WebVie
 
 来源：在 `c-chat/src-tauri` 下用当前源码执行 `cargo build --release`（Rust 1.100.0，`x86_64-pc-windows-msvc`，静态链接 MSVC CRT）。
 这份产物包含多预设主题画廊与自带插件 `cc.themes`（主题工坊），以及本机桌面协作所需的宿主能力：`screen:capture` / `input:control` 两扇 L4 通用门、逐次确认弹窗、宿主红色控制条与审计（配套插件 `cc.collab-0.1.0.ccext`）。
-SHA-256：`8C2E42F368341EBEB298A11D4FD79C5D61EB004AC20755F3C035C1CE076B070C`。
+更新检测已改为设置里的「更新」选项卡手动触发，平时不自动检查、不弹任何更新提示。
+SHA-256：`6261882DEAD5D7CC3064D6D3DD80F356371EA9E22DCF3D8C8B8183A5BBFAC428`。
 
 ### c-chat_0.9.0_amd64.deb
 
@@ -68,7 +69,8 @@ App data (identity keys, chat history, SQLite database) lives in `.cchat-data/` 
 
 Source: run `cargo build --release` in `c-chat/src-tauri` with the current tree (Rust 1.100.0, `x86_64-pc-windows-msvc`, statically linked MSVC CRT).
 This build includes the multi-preset theme gallery and the bundled `cc.themes` (Theme Studio) extension, plus the host capabilities for local desktop collaboration: two generic L4 doors (`screen:capture` / `input:control`), per-session confirmation dialogs, a host-owned red control bar and auditing (paired with `cc.collab-0.1.0.ccext`).
-SHA-256: `8C2E42F368341EBEB298A11D4FD79C5D61EB004AC20755F3C035C1CE076B070C`.
+Update checks are now manual from the **Updates** tab in Settings: the app never checks or shows update prompts on its own.
+SHA-256: `6261882DEAD5D7CC3064D6D3DD80F356371EA9E22DCF3D8C8B8183A5BBFAC428`.
 
 ### c-chat_0.9.0_amd64.deb
 
