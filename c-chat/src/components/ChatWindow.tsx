@@ -12,6 +12,8 @@ import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
 import { copyFile } from '@tauri-apps/plugin-fs';
 import { api, type MemberRow, type MessageRow, type SlashCommand, type ExtensionInfo, type ExtensionViewInfo } from '../lib/api';
+import { rawError } from '../lib/errorDetail';
+import ErrorDetail from './ErrorDetail';
 import { useAppStore, type FailedSend } from '../stores/appStore';
 import Avatar from './Avatar';
 import ImageLightbox from './ImageLightbox';
@@ -190,6 +192,7 @@ function FailedSendRow({
           </div>
         </div>
         <span className="select-none pr-1 text-[11px] text-red-500/80">{t('chat.sendFailed')}</span>
+        {fail.error && <ErrorDetail detail={fail.error} className="!mt-0.5" />}
       </div>
     </div>
   );
@@ -676,11 +679,12 @@ export default function ChatWindow() {
   const canvasShown =
     panelViews.find((i) => `${i.ext.id}:${i.view.id}` === canvasPick) ?? panelViews[0];
 
-  const sendErrorText = (e: unknown) => {    const msg = String(e);
-    if (msg === 'not_friend') return t('friends.notFriend');
-    if (msg === 'peer_unreachable') return t('common.peerUnreachable');
-    if (msg === 'privacy_rejected') return t('common.peerPrivacyRejected');
-    return msg;
+  const sendErrorText = (e: unknown): { text: string; detail?: string } => {
+    const msg = rawError(e);
+    if (msg === 'not_friend') return { text: t('friends.notFriend'), detail: msg };
+    if (msg === 'peer_unreachable') return { text: t('common.peerUnreachable'), detail: msg };
+    if (msg === 'privacy_rejected') return { text: t('common.peerPrivacyRejected'), detail: msg };
+    return { text: msg };
   };
 
   const [draft, setDraftRaw] = useState('');
@@ -1220,15 +1224,14 @@ export default function ChatWindow() {
         changeDraft('');
         pickedMentionsRef.current.clear();
       } catch (e) {
-        const msg = String(e);
-        showToast(
+        const msg = rawError(e);
+        const humanized =
           msg === 'edit_forbidden'
             ? t('chat.editForbidden')
             : msg === 'edit_recalled'
               ? t('chat.recallOwn')
-              : msg,
-          'err',
-        );
+              : '';
+        showToast(humanized || msg, 'err', undefined, humanized ? msg : undefined);
       } finally {
         setSending(false);
       }
@@ -1249,13 +1252,9 @@ export default function ChatWindow() {
         if (out.reload) loadMessages(activeChat.id).catch(() => {});
         if (out.note) showToast(t(out.note), 'ok');
       } catch (e) {
-        const s = String(e);
-        showToast(
-          s.includes('unknown_command')
-            ? t('command.unknown', { cmd })
-            : s,
-          'err',
-        );
+        const s = rawError(e);
+        const humanized = s.includes('unknown_command') ? t('command.unknown', { cmd }) : '';
+        showToast(humanized || s, 'err', undefined, humanized ? s : undefined);
         changeDraft(text); // let the user fix the input and retry
       } finally {
         setSending(false);
@@ -1294,13 +1293,14 @@ export default function ChatWindow() {
         showToast(t('chat.peerOfflineQueued'), 'ok', 4000);
       }
     } catch (e) {
-      const msg = String(e);
-      showToast(msg === 'not_friend' ? t('friends.notFriend') : msg, 'err');
+      const msg = rawError(e);
+      const humanized = msg === 'not_friend' ? t('friends.notFriend') : '';
+      showToast(humanized || msg, 'err', undefined, humanized ? msg : undefined);
       // The backend refused the send outright (peer removed us, group
       // disbanded, …) — nothing entered the pipeline. Park the text as a
       // red-❗ row the user can click to retry; the draft was already
       // cleared, so this preserves the typed content.
-      addFailedSend(activeChat.id, text, mentions.length ? mentions : undefined);
+      addFailedSend(activeChat.id, text, mentions.length ? mentions : undefined, msg);
     } finally {
       setSending(false);
     }
@@ -1328,8 +1328,9 @@ export default function ChatWindow() {
         showToast(t('chat.peerOfflineQueued'), 'ok', 4000);
       }
     } catch (e) {
-      const msg = String(e);
-      showToast(msg === 'not_friend' ? t('friends.notFriend') : msg, 'err');
+      const msg = rawError(e);
+      const humanized = msg === 'not_friend' ? t('friends.notFriend') : '';
+      showToast(humanized || msg, 'err', undefined, humanized ? msg : undefined);
     }
   };
 
@@ -1373,7 +1374,7 @@ export default function ChatWindow() {
       await api.acceptFileTransfer(m.transfer_id, dest);
       showToast(t('files.saved'));
     } catch (e) {
-      showToast(`${t('files.downloadFailed')}: ${e}`, 'err');
+      showToast(t('files.downloadFailed'), 'err', undefined, rawError(e));
     }
   };
 
@@ -1383,7 +1384,7 @@ export default function ChatWindow() {
       await api.declineFileTransfer(m.transfer_id);
       showToast(t('files.declinedMsg'));
     } catch (e) {
-      showToast(`${t('files.declineFailed')}: ${e}`, 'err');
+      showToast(t('files.declineFailed'), 'err', undefined, rawError(e));
     }
   };
 
@@ -1443,7 +1444,8 @@ export default function ChatWindow() {
     try {
       await api.retryMessage(m.id);
     } catch (e) {
-      showToast(sendErrorText(e), 'err');
+      const { text, detail } = sendErrorText(e);
+      showToast(text, 'err', undefined, detail);
     }
   };
 
@@ -1604,15 +1606,13 @@ export default function ChatWindow() {
       // The backend emits `message-recalled`; the store flips the row.
       await api.recallMessage(m.id);
     } catch (e) {
-      const s = String(e);
-      showToast(
-        s.includes('recall_expired')
-          ? t('chat.recallExpired')
-          : s.includes('recall_forbidden')
-            ? t('chat.recallForbidden')
-            : s,
-        'err',
-      );
+      const s = rawError(e);
+      const humanized = s.includes('recall_expired')
+        ? t('chat.recallExpired')
+        : s.includes('recall_forbidden')
+          ? t('chat.recallForbidden')
+          : '';
+      showToast(humanized || s, 'err', undefined, humanized ? s : undefined);
     }
   };
 

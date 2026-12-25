@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type MessageRow } from '../lib/api';
+import { rawError } from '../lib/errorDetail';
 import { useScrimClose } from '../lib/scrim';
 import { useAppStore } from '../stores/appStore';
 import Avatar from './Avatar';
@@ -77,15 +78,13 @@ export default function ForwardPicker({
       showToast(t('chat.forwardDone', { name: target.name }), 'ok');
       onClose();
     } catch (e) {
-      const s = String(e);
-      showToast(
-        s.includes('forward_text_only')
-          ? t('chat.forwardTextOnly')
-          : s.includes('forward_recalled')
-            ? t('chat.forwardRecalled')
-            : s,
-        'err',
-      );
+      const s = rawError(e);
+      const humanized = s.includes('forward_text_only')
+        ? t('chat.forwardTextOnly')
+        : s.includes('forward_recalled')
+          ? t('chat.forwardRecalled')
+          : '';
+      showToast(humanized || s, 'err', undefined, humanized ? s : undefined);
     } finally {
       setBusy(null);
     }

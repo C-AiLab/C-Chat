@@ -10,6 +10,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { api } from '../lib/api';
 import { themePackFromDeclared } from '../lib/themePack';
 import { notify } from '../lib/notify';
+import { rawError } from '../lib/errorDetail';
 import { useScrimClose } from '../lib/scrim';
 import { useAppStore, type ThemeColor } from '../stores/appStore';
 import Avatar from './Avatar';
@@ -17,12 +18,16 @@ import PixelArtEditor from './PixelArtEditor';
 import ExtensionsSection from './ExtensionsSection';
 import ExtensionFrame from './ExtensionFrame';
 import LaunchPrograms from './LaunchPrograms';
+import ErrorDetail from './ErrorDetail';
+import { GiteeLogo, GitHubLogo } from './PlatformLogos';
 import type { ExtensionInfo, ExtensionThemeInfo, ExtensionViewInfo, FriendRow } from '../lib/api';
 import pkg from '../../package.json';
 
 /** Gitee repository — opened with the system browser via the opener plugin
  *  (opener:default already allows https:// URLs). */
 const REPO_URL = 'https://gitee.com/C-Space-AI-Project-Lab/c-chat';
+/** GitHub mirror of the same repository. */
+const GITHUB_URL = 'https://github.com/C-AiLab/C-Chat';
 
 /** Theme swatches — hexes mirror the CSS variable values in globals.css. */
 const THEME_SWATCHES: { id: ThemeColor; hex: string }[] = [
@@ -102,6 +107,7 @@ const settingsSection = useAppStore((s) => s.settingsSection);
   const [autoBackup, setAutoBackup] = useState(false);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateMsg, setUpdateMsg] = useState('');
+  const [updateDetail, setUpdateDetail] = useState('');
   /** 卡 F 修正：插件的"建议"，只显示，不写入。一个包一条，多个包合成一行。 */
   const [suggestions, setSuggestions] = useState<
     { name: string; reason: string }[]
@@ -392,10 +398,12 @@ const settingsSection = useAppStore((s) => s.settingsSection);
     if (updateBusy) return;
     setUpdateBusy(true);
     setUpdateMsg('');
+    setUpdateDetail('');
     try {
       const info = await useAppStore.getState().checkUpdate();
       if (!info) {
         setUpdateMsg(t('settings.updateCheckFailed'));
+        setUpdateDetail(useAppStore.getState().updateError);
       } else if (info.has_update) {
         setUpdateMsg(t('settings.updateAvailable', { version: info.latest }));
         showToast(t('settings.updateAvailableToast', { version: info.latest }), 'ok', 5000);
@@ -450,8 +458,9 @@ const settingsSection = useAppStore((s) => s.settingsSection);
       showToast(t('backup.exported'), 'ok');
       setBackupPw('');
     } catch (e) {
-      const msg = String(e);
-      showToast(msg.includes('wrong') ? t('backup.wrongPassword') : msg, 'err');
+      const msg = rawError(e);
+      const humanized = msg.includes('wrong');
+      showToast(humanized ? t('backup.wrongPassword') : msg, 'err', undefined, humanized ? msg : undefined);
     } finally {
       setBackupBusy(false);
     }
@@ -1053,14 +1062,25 @@ return (
             <p className="text-[11px] text-text-secondary -mt-2">
               {updateMsg || t('app.tagline')}
             </p>
-            <div className="flex justify-center">
+            {updateDetail && <ErrorDetail detail={updateDetail} className="-mt-2" />}
+            <div className="flex flex-col items-center gap-2">
               <button
-                className="btn-secondary text-xs"
+                className="btn-secondary text-xs inline-flex items-center gap-1.5"
                 onClick={() => {
-                  openUrl(REPO_URL).catch((e) => showToast(String(e), 'err'));
+                  openUrl(REPO_URL).catch((e) => showToast(rawError(e), 'err'));
                 }}
               >
-                🔗 {t('settings.aboutRepo')}
+                <GiteeLogo />
+                {t('settings.aboutRepo')}
+              </button>
+              <button
+                className="btn-secondary text-xs inline-flex items-center gap-1.5"
+                onClick={() => {
+                  openUrl(GITHUB_URL).catch((e) => showToast(rawError(e), 'err'));
+                }}
+              >
+                <GitHubLogo />
+                {t('settings.aboutRepoGithub')}
               </button>
             </div>
             <p className="text-center text-[11px] text-text-secondary">
