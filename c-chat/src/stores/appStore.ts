@@ -7,6 +7,7 @@ import { create } from 'zustand';
 import { getCurrentWindow, UserAttentionType } from '@tauri-apps/api/window';
 import i18n from '../i18n';
 import { windowHidden, notify } from '../lib/notify';
+import { rawError } from '../lib/errorDetail';
 import {
   api,
   EVENTS,
@@ -140,6 +141,8 @@ export interface FailedSend {
   chatId: string;
   content: string;
   mentions?: string[];
+  /** Raw technical reason the send was refused (shown under the retry hint). */
+  error?: string;
   /** RFC3339 send-attempt time — orders the row inside the timeline. */
   timestamp: string;
 }
@@ -147,6 +150,8 @@ export interface FailedSend {
 interface Toast {
   text: string;
   kind: 'ok' | 'err';
+  /** Raw, untranslated technical message shown beneath a humanized error. */
+  detail?: string;
 }
 
 interface AppStore {
@@ -203,6 +208,8 @@ interface AppStore {
   unreadDivider: { chatId: string; fromId: number } | null;
   /** Latest release info when the silent startup check finds a newer build. */
   updateInfo: UpdateInfo | null;
+  /** Raw error from the last failed update check ('' when it succeeded). */
+  updateError: string;
   /** Toggle a group chat's mute (persisted to localStorage). */
   toggleMuteChat: (chatId: string) => void;
   /** Pin/unpin a conversation (pinned rows sort to the top). */
@@ -246,7 +253,7 @@ interface AppStore {
   jumpToMessage: (chat: ActiveChat, messageId: number) => Promise<void>;
   /** Drop a pending search jump (row never found / user navigated away). */
   clearJumpTarget: () => void;
-  showToast: (text: string, kind?: 'ok' | 'err', ttl?: number) => void;
+  showToast: (text: string, kind?: 'ok' | 'err', ttl?: number, detail?: string) => void;
   dismissToast: () => void;
 
   refreshFriends: () => Promise<void>;
@@ -263,7 +270,7 @@ interface AppStore {
   loadOlder: (chatId: string) => Promise<void>;
   loadReceipts: (chatId: string) => Promise<void>;
   /** Park a send the backend refused outright; renders as a red-❗ row. */
-  addFailedSend: (chatId: string, content: string, mentions?: string[]) => void;
+  addFailedSend: (chatId: string, content: string, mentions?: string[], error?: string) => void;
   removeFailedSend: (chatId: string, localId: number) => void;
   closeSafetyDialog: () => void;
   clearUnread: (chatId: string) => void;
@@ -394,6 +401,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   drafts: {},
   unreadDivider: null,
   updateInfo: null,
+  updateError: '',
   togglePinChat: (chatId) => {
     const next = get().pinnedChats.includes(chatId)
       ? get().pinnedChats.filter((c) => c !== chatId)
@@ -417,9 +425,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   checkUpdate: async () => {
     try {
       const info = await api.checkUpdate();
-      set({ updateInfo: info });
+      set({ updateInfo: info, updateError: '' });
       return info;
-    } catch {
+    } catch (e) {
+      set({ updateError: rawError(e) });
       return null;
     }
   },
@@ -554,10 +563,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (!stale()) set({ jumpTarget: null });
   },
 
-  showToast: (text, kind = 'ok', ttl = 3000) => {
+  showToast: (text, kind = 'ok', ttl = 3000, detail) => {
     if (toastTimer) clearTimeout(toastTimer);
-    set({ toast: { text, kind } });
-    toastTimer = setTimeout(() => set({ toast: null }), ttl);
+    // An error carrying raw detail stays up long enough to read it.
+    const ttlMs = detail ? Math.max(ttl, 6000) : ttl;
+    set({ toast: { text, kind, detail: detail || undefined } });
+    toastTimer = setTimeout(() => set({ toast: null }), ttlMs);
   },
   dismissToast: () => {
     if (toastTimer) clearTimeout(toastTimer);
@@ -697,7 +708,7 @@ loadMessages: async (chatId) => {
 
   closeSafetyDialog: () => set({ safetyDialog: null }),
 
-  addFailedSend: (chatId, content, mentions) =>
+  addFailedSend: (chatId, content, mentions, error) =>
     set((s) => ({
       failedSends: {
         ...s.failedSends,
@@ -708,6 +719,7 @@ loadMessages: async (chatId) => {
             chatId,
             content,
             mentions,
+            error,
             timestamp: new Date().toISOString(),
           },
         ],
@@ -980,7 +992,7 @@ function registerEventHandlers(
       }
     } else if (p.phase === 'failed') {
       set(() => ({ switching: false }));
-      get().showToast(p.error ?? i18n.t('accounts.switchFailed'), 'err');
+      get().showToast(i18n.t('accounts.switchFailed'), 'err', undefined, p.error ?? undefined);
     }
   });
 
@@ -1119,12 +1131,12 @@ function registerEventHandlers(
     set((s) => ({ discovered: s.discovered.filter((p) => p.peer_id !== peer_id) }));
   });
 
-  listenEvent<string>(EVENTS.connectFailed, () => {
-    get().showToast(i18n.t('common.connectFailed'), 'err');
+  listenEvent<string>(EVENTS.connectFailed, (raw) => {
+    get().showToast(i18n.t('common.connectFailed'), 'err', undefined, rawError(raw));
   });
 
-  listenEvent<string>(EVENTS.privacyRejected, () => {
-    get().showToast(i18n.t('common.peerPrivacyRejected'), 'err', 6000);
+  listenEvent<string>(EVENTS.privacyRejected, (raw) => {
+    get().showToast(i18n.t('common.peerPrivacyRejected'), 'err', 6000, rawError(raw));
   });
 
   // --- Real network status (P2-2) -------------------------------------------

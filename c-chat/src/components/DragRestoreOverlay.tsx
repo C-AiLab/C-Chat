@@ -9,6 +9,8 @@ import { useTranslation } from 'react-i18next';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { api } from '../lib/api';
+import { rawError } from '../lib/errorDetail';
+import ErrorDetail from './ErrorDetail';
 
 export default function DragRestoreOverlay() {
   const { t } = useTranslation();
@@ -20,6 +22,7 @@ export default function DragRestoreOverlay() {
   const [restorePw, setRestorePw] = useState('');
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreError, setRestoreError] = useState('');
+  const [restoreErrorDetail, setRestoreErrorDetail] = useState('');
   const restoreBusyRef = useRef(false);
 
   useEffect(() => {
@@ -60,6 +63,7 @@ export default function DragRestoreOverlay() {
               setRestoreFile(ccdata);
               setRestorePw('');
               setRestoreError('');
+              setRestoreErrorDetail('');
             }
             // Non-.ccdata files are silently ignored.
           }
@@ -84,12 +88,14 @@ export default function DragRestoreOverlay() {
     api.cancelRestore().catch(() => {});
     setRestoreFile(null);
     setRestoreError('');
+    setRestoreErrorDetail('');
   };
 
   const doRestore = async () => {
     if (!restoreFile || !restorePw || restoreBusy) return;
     setRestoreBusy(true);
     setRestoreError('');
+    setRestoreErrorDetail('');
     try {
       let outcome = await api.restoreBackup(restoreFile, restorePw, false);
       if (outcome.status === 'confirm') {
@@ -110,9 +116,9 @@ export default function DragRestoreOverlay() {
         setRestoreError(t('backup.restoreFailed'));
       }
     } catch (e) {
-      const msg = String(e);
-      if (msg.includes('wrong password')) setRestoreError(t('backup.wrongPassword'));
-      else setRestoreError(t('backup.restoreFailed') + ': ' + msg);
+      const msg = rawError(e);
+      setRestoreError(msg.includes('wrong password') ? t('backup.wrongPassword') : t('backup.restoreFailed'));
+      setRestoreErrorDetail(msg);
     } finally {
       setRestoreBusy(false);
     }
@@ -178,6 +184,7 @@ export default function DragRestoreOverlay() {
               autoFocus
             />
             {restoreError && <p className="text-xs text-red-500 mt-2">{restoreError}</p>}
+            {restoreErrorDetail && <ErrorDetail detail={restoreErrorDetail} />}
             <div className="flex gap-2 mt-4">
               <button
                 className="btn-secondary flex-1"

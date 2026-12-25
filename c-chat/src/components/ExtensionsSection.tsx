@@ -5,6 +5,7 @@ import { openPath } from '@tauri-apps/plugin-opener';
 
 import { api, type ExtensionAuditLine, type ExtensionInfo, type ExtLogLine } from '../lib/api';
 import { themePackFromDeclared } from '../lib/themePack';
+import { rawError } from '../lib/errorDetail';
 import ChevronDown from './ChevronDown';
 import ClipboardGrant from './ClipboardGrant';
 import FolderGrants from './FolderGrants';
@@ -232,14 +233,14 @@ export default function ExtensionsSection() {
    * backend speaks English (it is a log line), the user reads Chinese — so
    * translate that one shape here.
    */
-  const friendlyError = (raw: unknown): string => {
-    const message = String(raw);
+  const friendlyError = (raw: unknown): { text: string; detail?: string } => {
+    const message = rawError(raw);
     // A host-chrome door cannot be put back to `ask` while the package runs:
     // there is no call to interrupt, so the question would have no moment.
     if (/^`(.+)` opens host chrome/i.test(message.trim())) {
-      return t('extensions.askNeedsOff');
+      return { text: t('extensions.askNeedsOff'), detail: message };
     }
-    return message;
+    return { text: message };
   };
 
   const run = async (id: string, fn: () => Promise<ExtensionInfo[]>) => {
@@ -247,7 +248,8 @@ export default function ExtensionsSection() {
     try {
       setList(await fn());
     } catch (e) {
-      showToast(friendlyError(e), 'err');
+      const { text, detail } = friendlyError(e);
+      showToast(text, 'err', undefined, detail);
       load();
     } finally {
       setBusy(null);
@@ -313,7 +315,8 @@ export default function ExtensionsSection() {
         'ok',
       );
     } catch (err) {
-      showToast(friendlyError(err), 'err');
+      const { text, detail } = friendlyError(err);
+      showToast(text, 'err', undefined, detail);
       load();
     } finally {
       setBusy(null);
@@ -336,7 +339,8 @@ export default function ExtensionsSection() {
       setPendingDelete(null);
       showToast(t('extensions.uninstallDone', { name: e.name }), 'ok');
     } catch (err) {
-      showToast(friendlyError(err), 'err');
+      const { text, detail } = friendlyError(err);
+      showToast(text, 'err', undefined, detail);
       load();
     } finally {
       setBusy(null);

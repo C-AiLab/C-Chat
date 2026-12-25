@@ -16,6 +16,7 @@ import AssistantTasksDialog from '../components/AssistantTasksDialog';
 import AccountSwitcher from '../components/AccountSwitcher';
 import ExtensionSidebar, { type SidebarViewItem } from '../components/ExtensionSidebar';
 import ExtensionFrame from '../components/ExtensionFrame';
+import ErrorDetail from '../components/ErrorDetail';
 
 const FALLBACK_KEYS: Record<string, string> = {
   empty: 'settings.relayFallbackEmpty',
@@ -157,7 +158,12 @@ export default function Main() {
       .getRelayFallbackNotice()
       .then((notice) => {
         if (!notice) return;
-        showToast(t(FALLBACK_KEYS[notice.reason] ?? 'settings.relayFallbackInvalid'), 'err', 5000);
+        showToast(
+          t(FALLBACK_KEYS[notice.reason] ?? 'settings.relayFallbackInvalid'),
+          'err',
+          5000,
+          notice.reason,
+        );
       })
       .catch(() => {});
   }, [t, showToast]);
@@ -371,13 +377,14 @@ export default function Main() {
       <AssistantTasksDialog />
       {toast && (
         <div
-          className={`fixed bottom-5 left-1/2 -translate-x-1/2 px-4 py-2.5 rounded-xl text-sm text-white shadow-lg z-50 cursor-pointer select-none ${
+          className={`fixed bottom-5 left-1/2 -translate-x-1/2 max-w-[min(92vw,560px)] px-4 py-2.5 rounded-xl text-sm text-white shadow-lg z-50 cursor-pointer select-none ${
             toast.kind === 'ok' ? 'bg-slate-800' : 'bg-red-500'
           }`}
           onClick={dismissToast}
           title={t('common.close')}
         >
-          {toast.text}
+          <div>{toast.text}</div>
+          {toast.detail && <ErrorDetail detail={toast.detail} tone="toast" />}
         </div>
       )}
     </div>

@@ -16,10 +16,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api, type AccountInfo } from '../lib/api';
+import { rawError } from '../lib/errorDetail';
 import { useAppStore } from '../stores/appStore';
 import Avatar from '../components/Avatar';
 import ChevronDown from '../components/ChevronDown';
 import CreateAccountPanel from '../components/CreateAccountPanel';
+import ErrorDetail from '../components/ErrorDetail';
 
 export default function Login() {
   const { t } = useTranslation();
@@ -33,6 +35,7 @@ export default function Login() {
   const [avatarData, setAvatarData] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [errorDetail, setErrorDetail] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Account dropdown state
@@ -79,9 +82,13 @@ export default function Login() {
       setDropdownOpen(false);
       setBusy(true);
       setError('');
+      setErrorDetail('');
       api
         .switchAccount(acc.account_id, '')
-        .catch((e) => setError(String(e)))
+        .catch((e) => {
+          setError(rawError(e));
+          setErrorDetail('');
+        })
         .finally(() => setBusy(false));
       return;
     }
@@ -89,6 +96,7 @@ export default function Login() {
     setDropdownOpen(false);
     setPassword('');
     setError('');
+    setErrorDetail('');
     // Preview the selected account (nickname + avatar — never the raw id).
     setUsername(acc.username ?? '');
     setAvatarType(acc.avatar_type ?? '');
@@ -100,6 +108,7 @@ export default function Login() {
     if (!password || busy || switching) return;
     setBusy(true);
     setError('');
+    setErrorDetail('');
     try {
       // Another account selected: hot-switch (backend verifies the password,
       // then the account-switched event takes over: mask → done → main).
@@ -118,7 +127,14 @@ export default function Login() {
       ]);
       setStage('main');
     } catch (e) {
-      setError(String(e).includes('wrong') ? t('login.wrongPassword') : String(e));
+      const msg = rawError(e);
+      if (msg.includes('wrong')) {
+        setError(t('login.wrongPassword'));
+        setErrorDetail(msg);
+      } else {
+        setError(msg);
+        setErrorDetail('');
+      }
     } finally {
       setBusy(false);
     }
@@ -234,6 +250,7 @@ export default function Login() {
           autoFocus
         />
         {error && <p className="mt-3 text-sm text-red-500">{error}</p>}
+        {errorDetail && <ErrorDetail detail={errorDetail} />}
 
         <button
           className="mt-8 w-full rounded-full bg-primary py-3 font-medium text-white
